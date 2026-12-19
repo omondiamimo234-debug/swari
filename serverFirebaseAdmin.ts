@@ -1124,6 +1124,31 @@ export async function mirrorAdminDocSet(
   return { mirroredCount };
 }
 
+export async function mirrorAdminDocDelete(
+  collectionPath: string,
+  docId: string
+): Promise<{ deletedCount: number }> {
+  await ensureAdminSdkInitialized();
+  const targets = getAdminDbEntries();
+  if (targets.length === 0) return { deletedCount: 0 };
+
+  const results = await Promise.allSettled(
+    targets.map((t) =>
+      withTimeout(
+        t.db.collection(collectionPath).doc(docId).delete(),
+        5000,
+        'Firestore delete mirror'
+      )
+    )
+  );
+
+  let deletedCount = 0;
+  for (const r of results) {
+    if (r.status === 'fulfilled') deletedCount += 1;
+  }
+  return { deletedCount };
+}
+
 export async function readAdminDoc<T = Record<string, unknown>>(
   collectionPath: string,
   docId: string

@@ -6107,6 +6107,8 @@ export default function App() {
                       const json = await safeParseJson<{
                         ok?: boolean;
                         error?: string;
+                        firebaseSaved?: boolean;
+                        mirroredCount?: number;
                         integrations?: AdminApiIntegrations;
                         effectiveStatus?: {
                           paymentConfigured: boolean;
@@ -6136,13 +6138,15 @@ export default function App() {
                           updatedAt: serverTimestamp(),
                         }).catch(() => {});
                       }
-                      // Mirror to Firestore so API keys survive every web update & domain deploy
+                      // Save directly to Firebase Firestore so settings persist across deploys & domains
+                      let clientFirebaseSaved = false;
                       let cloudBackupError: string | null = null;
                       try {
                         await setDoc(doc(db, 'adminIntegrations', 'config'), {
                           ...json.integrations,
                           updatedAt: serverTimestamp(),
                         });
+                        clientFirebaseSaved = true;
                       } catch (fsErr) {
                         cloudBackupError =
                           fsErr instanceof Error && fsErr.message
@@ -6159,10 +6163,10 @@ export default function App() {
                         }
                       }
                       void fetchLiveMatches();
-                      if (cloudBackupError) {
+                      if (!clientFirebaseSaved && !json.firebaseSaved) {
                         return {
                           ok: false,
-                          error: `Saved locally, but permanent cloud backup failed (${cloudBackupError}). Please re-try after refreshing.`,
+                          error: `Could not save to Firebase (${cloudBackupError || 'Missing or insufficient permissions.'}). Sign in with a verified admin account or configure the Firebase Service Account JSON under Firebase Server Configuration.`,
                         };
                       }
                       return { ok: true };

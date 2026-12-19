@@ -21,8 +21,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isEmailVerified() &&
-        request.auth.token.email in ['amivoncompanyltd@gmail.com', 'amishnetke@gmail.com'] &&
-        request.auth.token.firebase.sign_in_provider == 'google.com';
+        request.auth.token.email in ['amivoncompanyltd@gmail.com', 'amishnetke@gmail.com'];
     }
 
     function isOwner(userId) {
@@ -92,6 +91,7 @@ service cloud.firestore {
         'email',
         'displayName',
         'balance',
+        'realBalance',
         'fakeBalance',
         'welcomeBonusAvailable',
         'dailyLimit',
@@ -113,6 +113,7 @@ service cloud.firestore {
         data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         data.balance is number && data.balance >= 0 && data.balance <= 50000000 &&
+        (!('realBalance' in data) || (data.realBalance is number && data.realBalance >= 0 && data.realBalance <= 50000000)) &&
         (!('fakeBalance' in data) || (data.fakeBalance is number && data.fakeBalance >= 0 && data.fakeBalance <= 50000000)) &&
         data.welcomeBonusAvailable is bool &&
         data.dailyLimit is number && data.dailyLimit >= 500 && data.dailyLimit <= 500000 &&
@@ -307,6 +308,7 @@ service cloud.firestore {
         'logoUrl',
         'faviconUrl',
         'appLogoUrl',
+        'logoHistory',
         'openingAnimation',
         'openingAnimationUrl',
         'megaJackpotBgUrl',
@@ -334,6 +336,7 @@ service cloud.firestore {
         data.logoUrl is string && data.logoUrl.size() <= 500 &&
         data.faviconUrl is string && data.faviconUrl.size() <= 500 &&
         (!('appLogoUrl' in data) || (data.appLogoUrl is string && data.appLogoUrl.size() <= 500)) &&
+        (!('logoHistory' in data) || (data.logoHistory is list && data.logoHistory.size() <= 40 && (data.logoHistory.size() == 0 || data.logoHistory[0] is map))) &&
         (!('openingAnimation' in data) || data.openingAnimation in ['kinetic', 'emerald', 'gold', 'none']) &&
         (!('openingAnimationUrl' in data) || (data.openingAnimationUrl is string && data.openingAnimationUrl.size() <= 500)) &&
         (!('megaJackpotBgUrl' in data) || (data.megaJackpotBgUrl is string && data.megaJackpotBgUrl.size() <= 500)) &&
@@ -465,6 +468,7 @@ service cloud.firestore {
         'totalBetsCount',
         'totalStaked',
         'totalDeposited',
+        'totalWithdrawn',
         'recentBets',
         'updatedAtIso',
         'updatedAt'
@@ -481,6 +485,7 @@ service cloud.firestore {
         data.totalBetsCount is number && data.totalBetsCount >= 0 && data.totalBetsCount <= 100000 &&
         data.totalStaked is number && data.totalStaked >= 0 && data.totalStaked <= 500000000 &&
         data.totalDeposited is number && data.totalDeposited >= 0 && data.totalDeposited <= 500000000 &&
+        (!('totalWithdrawn' in data) || (data.totalWithdrawn is number && data.totalWithdrawn >= 0 && data.totalWithdrawn <= 500000000)) &&
         data.recentBets is list && data.recentBets.size() <= 10 &&
         data.updatedAtIso is string && data.updatedAtIso.size() >= 1 && data.updatedAtIso.size() <= 40 &&
         data.updatedAt is timestamp;
@@ -730,6 +735,7 @@ service cloud.firestore {
           'logoUrl',
           'faviconUrl',
           'appLogoUrl',
+          'logoHistory',
           'openingAnimation',
           'openingAnimationUrl',
           'megaJackpotBgUrl',
@@ -955,6 +961,7 @@ service cloud.firestore {
           'totalBetsCount',
           'totalStaked',
           'totalDeposited',
+          'totalWithdrawn',
           'recentBets',
           'updatedAtIso',
           'updatedAt'
@@ -1084,6 +1091,7 @@ service cloud.firestore {
             isAdmin() &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'balance',
+              'realBalance',
               'fakeBalance',
               'welcomeBonusAvailable',
               'phoneNumber',

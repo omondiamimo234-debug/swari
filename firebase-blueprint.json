@@ -40,6 +40,10 @@
           "type": "number",
           "description": "Total playable wallet balance (Real + Fake/Promo chips)."
         },
+        "realBalance": {
+          "type": "number",
+          "description": "Withdrawable real KES portion of playable balance."
+        },
         "fakeBalance": {
           "type": "number",
           "description": "Non-withdrawable fake/promo demo chips included in playable balance."
@@ -427,6 +431,7 @@
         "logoUrl": { "type": "string" },
         "faviconUrl": { "type": "string" },
         "appLogoUrl": { "type": "string" },
+        "logoHistory": { "type": "array", "items": { "type": "object" } },
         "openingAnimation": { "type": "string", "enum": ["kinetic", "emerald", "gold", "none"] },
         "openingAnimationUrl": { "type": "string" },
         "megaJackpotBgUrl": { "type": "string" },
@@ -487,6 +492,7 @@
         "totalBetsCount": { "type": "number" },
         "totalStaked": { "type": "number" },
         "totalDeposited": { "type": "number" },
+        "totalWithdrawn": { "type": "number" },
         "recentBets": { "type": "array", "items": { "type": "object" } },
         "updatedAtIso": { "type": "string" },
         "updatedAt": { "type": "string", "format": "date-time" }

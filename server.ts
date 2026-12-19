@@ -20,6 +20,7 @@ import {
   getServiceAccountStatus,
   getStoredFirebaseEnvStatus,
   initDualFirebaseAdmin,
+  mirrorAdminDocDelete,
   mirrorAdminDocSet,
   readAdminDoc,
   saveFirebaseEnvSettings,
@@ -3828,7 +3829,7 @@ async function startServer() {
     });
   }
 
-  function persistSiteConfigSync(preserveUpdatedAtIso?: string, broadcast = true) {
+  function persistSiteConfigSync(preserveUpdatedAtIso?: string, broadcast = true, skipMirror = false) {
     siteConfig.updatedAtIso = preserveUpdatedAtIso || new Date().toISOString();
     ogAssetCache.clear();
     cache.delete('jackpot_pools_live_v1');
@@ -3843,11 +3844,13 @@ async function startServer() {
     if (broadcast) {
       broadcastRealtimeEvent('siteConfig', siteConfig);
     }
-    void mirrorAdminDocSet(
-      'siteConfig',
-      'public',
-      siteConfig as unknown as Record<string, unknown>
-    ).catch(() => {});
+    if (!skipMirror) {
+      void mirrorAdminDocSet(
+        'siteConfig',
+        'public',
+        siteConfig as unknown as Record<string, unknown>
+      ).catch(() => {});
+    }
   }
 
   let siteConfigSyncInFlight: Promise<void> | null = null;
@@ -3991,7 +3994,7 @@ async function startServer() {
     });
   });
 
-  app.put('/api/site-config', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+  app.put('/api/site-config', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const nextName = String(body.siteName || siteConfig.siteName || 'SwariBet').trim().slice(0, 40);
     const nextLogo = body.logoUrl !== undefined ? sanitizeMediaUrl(body.logoUrl) : siteConfig.logoUrl;
@@ -4084,8 +4087,13 @@ async function startServer() {
         : 0;
     const nextIso = new Date(Math.max(Date.now(), prevMs + 1, reqMs)).toISOString();
     lastLocalSiteConfigOverrideAt = Date.now();
-    persistSiteConfigSync(nextIso, true);
-    res.json({ ok: true, config: siteConfig });
+    persistSiteConfigSync(nextIso, true, true);
+    const mirrorRes = await mirrorAdminDocSet(
+      'siteConfig',
+      'public',
+      siteConfig as unknown as Record<string, unknown>
+    ).catch(() => ({ mirroredCount: 0 }));
+    res.json({ ok: true, config: siteConfig, firebaseSaved: mirrorRes.mirroredCount > 0 });
   });
 
   app.put('/api/site-config/branding', requireFirebaseAuth, requireAdminAuth, (req, res) => {
@@ -6309,6 +6317,7 @@ async function startServer() {
   app.post('/api/admin/firebase/sync', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
+      const effectiveStatus = buildEffectiveIntegrationStatus();
       const [siteRes, intRes, health] = await Promise.all([
         mirrorAdminDocSet('siteConfig', 'public', siteConfig as unknown as Record<string, unknown>),
         mirrorAdminDocSet(
@@ -6317,6 +6326,17 @@ async function startServer() {
           adminIntegrationsStore as unknown as Record<string, unknown>
         ),
         checkAdminDatabaseAccess(),
+        mirrorAdminDocSet('paymentConfig', 'public', {
+          primaryProvider: adminIntegrationsStore.payment.primaryProvider,
+          paymentConfigured: Boolean(effectiveStatus.paymentConfigured),
+          withdrawConfigured: Boolean(effectiveStatus.withdrawConfigured),
+          webhookConfigured: Boolean(effectiveStatus.webhookConfigured),
+          sportsKeyConfigured: Boolean(effectiveStatus.sportsKeyConfigured),
+          activeGateways: Array.isArray(effectiveStatus.activeGateways)
+            ? effectiveStatus.activeGateways.slice(0, 16)
+            : [],
+          updatedAtIso: adminIntegrationsStore.updatedAtIso,
+        }).catch(() => ({ mirroredCount: 0 })),
       ]);
       res.json({
         ok: true,
@@ -6670,7 +6690,7 @@ async function startServer() {
     });
   });
 
-  app.put('/api/admin/integrations', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+  app.put('/api/admin/integrations', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const rawPayment = (body.payment || {}) as Record<string, unknown>;
     const rawSports = (body.sports || {}) as Record<string, unknown>;
@@ -6753,7 +6773,36 @@ async function startServer() {
       sports: nextSports,
       updatedAtIso: new Date().toISOString(),
     };
-    persistAdminIntegrationsSync();
+    const effectiveStatus = buildEffectiveIntegrationStatus();
+    const [mirrorRes] = await Promise.all([
+      mirrorAdminDocSet(
+        'adminIntegrations',
+        'config',
+        adminIntegrationsStore as unknown as Record<string, unknown>
+      ).catch(() => ({ mirroredCount: 0 })),
+      mirrorAdminDocSet('paymentConfig', 'public', {
+        primaryProvider: adminIntegrationsStore.payment.primaryProvider,
+        paymentConfigured: Boolean(effectiveStatus.paymentConfigured),
+        withdrawConfigured: Boolean(effectiveStatus.withdrawConfigured),
+        webhookConfigured: Boolean(effectiveStatus.webhookConfigured),
+        sportsKeyConfigured: Boolean(effectiveStatus.sportsKeyConfigured),
+        activeGateways: Array.isArray(effectiveStatus.activeGateways)
+          ? effectiveStatus.activeGateways.slice(0, 16)
+          : [],
+        updatedAtIso: adminIntegrationsStore.updatedAtIso,
+      }).catch(() => ({ mirroredCount: 0 })),
+    ]);
+
+    try {
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(
+        API_INTEGRATIONS_FILE,
+        JSON.stringify(adminIntegrationsStore, null, 2),
+        { mode: 0o600 }
+      );
+    } catch {
+      // Non-fatal runtime cache write error
+    }
     clearSasaPayTokenCache();
 
     // Clear sportsbook and jackpot caches so updated Sports API config applies immediately
@@ -6767,8 +6816,10 @@ async function startServer() {
 
     res.json({
       ok: true,
+      firebaseSaved: mirrorRes.mirroredCount > 0,
+      mirroredCount: mirrorRes.mirroredCount,
       integrations: adminIntegrationsStore,
-      effectiveStatus: buildEffectiveIntegrationStatus(),
+      effectiveStatus,
     });
   });
 
@@ -7299,7 +7350,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/admin/deposit-accounts', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+  app.post('/api/admin/deposit-accounts', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const countryCode = String(body.countryCode || 'KE').trim().toUpperCase().slice(0, 8) || 'KE';
     const countryName = String(body.countryName || countryCode).trim().slice(0, 60) || countryCode;
@@ -7345,12 +7396,13 @@ async function startServer() {
       updatedAtIso: nowIso,
     };
     depositAccountsStore = [account, ...depositAccountsStore].slice(0, 120);
+    await mirrorAdminDocSet('depositAccounts', account.id, account as unknown as Record<string, unknown>).catch(() => {});
     persistDepositAccountsSync();
     broadcastRealtimeEvent('depositAccounts', { updatedAtIso: nowIso });
     res.json({ ok: true, account, accounts: depositAccountsStore });
   });
 
-  app.patch('/api/admin/deposit-accounts/:id', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+  app.patch('/api/admin/deposit-accounts/:id', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     const id = String(req.params.id || '').trim();
     const idx = depositAccountsStore.findIndex((a) => a.id === id);
     if (idx === -1) {
@@ -7371,12 +7423,13 @@ async function startServer() {
       updatedAtIso: new Date().toISOString(),
     };
     depositAccountsStore[idx] = updated;
+    await mirrorAdminDocSet('depositAccounts', updated.id, updated as unknown as Record<string, unknown>).catch(() => {});
     persistDepositAccountsSync();
     broadcastRealtimeEvent('depositAccounts', { updatedAtIso: updated.updatedAtIso });
     res.json({ ok: true, account: updated, accounts: depositAccountsStore });
   });
 
-  app.delete('/api/admin/deposit-accounts/:id', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+  app.delete('/api/admin/deposit-accounts/:id', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     const id = String(req.params.id || '').trim();
     const before = depositAccountsStore.length;
     depositAccountsStore = depositAccountsStore.filter((a) => a.id !== id);
@@ -7384,6 +7437,7 @@ async function startServer() {
       res.status(404).json({ ok: false, error: 'Deposit account not found.' });
       return;
     }
+    await mirrorAdminDocDelete('depositAccounts', id).catch(() => {});
     persistDepositAccountsSync();
     broadcastRealtimeEvent('depositAccounts', { updatedAtIso: new Date().toISOString() });
     res.json({ ok: true, accounts: depositAccountsStore });
@@ -7439,6 +7493,7 @@ async function startServer() {
       updatedAtIso: nowIso,
     };
     manualDepositsStore = [requestRecord, ...manualDepositsStore].slice(0, 500);
+    await mirrorAdminDocSet('manualDeposits', requestRecord.id, requestRecord as unknown as Record<string, unknown>).catch(() => {});
     persistManualDepositsSync();
     res.json({
       ok: true,
@@ -7454,7 +7509,7 @@ async function startServer() {
     res.json({ ok: true, requests: mine });
   });
 
-  app.post('/api/deposits/manual/mark-credited', requireFirebaseAuth, (req, res) => {
+  app.post('/api/deposits/manual/mark-credited', requireFirebaseAuth, async (req, res) => {
     const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
     const id = String(req.body?.id || '').trim();
     const item = manualDepositsStore.find((r) => r.id === id && r.userId === authUser.uid && r.status === 'approved');
@@ -7465,10 +7520,15 @@ async function startServer() {
     item.creditedToWallet = true;
     item.updatedAtIso = new Date().toISOString();
     persistManualDepositsSync();
-    res.json({ ok: true, request: item });
+    const mirrorRes = await mirrorAdminDocSet(
+      'manualDeposits',
+      item.id,
+      item as unknown as Record<string, unknown>,
+    ).catch(() => ({ mirroredCount: 0 }));
+    res.json({ ok: true, request: item, firebaseSaved: mirrorRes.mirroredCount > 0 });
   });
 
-  app.post('/api/admin/manual-deposits/:id/resolve', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+  app.post('/api/admin/manual-deposits/:id/resolve', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     const id = String(req.params.id || '').trim();
     const status = req.body?.status === 'approved' ? 'approved' : req.body?.status === 'rejected' ? 'rejected' : null;
     if (!status) {
@@ -7484,6 +7544,11 @@ async function startServer() {
     item.adminNote = String(req.body?.adminNote || '').trim().slice(0, 160);
     item.updatedAtIso = new Date().toISOString();
     persistManualDepositsSync();
+    const mirrorRes = await mirrorAdminDocSet(
+      'manualDeposits',
+      item.id,
+      item as unknown as Record<string, unknown>,
+    ).catch(() => ({ mirroredCount: 0 }));
     if (status === 'approved' && !item.creditedToWallet && item.userId) {
       applyServerWalletChange({
         uid: item.userId,
@@ -7496,7 +7561,7 @@ async function startServer() {
         paymentRef: `mdep_${item.id}`,
       });
     }
-    res.json({ ok: true, request: item, requests: manualDepositsStore });
+    res.json({ ok: true, request: item, requests: manualDepositsStore, firebaseSaved: mirrorRes.mirroredCount > 0 });
   });
 
   function inferSnapCollectionNetwork(phoneDigits: string, countryCode: string, explicit?: string): string {
@@ -7519,9 +7584,129 @@ async function startServer() {
       res.status(400).json({ ok: false, error: 'Enter a payment provider name or official API documentation URL.' });
       return;
     }
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey) {
-      res.status(503).json({ ok: false, error: 'AI lookup service is not configured on this server yet.' });
+      const q = queryText.toLowerCase();
+      const knownSpecs: Array<{
+        match: string[];
+        label: string;
+        baseUrl: string;
+        authType: string;
+        depositPath: string;
+        withdrawPath: string;
+        quotePath: string;
+        webhookHint: string;
+        docsUrl: string;
+        notes: string;
+      }> = [
+        {
+          match: ['sasapay'],
+          label: 'SasaPay',
+          baseUrl: 'https://api.sasapay.app/api/v1',
+          authType: 'OAuth2 Client Credentials',
+          depositPath: '/payments/request-payment/',
+          withdrawPath: '/payments/b2c/',
+          quotePath: '/payments/check-balance/',
+          webhookHint: 'Verify callback payload & TransactionReference via SasaPay IPN URL.',
+          docsUrl: 'https://developer.sasapay.app',
+          notes: 'Supports Kenya M-Pesa/Airtel C2B & B2C; use https://sandbox.sasapay.app/api/v1 for sandbox.',
+        },
+        {
+          match: ['paystack'],
+          label: 'Paystack',
+          baseUrl: 'https://api.paystack.co',
+          authType: 'Bearer Secret Key',
+          depositPath: '/charge',
+          withdrawPath: '/transfer',
+          quotePath: '/balance',
+          webhookHint: 'Verify x-paystack-signature header using HMAC-SHA512 with your secret key.',
+          docsUrl: 'https://paystack.com/docs/api/',
+          notes: 'Supports KES, NGN, GHS, ZAR cards and mobile money.',
+        },
+        {
+          match: ['daraja', 'safaricom', 'mpesa', 'm-pesa'],
+          label: 'Safaricom M-Pesa Daraja',
+          baseUrl: 'https://api.safaricom.co.ke',
+          authType: 'OAuth2 Basic Auth (Consumer Key/Secret)',
+          depositPath: '/mpesa/stkpush/v1/processrequest',
+          withdrawPath: '/mpesa/b2c/v3/paymentrequest',
+          quotePath: '/mpesa/accountbalance/v1/query',
+          webhookHint: 'Match CheckoutRequestID & ResultCode from Safaricom callback POST.',
+          docsUrl: 'https://developer.safaricom.co.ke/APIs',
+          notes: 'Kenya M-Pesa STK Push & B2C; use https://sandbox.safaricom.co.ke for sandbox.',
+        },
+        {
+          match: ['pesapal'],
+          label: 'Pesapal v3',
+          baseUrl: 'https://pay.pesapal.com/v3',
+          authType: 'Bearer Token (Consumer Key/Secret)',
+          depositPath: '/api/Transactions/SubmitOrderRequest',
+          withdrawPath: '/api/Transactions/SubmitOrderRequest',
+          quotePath: '/api/Transactions/GetTransactionStatus',
+          webhookHint: 'Confirm OrderTrackingId via GetTransactionStatus after IPN callback.',
+          docsUrl: 'https://developer.pesapal.com',
+          notes: 'East Africa cards & mobile money; sandbox is https://cybqa.pesapal.com/pesapalv3.',
+        },
+        {
+          match: ['flutterwave', 'rave'],
+          label: 'Flutterwave v3',
+          baseUrl: 'https://api.flutterwave.com/v3',
+          authType: 'Bearer Secret Key',
+          depositPath: '/charges?type=mpesa',
+          withdrawPath: '/transfers',
+          quotePath: '/balances',
+          webhookHint: 'Verify verif-hash header matches your configured webhook secret hash.',
+          docsUrl: 'https://developer.flutterwave.com/docs',
+          notes: 'Pan-African cards & mobile money (KES, UGX, TZS, NGN, GHS, ZAR).',
+        },
+        {
+          match: ['stripe'],
+          label: 'Stripe',
+          baseUrl: 'https://api.stripe.com/v1',
+          authType: 'Bearer Secret Key',
+          depositPath: '/payment_intents',
+          withdrawPath: '/payouts',
+          quotePath: '/balance',
+          webhookHint: 'Verify Stripe-Signature header using HMAC-SHA256 webhook signing secret.',
+          docsUrl: 'https://docs.stripe.com/api',
+          notes: 'Global card payments & payouts.',
+        },
+        {
+          match: ['paypal'],
+          label: 'PayPal REST',
+          baseUrl: 'https://api-m.paypal.com',
+          authType: 'OAuth2 Client Credentials',
+          depositPath: '/v2/checkout/orders',
+          withdrawPath: '/v1/payments/payouts',
+          quotePath: '/v1/reporting/balances',
+          webhookHint: 'Verify PayPal webhook transmission headers via /v1/notifications/verify-webhook-signature.',
+          docsUrl: 'https://developer.paypal.com/docs/api/overview/',
+          notes: 'Global checkout; sandbox is https://api-m.sandbox.paypal.com.',
+        },
+      ];
+      const matched = knownSpecs.find((s) => s.match.some((m) => q.includes(m)));
+      if (matched) {
+        res.json({
+          ok: true,
+          settings: {
+            label: matched.label,
+            baseUrl: matched.baseUrl,
+            authType: matched.authType,
+            depositPath: matched.depositPath,
+            withdrawPath: matched.withdrawPath,
+            quotePath: matched.quotePath,
+            webhookHint: matched.webhookHint,
+            docsUrl: matched.docsUrl,
+            notes: `${matched.notes} (Built-in official spec; add GEMINI_API_KEY on server for live web lookup of unlisted providers.)`,
+          },
+          sources: [{ title: `${matched.label} Official Docs`, url: matched.docsUrl }],
+        });
+        return;
+      }
+      res.status(503).json({
+        ok: false,
+        error: 'Live AI lookup needs GEMINI_API_KEY set in this server environment. For SasaPay, Paystack, Daraja, Pesapal, Flutterwave, Stripe, or PayPal, search the provider name directly.',
+      });
       return;
     }
     try {

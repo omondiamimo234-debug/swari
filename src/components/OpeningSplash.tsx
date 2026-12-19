@@ -129,10 +129,10 @@ export const OpeningSplash: React.FC<OpeningSplashProps> = ({
                 className="w-full h-full object-contain bg-transparent"
               />
             ) : (
-              <img key={versionedCustomMedia} src={versionedCustomMedia} alt={cleanName} className="w-full h-full object-contain bg-transparent" />
+              <img src={versionedCustomMedia} alt={cleanName} decoding="sync" className="w-full h-full object-contain bg-transparent" />
             )
           ) : crestLogo ? (
-            <img key={crestLogo} src={crestLogo} alt={cleanName} className="w-full h-full object-contain bg-transparent" />
+            <img src={crestLogo} alt={cleanName} decoding="sync" className="w-full h-full object-contain bg-transparent" />
           ) : (
             <svg
               viewBox="0 0 64 64"

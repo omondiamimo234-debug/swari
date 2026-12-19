@@ -275,9 +275,9 @@ export const AuthView: React.FC<AuthViewProps> = ({
             <div className="mb-3 flex items-center gap-2.5">
               {!logoLoadFailed ? (
                 <img
-                  key={activeLogo}
                   src={activeLogo}
                   alt={siteName}
+                  decoding="sync"
                   onError={() => setLogoLoadFailed(true)}
                   className="h-9 w-auto max-w-[160px] object-contain"
                 />

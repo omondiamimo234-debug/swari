@@ -2364,7 +2364,15 @@ export default function App() {
         if (incomingTime > 0) {
           latestSiteConfigTimeRef.current = incomingTime;
         }
+        const prevKey = JSON.stringify({ ...prev, updatedAtIso: '' });
+        const nextKey = JSON.stringify({ ...normalized, updatedAtIso: '' });
+        if (prevKey === nextKey && prev.updatedAtIso === normalized.updatedAtIso) {
+          return prev;
+        }
         writeCachedJson(SITE_CONFIG_CACHE_KEY, normalized);
+        if (prevKey === nextKey) {
+          return prev;
+        }
         return normalized;
       });
     },
@@ -2929,38 +2937,52 @@ export default function App() {
     const customAppIcon = withAssetVersion(rawAppIcon, siteConfig.updatedAtIso);
     const customFavicon = withAssetVersion(rawFavicon, siteConfig.updatedAtIso);
 
-    document
-      .querySelectorAll<HTMLLinkElement>('link[rel="icon"], link[rel="shortcut icon"]')
-      .forEach((el) => el.remove());
+    const existingIcons = Array.from(
+      document.querySelectorAll<HTMLLinkElement>('link[rel="icon"], link[rel="shortcut icon"]')
+    );
+    const iconsMatch =
+      customFavicon
+        ? existingIcons.length === 2 &&
+          existingIcons.every((el) => el.getAttribute('href') === customFavicon)
+        : existingIcons.length === 0;
 
-    if (customFavicon) {
-      const iconLink = document.createElement('link');
-      iconLink.rel = 'icon';
-      iconLink.href = customFavicon;
-      document.head.appendChild(iconLink);
+    if (!iconsMatch) {
+      existingIcons.forEach((el) => el.remove());
 
-      const shortcutLink = document.createElement('link');
-      shortcutLink.rel = 'shortcut icon';
-      shortcutLink.href = customFavicon;
-      document.head.appendChild(shortcutLink);
+      if (customFavicon) {
+        const iconLink = document.createElement('link');
+        iconLink.rel = 'icon';
+        iconLink.href = customFavicon;
+        document.head.appendChild(iconLink);
+
+        const shortcutLink = document.createElement('link');
+        shortcutLink.rel = 'shortcut icon';
+        shortcutLink.href = customFavicon;
+        document.head.appendChild(shortcutLink);
+      }
     }
 
     const existingAppleLink = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
     if (customAppIcon) {
       const appleLink = existingAppleLink || document.createElement('link');
-      appleLink.rel = 'apple-touch-icon';
-      appleLink.href = customAppIcon;
+      if (appleLink.getAttribute('href') !== customAppIcon) {
+        appleLink.rel = 'apple-touch-icon';
+        appleLink.href = customAppIcon;
+      }
       if (!existingAppleLink) document.head.appendChild(appleLink);
     } else if (existingAppleLink) {
       existingAppleLink.remove();
     }
 
     if (siteConfig.siteName) {
-      document.title = `${siteConfig.siteName} — Sports Betting, Live Odds, Jackpots & Aviator`;
+      const nextTitle = `${siteConfig.siteName} — Sports Betting, Live Odds, Jackpots & Aviator`;
+      if (document.title !== nextTitle) document.title = nextTitle;
       const appleTitle = document.querySelector<HTMLMetaElement>(
         'meta[name="apple-mobile-web-app-title"]'
       );
-      if (appleTitle) appleTitle.content = siteConfig.siteName;
+      if (appleTitle && appleTitle.content !== siteConfig.siteName) {
+        appleTitle.content = siteConfig.siteName;
+      }
     }
   }, [siteConfig.faviconUrl, siteConfig.appLogoUrl, siteConfig.logoUrl, siteConfig.siteName, siteConfig.updatedAtIso]);
 
@@ -6476,15 +6498,12 @@ export default function App() {
                 <div className="flex items-center gap-2 min-w-0">
                   {(siteConfig.logoUrl || siteConfig.appLogoUrl) && !mobileMenuLogoFailed ? (
                     <img
-                      key={withAssetVersion(
-                        siteConfig.logoUrl || siteConfig.appLogoUrl,
-                        siteConfig.updatedAtIso
-                      )}
                       src={withAssetVersion(
                         siteConfig.logoUrl || siteConfig.appLogoUrl,
                         siteConfig.updatedAtIso
                       )}
                       alt={siteConfig.siteName || 'SwariBet'}
+                      decoding="sync"
                       onError={() => setMobileMenuLogoFailed(true)}
                       className="h-7 w-7 rounded-lg object-contain shrink-0"
                     />

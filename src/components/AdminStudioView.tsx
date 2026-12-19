@@ -2262,7 +2262,6 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     <>
                       {!logoPreviewErrors.header ? (
                         <img
-                          key={withAssetVersion(logoUrl, siteConfig.updatedAtIso)}
                           src={withAssetVersion(logoUrl, siteConfig.updatedAtIso)}
                           alt="Logo preview"
                           onError={() =>
@@ -2338,7 +2337,6 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     <>
                       {!logoPreviewErrors.favicon ? (
                         <img
-                          key={withAssetVersion(faviconUrl, siteConfig.updatedAtIso)}
                           src={withAssetVersion(faviconUrl, siteConfig.updatedAtIso)}
                           alt="Favicon preview"
                           onError={() =>
@@ -2414,7 +2412,6 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                 <div className="flex items-center gap-2">
                   {(appLogoUrl || logoUrl) && !logoPreviewErrors.app ? (
                     <img
-                      key={withAssetVersion(appLogoUrl || logoUrl, siteConfig.updatedAtIso)}
                       src={withAssetVersion(appLogoUrl || logoUrl, siteConfig.updatedAtIso)}
                       alt="App logo preview"
                       onError={() =>

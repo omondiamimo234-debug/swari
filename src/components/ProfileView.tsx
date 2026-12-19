@@ -290,9 +290,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="mb-1 flex items-center gap-2">
                 {!brandLogoFailed ? (
                   <img
-                    key={brandLogoUrl}
                     src={brandLogoUrl}
                     alt={siteName}
+                    decoding="sync"
                     onError={() => setBrandLogoFailed(true)}
                     className="h-5 w-auto max-w-[110px] object-contain"
                   />

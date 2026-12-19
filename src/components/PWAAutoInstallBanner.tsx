@@ -70,9 +70,9 @@ export const PWAAutoInstallBanner: React.FC<PWAAutoInstallBannerProps> = ({
           <div className="flex items-center gap-3">
             {versionedLogo && !logoLoadFailed ? (
               <img
-                key={versionedLogo}
                 src={versionedLogo}
                 alt={siteName}
+                decoding="sync"
                 onError={() => setLogoLoadFailed(true)}
                 className="w-11 h-11 rounded-xl object-contain border border-slate-200 dark:border-slate-700 bg-slate-900/20 shrink-0"
               />

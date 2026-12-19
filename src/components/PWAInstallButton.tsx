@@ -56,9 +56,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   const renderIcon = (sizeClass: string) =>
     versionedLogo && !logoLoadFailed ? (
       <img
-        key={versionedLogo}
         src={versionedLogo}
         alt={siteName}
+        decoding="sync"
         onError={() => setLogoLoadFailed(true)}
         className={`${sizeClass} rounded object-contain shrink-0`}
       />
@@ -150,9 +150,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
               <div className="flex items-center gap-2.5">
                 {versionedLogo && !logoLoadFailed ? (
                   <img
-                    key={versionedLogo}
                     src={versionedLogo}
                     alt={siteName}
+                    decoding="sync"
                     onError={() => setLogoLoadFailed(true)}
                     className="w-8 h-8 rounded-lg object-contain shrink-0"
                   />

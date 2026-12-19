@@ -3825,7 +3825,6 @@ async function startServer() {
       slides: cfg.slides,
       adverts: cfg.adverts,
       flashAdverts: cfg.flashAdverts,
-      updatedAtIso: cfg.updatedAtIso,
     });
   }
 
@@ -3995,6 +3994,7 @@ async function startServer() {
   });
 
   app.put('/api/site-config', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    const prevSignature = siteConfigSignature(siteConfig);
     const body = (req.body || {}) as Record<string, unknown>;
     const nextName = String(body.siteName || siteConfig.siteName || 'SwariBet').trim().slice(0, 40);
     const nextLogo = body.logoUrl !== undefined ? sanitizeMediaUrl(body.logoUrl) : siteConfig.logoUrl;
@@ -4079,6 +4079,11 @@ async function startServer() {
     }
     if (body.dailyJackpotStake !== undefined) {
       siteConfig.dailyJackpotStake = sanitizeJackpotStake(body.dailyJackpotStake, siteConfig.dailyJackpotStake);
+    }
+    const nextSignature = siteConfigSignature(siteConfig);
+    if (nextSignature === prevSignature) {
+      res.json({ ok: true, config: siteConfig, firebaseSaved: true, unchanged: true });
+      return;
     }
     const prevMs = siteConfig.updatedAtIso ? Date.parse(siteConfig.updatedAtIso) || 0 : 0;
     const reqMs =

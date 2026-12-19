@@ -100,11 +100,12 @@ export const Header: React.FC<HeaderProps> = ({
           >
             {displayLogo && !logoLoadFailed ? (
               <img
-                key={displayLogo}
                 src={displayLogo}
                 alt={siteName}
+                decoding="sync"
+                fetchPriority="high"
                 onError={() => setLogoLoadFailed(true)}
-                className="h-7 sm:h-9 w-auto max-w-[100px] sm:max-w-[140px] object-contain bg-transparent border-0 shrink-0"
+                className="w-7 h-7 sm:w-9 sm:h-9 object-contain bg-transparent border-0 shrink-0 select-none"
               />
             ) : logoLoadFailed ? (
               <span

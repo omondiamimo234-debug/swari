@@ -8,6 +8,10 @@
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   }
 
+  html {
+    scrollbar-gutter: stable;
+  }
+
   html, body, #root {
     max-width: 100%;
     overflow-x: clip;

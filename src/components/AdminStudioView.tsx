@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FileUploaderRegular } from '@uploadcare/react-uploader';
 import '@uploadcare/react-uploader/core.css';
+import { AdminSasaPayPanel } from './admin/AdminSasaPayPanel';
 import {
   collection,
   deleteDoc,
@@ -367,6 +368,14 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   });
   const [playersLoading, setPlayersLoading] = useState(false);
   const [playerQuery, setPlayerQuery] = useState('');
+  const [playerSources, setPlayerSources] = useState<{
+    firestoreUsers: number;
+    firestoreSummaries: number;
+    authUsers: number;
+    localMonitor: number;
+    credentialSource: string;
+  } | null>(null);
+  const [playerSyncWarning, setPlayerSyncWarning] = useState<string | null>(null);
   const [adminPayouts, setAdminPayouts] = useState<ServerAdminPayoutRow[]>([]);
   const [creditModalPlayer, setCreditModalPlayer] = useState<MonitoredPlayerRecord | null>(null);
   const [payoutModalPlayer, setPayoutModalPlayer] = useState<MonitoredPlayerRecord | null>(null);
@@ -543,7 +552,24 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       totalRealBalances?: number;
       totalFakeBalances?: number;
       totalOpenBets?: number;
+      sources?: {
+        firestoreUsers: number;
+        firestoreSummaries: number;
+        authUsers: number;
+        localMonitor: number;
+        credentialSource: string;
+      };
     }>(res);
+    if (json?.sources) {
+      setPlayerSources(json.sources);
+      if (json.sources.credentialSource === 'none') {
+        setPlayerSyncWarning(
+          'Server Firebase Admin credentials are not loaded on this host. Add FIREBASE_SERVICE_ACCOUNT_JSON in Admin → Firebase Server Keys or server environment variables to sync all players.'
+        );
+      } else {
+        setPlayerSyncWarning(null);
+      }
+    }
     if (json?.ok && Array.isArray(json.players)) {
       const list = json.players;
       setPlayers(list);
@@ -623,6 +649,15 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       if (summaryRes.status === 'rejected' && !isDegradableFirestoreError(summaryRes.reason)) {
         handleFirestoreError(summaryRes.reason, OperationType.LIST, 'playerSummaries');
       }
+      if (usersRes.status === 'rejected' && !isDegradableFirestoreError(usersRes.reason)) {
+        handleFirestoreError(usersRes.reason, OperationType.LIST, 'users');
+      }
+      if (summaryRes.status === 'rejected' || usersRes.status === 'rejected') {
+        setPlayerSyncWarning((prev) =>
+          prev ||
+          'Direct browser Firestore read was blocked by security rules. Publish the updated firestore.rules in Firebase Console for swaribet so all client accounts stay synced live.'
+        );
+      }
       setPlayers((prev) => {
         const merged = new Map<string, MonitoredPlayerRecord>();
         for (const u of userList) {
@@ -631,9 +666,15 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
         for (const p of fsList) {
           if (!p.uid) continue;
           const base = merged.get(p.uid);
+          const pBal = Number(p.balance) || 0;
+          const baseBal = Number(base?.balance) || 0;
+          const useBaseBal = pBal === 0 && baseBal > 0;
           merged.set(p.uid, {
             ...(base || {}),
             ...p,
+            balance: useBaseBal ? baseBal : pBal,
+            realBalance: useBaseBal ? (base?.realBalance ?? baseBal) : (p.realBalance ?? pBal),
+            fakeBalance: useBaseBal ? (base?.fakeBalance ?? 0) : (p.fakeBalance ?? 0),
             email: p.email || base?.email,
             phoneNumber: p.phoneNumber || base?.phoneNumber || '',
             displayName:
@@ -645,11 +686,14 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
         for (const sp of prev) {
           const existing = merged.get(sp.uid);
           if (existing) {
+            const spBal = Number(sp.balance) || 0;
+            const exBal = Number(existing.balance) || 0;
+            const preferPrevBal = spBal > 0 || exBal === 0;
             merged.set(sp.uid, {
               ...existing,
-              balance: sp.balance,
-              realBalance: sp.realBalance ?? sp.balance,
-              fakeBalance: sp.fakeBalance ?? 0,
+              balance: preferPrevBal ? spBal : exBal,
+              realBalance: preferPrevBal ? (sp.realBalance ?? spBal) : (existing.realBalance ?? exBal),
+              fakeBalance: preferPrevBal ? (sp.fakeBalance ?? 0) : (existing.fakeBalance ?? 0),
               openBetsCount: Math.max(existing.openBetsCount || 0, sp.openBetsCount || 0),
               totalBetsCount: Math.max(existing.totalBetsCount || 0, sp.totalBetsCount || 0),
               totalStaked: Math.max(existing.totalStaked || 0, sp.totalStaked || 0),
@@ -1946,6 +1990,21 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                 <span>Refresh Players &amp; Payouts</span>
               </button>
             </div>
+
+            {(playerSources || playerSyncWarning) && (
+              <div className="flex flex-col gap-2">
+                {playerSources && (
+                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                    Synced sources — DB Users: {playerSources.firestoreUsers} · Summaries: {playerSources.firestoreSummaries} · Auth: {playerSources.authUsers} · Mode: {playerSources.credentialSource}
+                  </div>
+                )}
+                {playerSyncWarning && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                    {playerSyncWarning}
+                  </div>
+                )}
+              </div>
+            )}
 
             {filteredPlayers.length === 0 ? (
               <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
@@ -4256,24 +4315,21 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               </div>
 
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Each payment provider lives in its own tab below. Activate or deactivate gateways{' '}
-                <strong>1 by 1</strong> independently and enable Money In (Deposits) or Money Out (Payouts).
-                Limits: Min Deposit <strong>KES 50</strong> · Min Payout <strong>KES 150</strong>.
+                SwariBet operates exclusively on <strong>SasaPay</strong> for all new deposits and withdrawals.
+                Historical transaction records from prior providers remain preserved in the ledger.
               </p>
 
-              {/* Gateway Sub-Tabs (SasaPay | Paystack | Daraja | Custom Gateway) */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <AdminSasaPayPanel />
+
+              {/* Gateway Sub-Tab (SasaPay Exclusive) */}
+              <div className="grid grid-cols-1 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                 {(
                   [
-                    { id: 'sasapay', name: 'SasaPay' },
-                    { id: 'paystack', name: 'Paystack' },
-                    { id: 'daraja', name: 'Daraja' },
-                    { id: 'custom', name: 'Custom Gateway' },
+                    { id: 'sasapay', name: 'SasaPay (Exclusive Active Gateway)' },
                   ] as const
                 ).map((gTab) => {
                   const gw = paymentForm.gateways[gTab.id];
                   const isSelected = gatewayTab === gTab.id;
-                  const isPrimary = paymentForm.primaryProvider === gTab.id;
                   return (
                     <button
                       key={gTab.id}
@@ -4282,7 +4338,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                         setGatewayTab(gTab.id);
                         setStatusMsg(null);
                       }}
-                      className={`px-2.5 py-2 rounded-lg text-xs font-bold flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
+                      className={`px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
                         isSelected
                           ? 'bg-white dark:bg-[#1B2536] text-slate-950 dark:text-white shadow-sm border border-amber-500/40'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -4290,11 +4346,9 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     >
                       <span className="truncate">{gTab.name}</span>
                       <span className="flex items-center gap-1 shrink-0">
-                        {isPrimary && (
-                          <span className="text-[9px] font-extrabold uppercase text-amber-500">
-                            1st
-                          </span>
-                        )}
+                        <span className="text-[9px] font-extrabold uppercase text-amber-500">
+                          Primary
+                        </span>
                         <span
                           className={`w-2 h-2 rounded-full ${
                             gw?.enabled ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-slate-600'

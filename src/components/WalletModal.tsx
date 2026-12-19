@@ -31,14 +31,19 @@ import {
   ManualDepositRequest,
   PaymentProviderId,
   PublicGatewayOption,
+  SasaPayChannelId,
+  SasaPayPublicConfig,
   WalletTransaction,
 } from '../types/sportsbook';
 import {
   COUNTRY_OPTIONS,
+  KenyanMobileNetwork,
+  SASAPAY_NETWORK_CODES,
   getCountryOption,
   inferCountryFromPhone,
   isValidPhoneNumber,
   normalizePhoneForStorage,
+  parseAndValidatePhone,
   saveLocalCountry,
   saveLocalPhone,
 } from '../utils/phone';
@@ -46,7 +51,7 @@ import { safeParseJson } from '../utils/safeFetch';
 
 export interface WalletActionResult {
   ok: boolean;
-  status?: 'pending' | 'completed';
+  status?: 'pending' | 'pending_review' | 'completed';
   message?: string;
   error?: string;
   bonusAwarded?: number;
@@ -78,6 +83,8 @@ interface WalletModalProps {
       countryCode?: string;
       currency?: string;
       network?: string;
+      channel?: SasaPayChannelId;
+      networkCode?: string;
       checkoutMode?: 'collection' | 'payment_link';
     }
   ) => Promise<WalletActionResult>;
@@ -85,7 +92,13 @@ interface WalletModalProps {
     amount: number,
     phone: string,
     provider?: PaymentProviderId,
-    opts?: { countryCode?: string; currency?: string; network?: string }
+    opts?: {
+      countryCode?: string;
+      currency?: string;
+      network?: string;
+      channel?: SasaPayChannelId;
+      networkCode?: string;
+    }
   ) => Promise<WalletActionResult>;
   onChangeCountry?: (code: string) => void;
   onManualDepositSubmitted?: () => void;
@@ -148,6 +161,10 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const [amountInput, setAmountInput] = useState<string>('');
   const [withdrawAmount, setWithdrawAmount] = useState<number>(150);
   const [phoneInput, setPhoneInput] = useState<string>(phoneNumber);
+  const [selectedDepositMethod, setSelectedDepositMethod] = useState<SasaPayChannelId>('mpesa');
+  const [selectedWithdrawMethod, setSelectedWithdrawMethod] = useState<SasaPayChannelId>('mpesa');
+  const [keNetworkOverride, setKeNetworkOverride] = useState<KenyanMobileNetwork | undefined>(undefined);
+  const [sasaConfig, setSasaConfig] = useState<SasaPayPublicConfig | null>(null);
   const [notice, setNotice] = useState<{
     type: 'ok' | 'err' | 'pending';
     text: string;
@@ -159,6 +176,91 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     () => getCountryOption(selectedCountryCode),
     [selectedCountryCode]
   );
+
+  // Fetch non-secret SasaPay public config (enabled channels, limits, fees)
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    fetch('/api/mpesa/config-status', { cache: 'no-store' })
+      .then((r) => safeParseJson<{ ok?: boolean; sasapayConfig?: SasaPayPublicConfig }>(r))
+      .then((json) => {
+        if (active && json?.ok && json.sasapayConfig) {
+          setSasaConfig(json.sasapayConfig);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
+
+  const effectiveLimits = sasaConfig?.limits || {
+    minDeposit: MIN_DEPOSIT_KES,
+    maxDeposit: 250000,
+    minWithdraw: MIN_WITHDRAW_KES,
+    maxWithdraw: 150000,
+    withdrawFeeFlat: 0,
+    withdrawFeePct: 0,
+    requireManualApprovalAbove: 50000,
+    indicativeUsdToKesRate: 129,
+  };
+
+  const enabledDepositChannels = useMemo<Array<{ id: SasaPayChannelId; label: string; hint: string; hosted?: boolean }>>(() => {
+    const ch = sasaConfig?.channels;
+    const list: Array<{ id: SasaPayChannelId; label: string; hint: string; hosted?: boolean }> = [];
+    if (!ch || ch.mpesaDeposit) list.push({ id: 'mpesa', label: 'M-PESA', hint: '63902' });
+    if (!ch || ch.airtelDeposit) list.push({ id: 'airtel', label: 'Airtel Money', hint: '63903' });
+    if (ch?.tkashDeposit) list.push({ id: 'tkash', label: 'T-Kash', hint: '63907' });
+    if (!ch || ch.sasapayWalletDeposit) list.push({ id: 'sasapay_wallet', label: 'SasaPay Wallet', hint: 'Wallet' });
+    if (ch?.cardDeposit) list.push({ id: 'card', label: 'Visa / Mastercard', hint: 'Hosted', hosted: true });
+    if (ch?.intlCardDeposit) list.push({ id: 'intl_card', label: 'Intl Card', hint: 'Hosted FX', hosted: true });
+    if (ch?.paymentLinkDeposit) list.push({ id: 'payment_link', label: 'Payment Link', hint: 'Hosted', hosted: true });
+    return list;
+  }, [sasaConfig]);
+
+  const enabledWithdrawChannels = useMemo<Array<{ id: SasaPayChannelId; label: string; hint: string }>>(() => {
+    const ch = sasaConfig?.channels;
+    const list: Array<{ id: SasaPayChannelId; label: string; hint: string }> = [];
+    if (!ch || ch.mpesaWithdraw) list.push({ id: 'mpesa', label: 'M-PESA', hint: '63902' });
+    if (!ch || ch.airtelWithdraw) list.push({ id: 'airtel', label: 'Airtel Money', hint: '63903' });
+    if (ch?.tkashWithdraw) list.push({ id: 'tkash', label: 'T-Kash', hint: '63907' });
+    if (!ch || ch.sasapayWalletWithdraw) list.push({ id: 'sasapay_wallet', label: 'SasaPay Wallet', hint: 'Wallet' });
+    return list;
+  }, [sasaConfig]);
+
+  useEffect(() => {
+    if (enabledDepositChannels.length > 0 && !enabledDepositChannels.some((c) => c.id === selectedDepositMethod)) {
+      setSelectedDepositMethod(enabledDepositChannels[0].id);
+    }
+  }, [enabledDepositChannels, selectedDepositMethod]);
+
+  useEffect(() => {
+    if (enabledWithdrawChannels.length > 0 && !enabledWithdrawChannels.some((c) => c.id === selectedWithdrawMethod)) {
+      setSelectedWithdrawMethod(enabledWithdrawChannels[0].id);
+    }
+  }, [enabledWithdrawChannels, selectedWithdrawMethod]);
+
+  const parsedPhone = useMemo(
+    () => parseAndValidatePhone(phoneInput, selectedCountryCode, keNetworkOverride),
+    [phoneInput, selectedCountryCode, keNetworkOverride]
+  );
+
+  // Sync carrier hint automatically when user types a Kenyan number without manual override
+  const activeKeNetwork: KenyanMobileNetwork | undefined = useMemo(() => {
+    if (keNetworkOverride) return keNetworkOverride;
+    if (parsedPhone.valid && parsedPhone.isKenyan && parsedPhone.detectedNetwork) {
+      return parsedPhone.detectedNetwork;
+    }
+    return undefined;
+  }, [keNetworkOverride, parsedPhone]);
+
+  const estimatedWithdrawFee = useMemo(
+    () => Math.round(effectiveLimits.withdrawFeeFlat + (Math.max(0, withdrawAmount) * effectiveLimits.withdrawFeePct) / 100),
+    [withdrawAmount, effectiveLimits.withdrawFeeFlat, effectiveLimits.withdrawFeePct]
+  );
+  const estimatedTotalDebit = Math.max(0, withdrawAmount) + estimatedWithdrawFee;
+  const activeDepositChannelObj = enabledDepositChannels.find((c) => c.id === selectedDepositMethod);
+  const isHostedDepositSelected = Boolean(activeDepositChannelObj?.hosted);
 
   const matchingAccounts = useMemo(() => {
     const active = depositAccounts.filter((a) => a.active);
@@ -177,11 +279,11 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const effectiveMinDeposit =
     depositChannel === 'account' && selectedManualAccount
       ? selectedManualAccount.minAmount
-      : MIN_DEPOSIT_KES;
+      : effectiveLimits.minDeposit;
   const effectiveMaxDeposit =
     depositChannel === 'account' && selectedManualAccount
       ? selectedManualAccount.maxAmount
-      : 250000;
+      : effectiveLimits.maxDeposit;
 
   const refreshMyManualRequests = useCallback(async () => {
     const user = auth.currentUser;
@@ -463,28 +565,55 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       return;
     }
 
-    const normalized = cleanPhone(phoneInput);
-    if (!isValidPhoneNumber(normalized, selectedCountryCode)) {
-      setNotice({
-        type: 'err',
-        text: `Enter a valid phone number (${selectedCountry.phonePlaceholder}).`,
-      });
-      return;
+    if (!isHostedDepositSelected) {
+      if (!parsedPhone.valid) {
+        setNotice({
+          type: 'err',
+          text: parsedPhone.error || `Enter a valid phone number (${selectedCountry.phonePlaceholder}).`,
+        });
+        return;
+      }
+      if (!parsedPhone.isKenyan) {
+        setNotice({
+          type: 'err',
+          text: `SasaPay mobile-money deposits support Kenyan numbers (+254). Foreign mobile-money networks (${selectedCountry.name}) are not assumed supported.`,
+        });
+        return;
+      }
     }
-    if (numericAmount < MIN_DEPOSIT_KES || numericAmount > 250000) {
+    if (numericAmount < effectiveLimits.minDeposit || numericAmount > effectiveLimits.maxDeposit) {
       setNotice({
         type: 'err',
-        text: `Minimum deposit is ${MIN_DEPOSIT_KES} (max 250,000).`,
+        text: `Deposit must be between ${selectedCountry.currency} ${effectiveLimits.minDeposit.toLocaleString()} and ${effectiveLimits.maxDeposit.toLocaleString()}.`,
       });
       return;
     }
 
+    const phoneToSend = isHostedDepositSelected
+      ? parsedPhone.valid
+        ? parsedPhone.normalizedSasaPay
+        : ''
+      : parsedPhone.normalizedSasaPay;
+    const netCode =
+      selectedDepositMethod === 'airtel'
+        ? SASAPAY_NETWORK_CODES.airtel
+        : selectedDepositMethod === 'tkash'
+        ? SASAPAY_NETWORK_CODES.tkash
+        : selectedDepositMethod === 'sasapay_wallet'
+        ? SASAPAY_NETWORK_CODES.sasapay
+        : selectedDepositMethod === 'mpesa'
+        ? SASAPAY_NETWORK_CODES.mpesa
+        : undefined;
+
     setProcessing(true);
     try {
-      const res = await onDeposit(numericAmount, normalized, selectedDepositGateway, {
+      const res = await onDeposit(numericAmount, phoneToSend, 'sasapay', {
         countryCode: selectedCountry.code,
         currency: selectedCountry.currency,
-        network: selectedCountry.defaultNetwork,
+        network: selectedDepositMethod,
+        channel: selectedDepositMethod,
+        ...(netCode ? { networkCode: netCode } : {}),
+        ...(isHostedDepositSelected ? { checkoutMode: 'payment_link' } : {}),
       });
       if (!res.ok) {
         setNotice({ type: 'err', text: res.error || 'Could not process deposit.' });
@@ -496,7 +625,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         text:
           res.message ||
           (isPending
-            ? 'Awaiting payment confirmation. Your balance will update automatically once payment succeeds.'
+            ? 'Awaiting SasaPay confirmation. Your balance updates only after server verification.'
             : res.bonusAwarded && res.bonusAwarded > 0
             ? `Payment confirmed · ${numericAmount.toLocaleString()} + ${res.bonusAwarded.toLocaleString()} Welcome Bonus credited!`
             : `Payment confirmed · ${numericAmount.toLocaleString()} credited.`),
@@ -519,52 +648,69 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       return;
     }
 
-    const normalized = cleanPhone(phoneInput);
     if (!isLoggedIn) {
-      onLogin(normalized);
+      onLogin(parsedPhone.valid ? parsedPhone.normalizedSasaPay : cleanPhone(phoneInput));
       return;
     }
-    if (!isValidPhoneNumber(normalized, selectedCountryCode)) {
+    if (!parsedPhone.valid) {
       setNotice({
         type: 'err',
-        text: `Enter a valid recipient number (${selectedCountry.phonePlaceholder}).`,
+        text: parsedPhone.error || `Enter a valid recipient number (${selectedCountry.phonePlaceholder}).`,
       });
       return;
     }
-    if (withdrawAmount < MIN_WITHDRAW_KES || withdrawAmount > 250000) {
+    if (!parsedPhone.isKenyan) {
       setNotice({
         type: 'err',
-        text: `Minimum withdrawal is ${MIN_WITHDRAW_KES} (max 250,000).`,
+        text: `SasaPay withdrawals are only available for Kenyan numbers (+254). International withdrawals (${selectedCountry.name}) are not enabled.`,
       });
       return;
     }
-    if (withdrawAmount > safeRealBalance) {
+    if (withdrawAmount < effectiveLimits.minWithdraw || withdrawAmount > effectiveLimits.maxWithdraw) {
+      setNotice({
+        type: 'err',
+        text: `Withdrawal must be between KES ${effectiveLimits.minWithdraw.toLocaleString()} and KES ${effectiveLimits.maxWithdraw.toLocaleString()}.`,
+      });
+      return;
+    }
+    if (estimatedTotalDebit > safeRealBalance) {
       setNotice({
         type: 'err',
         text:
           safeFakeBalance > 0
-            ? `Only KES ${safeRealBalance.toLocaleString()} real cash is withdrawable (KES ${safeFakeBalance.toLocaleString()} is promo/bonus chips for betting).`
-            : 'Withdrawal exceeds available balance.',
+            ? `Need KES ${estimatedTotalDebit.toLocaleString()} (incl. KES ${estimatedWithdrawFee} fee). Only KES ${safeRealBalance.toLocaleString()} real cash is withdrawable.`
+            : `Insufficient balance. Need KES ${estimatedTotalDebit.toLocaleString()} (incl. KES ${estimatedWithdrawFee} fee).`,
       });
       return;
     }
 
+    const netCode =
+      selectedWithdrawMethod === 'airtel'
+        ? SASAPAY_NETWORK_CODES.airtel
+        : selectedWithdrawMethod === 'tkash'
+        ? SASAPAY_NETWORK_CODES.tkash
+        : selectedWithdrawMethod === 'sasapay_wallet'
+        ? SASAPAY_NETWORK_CODES.sasapay
+        : SASAPAY_NETWORK_CODES.mpesa;
+
     setProcessing(true);
     try {
-      const res = await onWithdraw(withdrawAmount, normalized, selectedWithdrawGateway, {
+      const res = await onWithdraw(withdrawAmount, parsedPhone.normalizedSasaPay, 'sasapay', {
         countryCode: selectedCountry.code,
-        currency: selectedCountry.currency,
-        network: selectedCountry.defaultNetwork,
+        currency: 'KES',
+        network: selectedWithdrawMethod,
+        channel: selectedWithdrawMethod,
+        networkCode: netCode,
       });
       if (!res.ok) {
         setNotice({ type: 'err', text: res.error || 'Could not complete payout.' });
         return;
       }
       setNotice({
-        type: 'ok',
+        type: res.status === 'pending' || res.status === 'pending_review' ? 'pending' : 'ok',
         text:
           res.message ||
-          `Sent ${withdrawAmount.toLocaleString()} to ${normalized} (${selectedCountry.name}).`,
+          `Sent KES ${withdrawAmount.toLocaleString()} to ${parsedPhone.normalizedSasaPay} (${netCode}).`,
       });
     } finally {
       setProcessing(false);
@@ -982,70 +1128,112 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
               {depositChannel === 'gateway' && depositGateways.length > 0 ? (
                 <>
-                  {depositGateways.length > 1 && (
-                    <div>
-                      <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-2">
-                        Select Payment Gateway
-                      </label>
-                      <div className="grid grid-cols-2 gap-2">
-                        {depositGateways.map((gw) => {
-                          const active = selectedDepositGateway === gw.id;
-                          return (
-                            <button
-                              key={gw.id}
-                              type="button"
-                              onClick={() => setSelectedDepositGateway(gw.id)}
-                              className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-orange-500/20 border-orange-500 text-orange-300'
-                                  : 'bg-[#151922] border-white/[0.08] text-slate-300 hover:border-white/25'
-                              }`}
-                            >
-                              {gw.label}
-                            </button>
-                          );
-                        })}
-                      </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-2">
+                      SasaPay Deposit Channel
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {enabledDepositChannels.map((ch) => {
+                        const active = selectedDepositMethod === ch.id;
+                        return (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedDepositMethod(ch.id);
+                              if (ch.id === 'mpesa' || ch.id === 'airtel') setKeNetworkOverride(ch.id);
+                            }}
+                            className={`min-h-[42px] px-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-orange-500/20 border-orange-500 text-orange-200'
+                                : 'bg-[#151922] border-white/[0.08] text-slate-300 hover:border-white/25'
+                            }`}
+                          >
+                            <div className="text-xs font-bold leading-tight">{ch.label}</div>
+                            <div className="text-[10px] text-slate-400 font-mono">{ch.hint}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {selectedCountry.code !== 'KE' && (
+                    <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-200">
+                      Indicative rate: <strong>1 USD ≈ {effectiveLimits.indicativeUsdToKesRate} KES</strong>. Foreign mobile-money networks are not assumed supported — use SasaPay Hosted Card Checkout only if enabled above.
                     </div>
                   )}
 
                   <div>
                     <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-2">
-                      {selectedCountry.flag} {selectedCountry.name} Mobile / Payment Number
+                      {selectedCountry.flag} {selectedCountry.name} Mobile Number{isHostedDepositSelected ? ' (Optional)' : ''}
                     </label>
-                    <div className="flex items-center rounded-2xl border border-white/[0.09] bg-[#0B0E14] px-3.5 min-h-[48px] focus-within:border-orange-500">
+                    <div
+                      className={`flex items-center rounded-2xl border bg-[#0B0E14] px-3.5 min-h-[48px] transition-colors ${
+                        phoneInput && !parsedPhone.valid && !isHostedDepositSelected
+                          ? 'border-rose-500/70'
+                          : parsedPhone.valid && parsedPhone.isKenyan
+                          ? 'border-emerald-500/60'
+                          : 'border-white/[0.09] focus-within:border-orange-500'
+                      }`}
+                    >
                       <Smartphone className="w-4 h-4 text-emerald-400 mr-2.5 shrink-0" />
                       <input
                         type="tel"
-                        required
+                        required={!isHostedDepositSelected}
                         value={phoneInput}
-                        onChange={(e) => setPhoneInput(e.target.value)}
+                        onChange={(e) => {
+                          setPhoneInput(e.target.value);
+                          setNotice(null);
+                        }}
                         placeholder={selectedCountry.phonePlaceholder}
                         className="w-full bg-transparent text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none"
                       />
                     </div>
-                    {userEmail && !phoneNumber && (
+
+                    {phoneInput && parsedPhone.valid && parsedPhone.isKenyan && (
+                      <div className="mt-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-1.5 text-[11px] text-emerald-300 flex items-center justify-between gap-2">
+                        <span>
+                          Normalized: <strong className="font-mono">{parsedPhone.normalizedSasaPay}</strong>
+                        </span>
+                        <span className="font-mono text-[10px] text-emerald-200">
+                          {(selectedDepositMethod === 'airtel' || activeKeNetwork === 'airtel')
+                            ? 'Airtel · 63903'
+                            : 'M-PESA · 63902'}
+                        </span>
+                      </div>
+                    )}
+                    {phoneInput && !parsedPhone.valid && !isHostedDepositSelected && (
+                      <p className="text-[11px] text-rose-400 mt-1.5">{parsedPhone.error}</p>
+                    )}
+                    {phoneInput && parsedPhone.valid && !parsedPhone.isKenyan && !isHostedDepositSelected && (
+                      <p className="text-[11px] text-amber-300 mt-1.5">
+                        International number detected ({parsedPhone.e164}). Switch to Kenya (+254) for M-PESA / Airtel Money or select Hosted Card Checkout if enabled.
+                      </p>
+                    )}
+                    {userEmail && !phoneNumber && !phoneInput && (
                       <p className="text-[11px] text-slate-400 mt-1.5">
-                        Account: {userEmail} · Enter your phone number for payment confirmation.
+                        Account: {userEmail} · Enter 07XXXXXXXX, 01XXXXXXXX, or +254XXXXXXXXX.
                       </p>
                     )}
                   </div>
 
                   <button
                     type="submit"
-                    disabled={processing}
-                    className="w-full min-h-[48px] rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-60 text-white text-sm font-extrabold cursor-pointer flex items-center justify-center gap-2"
+                    disabled={processing || (!isHostedDepositSelected && (!parsedPhone.valid || !parsedPhone.isKenyan))}
+                    className="w-full min-h-[48px] rounded-2xl bg-orange-500 hover:bg-orange-400 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-extrabold cursor-pointer flex items-center justify-center gap-2"
                   >
                     {processing && <Loader2 className="w-4 h-4 animate-spin" />}
                     <span>
                       {processing
-                        ? 'Waiting for M-Pesa confirmation...'
-                        : `Deposit ${selectedCountry.currency} ${numericAmount.toLocaleString()}`}
+                        ? 'Waiting for SasaPay confirmation...'
+                        : isHostedDepositSelected
+                        ? `Continue to SasaPay Checkout · ${selectedCountry.currency} ${numericAmount.toLocaleString()}`
+                        : `Deposit KES ${numericAmount.toLocaleString()}`}
                     </span>
                   </button>
                   {processing && (
                     <p className="text-[11px] text-amber-300/90 text-center">
-                      Enter your M-Pesa PIN on your phone. Your balance updates only after real payment confirmation.
+                      Complete authorization on your phone or checkout page. Your wallet credits only after server verification.
                     </p>
                   )}
                 </>
@@ -1176,32 +1364,34 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
           {tab === 'withdraw' && (
             <form onSubmit={handleWithdraw} className="flex flex-col gap-3.5">
-              {withdrawGateways.length > 1 && (
-                <div>
-                  <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
-                    Payout Gateway
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {withdrawGateways.map((gw) => {
-                      const active = selectedWithdrawGateway === gw.id;
-                      return (
-                        <button
-                          key={gw.id}
-                          type="button"
-                          onClick={() => setSelectedWithdrawGateway(gw.id)}
-                          className={`min-h-[38px] px-3 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
-                              : 'bg-[#151922] border-white/[0.08] text-slate-300 hover:border-white/25'
-                          }`}
-                        >
-                          {gw.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
+                  SasaPay Withdrawal Channel
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {enabledWithdrawChannels.map((ch) => {
+                    const active = selectedWithdrawMethod === ch.id;
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedWithdrawMethod(ch.id);
+                          if (ch.id === 'mpesa' || ch.id === 'airtel') setKeNetworkOverride(ch.id);
+                        }}
+                        className={`min-h-[40px] px-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200'
+                            : 'bg-[#151922] border-white/[0.08] text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        <div className="text-xs font-bold leading-tight">{ch.label}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">{ch.hint}</div>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
+              </div>
 
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -1209,36 +1399,63 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                     {selectedCountry.flag} {selectedCountry.name} Recipient Number
                   </label>
                 </div>
-                <div className="flex items-center rounded-2xl border border-white/[0.09] bg-[#0B0E14] px-3.5 min-h-[46px] focus-within:border-orange-500">
+                <div
+                  className={`flex items-center rounded-2xl border bg-[#0B0E14] px-3.5 min-h-[46px] transition-colors ${
+                    phoneInput && !parsedPhone.valid
+                      ? 'border-rose-500/70'
+                      : parsedPhone.valid && parsedPhone.isKenyan
+                      ? 'border-emerald-500/60'
+                      : 'border-white/[0.09] focus-within:border-orange-500'
+                  }`}
+                >
                   <Smartphone className="w-4 h-4 text-emerald-400 mr-2.5 shrink-0" />
                   <input
                     type="tel"
                     required
                     value={phoneInput}
-                    onChange={(e) => setPhoneInput(e.target.value)}
+                    onChange={(e) => {
+                      setPhoneInput(e.target.value);
+                      setNotice(null);
+                    }}
                     placeholder={selectedCountry.phonePlaceholder}
                     className="w-full bg-transparent text-sm font-mono text-white placeholder:text-slate-600 focus:outline-none"
                   />
                 </div>
+                {phoneInput && parsedPhone.valid && parsedPhone.isKenyan && (
+                  <div className="mt-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-1.5 text-[11px] text-emerald-300 flex items-center justify-between gap-2">
+                    <span>
+                      Payout to: <strong className="font-mono">{parsedPhone.normalizedSasaPay}</strong>
+                    </span>
+                    <span className="font-mono text-[10px] text-emerald-200">
+                      {selectedWithdrawMethod === 'airtel' ? 'Airtel · 63903' : selectedWithdrawMethod === 'tkash' ? 'T-Kash · 63907' : selectedWithdrawMethod === 'sasapay_wallet' ? 'Wallet · 0' : 'M-PESA · 63902'}
+                    </span>
+                  </div>
+                )}
+                {phoneInput && !parsedPhone.valid && (
+                  <p className="text-[11px] text-rose-400 mt-1.5">{parsedPhone.error}</p>
+                )}
+                {phoneInput && parsedPhone.valid && !parsedPhone.isKenyan && (
+                  <p className="text-[11px] text-amber-300 mt-1.5">
+                    Only Kenyan (+254) SasaPay withdrawals are currently supported.
+                  </p>
+                )}
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-[11px] font-bold uppercase tracking-widest text-slate-400">
-                    Withdraw Amount
+                    Withdraw Amount (KES)
                   </label>
                   <span className="text-[11px] font-mono text-slate-400">
-                    Withdrawable: {selectedCountry.currency} {safeRealBalance.toLocaleString()} · Min {MIN_WITHDRAW_KES}
+                    Withdrawable: KES {safeRealBalance.toLocaleString()} · Min {effectiveLimits.minWithdraw}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 rounded-2xl border border-white/[0.09] bg-[#0B0E14] px-4 py-2.5 focus-within:border-orange-500">
-                  <span className="text-sm font-bold text-slate-400">
-                    {selectedCountry.currency}
-                  </span>
+                  <span className="text-sm font-bold text-slate-400">KES</span>
                   <input
                     type="number"
-                    min={MIN_WITHDRAW_KES}
-                    max={250000}
+                    min={effectiveLimits.minWithdraw}
+                    max={effectiveLimits.maxWithdraw}
                     value={withdrawAmount}
                     onChange={(e) => setWithdrawAmount(Math.max(0, Number(e.target.value) || 0))}
                     className="w-full bg-transparent text-xl font-black font-mono tabular-nums text-white focus:outline-none"
@@ -1260,20 +1477,35 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                     </button>
                   ))}
                 </div>
+                <div className="mt-2 rounded-xl bg-[#141822] border border-white/[0.07] px-3 py-2 text-[11px] text-slate-300 flex items-center justify-between gap-2">
+                  <span>Fee: <strong className="font-mono">KES {estimatedWithdrawFee.toLocaleString()}</strong></span>
+                  <span>Total Debit: <strong className="font-mono text-white">KES {estimatedTotalDebit.toLocaleString()}</strong></span>
+                </div>
+                {withdrawAmount >= effectiveLimits.requireManualApprovalAbove && (
+                  <p className="text-[11px] text-amber-300 mt-1">
+                    Withdrawals of KES {effectiveLimits.requireManualApprovalAbove.toLocaleString()}+ require admin approval before payout.
+                  </p>
+                )}
               </div>
 
               <button
                 type="submit"
-                disabled={processing || withdrawAmount > safeRealBalance || withdrawAmount < MIN_WITHDRAW_KES}
+                disabled={
+                  processing ||
+                  !parsedPhone.valid ||
+                  !parsedPhone.isKenyan ||
+                  estimatedTotalDebit > safeRealBalance ||
+                  withdrawAmount < effectiveLimits.minWithdraw
+                }
                 className="w-full min-h-[48px] rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-[#272D38] disabled:text-slate-500 disabled:cursor-not-allowed text-white text-sm font-bold cursor-pointer flex items-center justify-center gap-2"
               >
                 {processing && <Loader2 className="w-4 h-4 animate-spin" />}
                 <span>
                   {processing
-                    ? 'Sending Payout...'
-                    : withdrawAmount > safeRealBalance
-                    ? `Insufficient Real Balance (${selectedCountry.currency} ${safeRealBalance.toLocaleString()})`
-                    : `Withdraw ${selectedCountry.currency} ${withdrawAmount.toLocaleString()}`}
+                    ? 'Submitting SasaPay Payout...'
+                    : estimatedTotalDebit > safeRealBalance
+                    ? `Insufficient Real Balance (KES ${safeRealBalance.toLocaleString()})`
+                    : `Withdraw KES ${withdrawAmount.toLocaleString()}`}
                 </span>
               </button>
 

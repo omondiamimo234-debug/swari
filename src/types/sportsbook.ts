@@ -658,6 +658,47 @@ export interface PaymentApiIntegration {
   gateways: PaymentGatewaysMap;
 }
 
+export type SasaPayChannelId =
+  | 'mpesa'
+  | 'airtel'
+  | 'tkash'
+  | 'sasapay_wallet'
+  | 'card'
+  | 'intl_card'
+  | 'payment_link';
+
+export interface SasaPayChannelFlags {
+  mpesaDeposit: boolean;
+  airtelDeposit: boolean;
+  tkashDeposit: boolean;
+  sasapayWalletDeposit: boolean;
+  cardDeposit: boolean;
+  intlCardDeposit: boolean;
+  paymentLinkDeposit: boolean;
+  mpesaWithdraw: boolean;
+  airtelWithdraw: boolean;
+  tkashWithdraw: boolean;
+  sasapayWalletWithdraw: boolean;
+}
+
+export interface SasaPayLimitsAndFees {
+  minDeposit: number;
+  maxDeposit: number;
+  minWithdraw: number;
+  maxWithdraw: number;
+  withdrawFeeFlat: number;
+  withdrawFeePct: number;
+  requireManualApprovalAbove: number;
+  indicativeUsdToKesRate: number;
+}
+
+export interface SasaPayPublicConfig {
+  environment: 'sandbox' | 'production';
+  channels: SasaPayChannelFlags;
+  limits: SasaPayLimitsAndFees;
+  updatedAtIso: string;
+}
+
 export interface PublicGatewayOption {
   id: PaymentProviderId;
   label: string;

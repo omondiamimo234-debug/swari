@@ -1195,5 +1195,24 @@ service cloud.firestore {
           (isOwner(userId) || isAdmin());
       }
     }
+
+    match /sasapayConfig/{docId} {
+      allow get, list: if true;
+      allow create, update: if isAdmin() &&
+        docId == 'public' &&
+        request.resource.data.keys().hasAll(['environment', 'channels', 'limits', 'updatedAtIso']) &&
+        request.resource.data.keys().hasOnly(['environment', 'channels', 'limits', 'updatedAtIso']) &&
+        request.resource.data.environment in ['sandbox', 'production'] &&
+        request.resource.data.channels is map &&
+        request.resource.data.limits is map &&
+        request.resource.data.updatedAtIso is string &&
+        request.resource.data.updatedAtIso.size() <= 40;
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create, update, delete: if false;
+    }
   }
 }

@@ -3851,6 +3851,8 @@ export default function App() {
       countryCode?: string;
       currency?: string;
       network?: string;
+      channel?: string;
+      networkCode?: string;
       checkoutMode?: 'collection' | 'payment_link';
     }
   ): Promise<WalletActionResult> => {
@@ -3876,12 +3878,14 @@ export default function App() {
       let idToken = await firebaseUser.getIdToken();
       const depositPayload = JSON.stringify({
         amount,
-        phone: cleanPhone,
+        phone: cleanPhone || phone,
         countryCode: activeCountry.code,
         currency: activeCurrency,
-        network: opts?.network || activeCountry.defaultNetwork,
+        network: opts?.channel || opts?.network || activeCountry.defaultNetwork,
+        ...(opts?.channel ? { channel: opts.channel } : {}),
+        ...(opts?.networkCode ? { networkCode: opts.networkCode } : {}),
         ...(opts?.checkoutMode ? { checkoutMode: opts.checkoutMode } : {}),
-        ...(provider ? { provider } : {}),
+        provider: 'sasapay',
       });
       let res = await fetch('/api/mpesa/deposit', {
         method: 'POST',
@@ -4316,7 +4320,7 @@ export default function App() {
     amount: number,
     phone: string,
     provider?: PaymentProviderId,
-    opts?: { countryCode?: string; currency?: string; network?: string }
+    opts?: { countryCode?: string; currency?: string; network?: string; channel?: string; networkCode?: string }
   ): Promise<WalletActionResult> => {
     if (!firebaseUser) {
       return { ok: false, error: 'Please sign in first to withdraw.' };
@@ -4358,11 +4362,13 @@ export default function App() {
         },
         body: JSON.stringify({
           amount,
-          phone: cleanPhone,
+          phone: cleanPhone || phone,
           countryCode: activeCountry.code,
           currency: activeCurrency,
-          network: opts?.network || activeCountry.defaultNetwork,
-          ...(provider ? { provider } : {}),
+          network: opts?.channel || opts?.network || activeCountry.defaultNetwork,
+          ...(opts?.channel ? { channel: opts.channel } : {}),
+          ...(opts?.networkCode ? { networkCode: opts.networkCode } : {}),
+          provider: 'sasapay',
           recipientName: firebaseUser.displayName || profile?.displayName || 'SwariBet Player',
         }),
       });

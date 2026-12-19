@@ -251,7 +251,10 @@ export const CrashBetProvider: React.FC<{
 
         // 2. Check Auto Cash Out while active in same round
         if (p.placedRoundKey === snap.roundKey && p.cashedOutAt === null && p.autoCashOut) {
-          const hitWhileFlying = snap.phase === 'flying' && snap.multiplier >= p.autoTarget;
+          const hitWhileFlying =
+            snap.source === 'server' &&
+            snap.phase === 'flying' &&
+            snap.multiplier >= p.autoTarget;
           const hitBeforeCrash =
             snap.phase === 'crashed' &&
             snap.crashPoint !== null &&

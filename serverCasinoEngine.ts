@@ -507,7 +507,19 @@ export class ServerCasinoControlEngine {
     }
 
     const cp = Math.max(1.0, Math.min(500, Number(opts.crashPoint) || 2.0));
-    const idxToPatch = opts.target === 'active' && current && now - current.startMs < current.waitMs ? 0 : 1;
+    let idxToPatch = 1;
+    if (opts.target === 'active' && current) {
+      const localMs = now - current.startMs;
+      if (localMs < current.waitMs) {
+        idxToPatch = 0;
+      } else if (localMs < current.waitMs + current.flightMs) {
+        const elapsedFlightSec = Math.max(0, (localMs - current.waitMs) / 1000);
+        const liveMult = Number(Math.pow(Math.E, GROWTH_RATE * elapsedFlightSec).toFixed(2));
+        if (cp >= liveMult) {
+          idxToPatch = 0;
+        }
+      }
+    }
     const targetRound = queue[idxToPatch];
     if (targetRound) {
       const oldTotal = targetRound.waitMs + targetRound.flightMs + targetRound.holdMs;

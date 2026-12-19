@@ -60,7 +60,7 @@ const serverCrashCache = new Map<string, CachedCrashEntry>();
 const inFlightCrashPolls = new Map<string, Promise<ServerPublicCrashState | null>>();
 const lastCrashPollMs = new Map<string, number>();
 const verifiedRoundCache = new Map<string, number | 'pending' | 'unknown'>();
-const MIN_CRASH_POLL_INTERVAL_MS = 1200;
+const MIN_CRASH_POLL_INTERVAL_MS = 400;
 
 export async function pollServerCrashState(
   gameId: string,
@@ -215,7 +215,7 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
   const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const publicPaused = isGamePausedInConfig(getCachedPublicCasinoConfig(), gameId);
 
-  if (cached && nowPerf - cached.receivedPerfMs < 4000) {
+  if (cached && nowPerf - cached.receivedPerfMs < 15000) {
     const st = cached.state;
     const dtSec = Math.max(0, (nowPerf - cached.receivedPerfMs) / 1000);
     const paused = Boolean(st.paused || publicPaused);
@@ -240,7 +240,10 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
     }
 
     if (st.phase === 'flying') {
-      const elapsedFlightSec = st.elapsedFlightSec + dtSec;
+      // Smoothly interpolate up to 1.5s ahead while awaiting the next authoritative server poll
+      // so the plane never races far past low crash targets like 1.34x and snaps backward.
+      const clampedDtSec = Math.min(dtSec, 1.5);
+      const elapsedFlightSec = st.elapsedFlightSec + clampedDtSec;
       const multiplier = Number(Math.pow(Math.E, GROWTH_RATE * elapsedFlightSec).toFixed(2));
       return {
         gameId,

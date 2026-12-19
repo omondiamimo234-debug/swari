@@ -205,7 +205,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     void pollServerCrashState(game.id);
     const interval = window.setInterval(() => {
       void pollServerCrashState(game.id);
-    }, 1500);
+    }, 450);
     const onControlUpdate = () => {
       void pollServerCrashState(game.id, true);
     };

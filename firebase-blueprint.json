@@ -672,6 +672,39 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["globalMode", "globalWinRatePct", "maxMultiplierCap", "pausedGames", "updatedAtIso", "updatedAt"]
+    },
+    "SasaPayPublicConfig": {
+      "title": "SasaPayPublicConfig",
+      "description": "Public secret-free SasaPay merchant environment, enabled channels, and limits/fees configuration managed exclusively by Admins.",
+      "type": "object",
+      "properties": {
+        "environment": { "type": "string", "enum": ["sandbox", "production"] },
+        "channels": { "type": "object" },
+        "limits": { "type": "object" },
+        "updatedAtIso": { "type": "string" }
+      },
+      "required": ["environment", "channels", "limits", "updatedAtIso"]
+    },
+    "FinancialAuditLog": {
+      "title": "FinancialAuditLog",
+      "description": "Immutable server-written audit log of deposits, withdrawals, manual reviews, callback deduplication, and payment config updates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "event": { "type": "string" },
+        "reference": { "type": "string" },
+        "uid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "channel": { "type": "string" },
+        "networkCode": { "type": "string" },
+        "amount": { "type": "number" },
+        "fee": { "type": "number" },
+        "currency": { "type": "string" },
+        "status": { "type": "string" },
+        "note": { "type": "string" },
+        "createdAtIso": { "type": "string" }
+      },
+      "required": ["id", "event", "reference", "status", "note", "createdAtIso"]
     }
   },
   "firestore": {
@@ -738,6 +771,14 @@
     "/supportThreads/{threadId}": {
       "schema": { "$ref": "#/entities/SupportThread" },
       "description": "Real-time Live Support and AI support threads between signed-in players and Admins."
+    },
+    "/sasapayConfig/{docId}": {
+      "schema": { "$ref": "#/entities/SasaPayPublicConfig" },
+      "description": "Secret-free SasaPay merchant settings readable by clients and editable exclusively by Admins."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/FinancialAuditLog" },
+      "description": "Immutable server-only financial audit logs readable exclusively by Admins."
     }
   }
 }

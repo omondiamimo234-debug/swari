@@ -1,0 +1,10963 @@
+import 'dotenv/config';
+import { GoogleGenAI } from '@google/genai';
+import crypto from 'crypto';
+import express from 'express';
+import fs from 'fs';
+import http from 'http';
+import path from 'path';
+import sharp from 'sharp';
+import { fileURLToPath } from 'url';
+import { CASINO_GAMES } from './src/data/sportsbookData';
+import { ServerCasinoControlEngine } from './serverCasinoEngine';
+import {
+  checkAdminDatabaseAccess,
+  creditDepositTransactionAdmin,
+  deleteServiceAccountJson,
+  diagnoseFirestoreConnections,
+  getPrimaryAdminApp,
+  getPrimaryAdminDb,
+  getSecondaryServiceAccountStatus,
+  getServiceAccountStatus,
+  getStoredFirebaseEnvStatus,
+  initDualFirebaseAdmin,
+  mirrorAdminDocSet,
+  readAdminDoc,
+  saveFirebaseEnvSettings,
+  saveServiceAccountJson,
+} from './serverFirebaseAdmin';
+import {
+  PUSH_DOMAIN,
+  PUSH_PROJECT_ID,
+  PUSH_SENDER_ID,
+  getAdminPushOverview,
+  getPushConfig,
+  listMyPushDevices,
+  normalizeCategory,
+  registerDeviceToken,
+  savePushConfig,
+  sendPushNotification,
+  sendVerifiedBetStatusNotification,
+  sendVerifiedDepositNotification,
+  setPushIconResolver,
+  unregisterDeviceToken,
+  updateDevicePreferences,
+} from './serverPushService';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+interface CachedEntry<T> {
+  expiresAt: number;
+  data: T;
+}
+
+const cache = new Map<string, CachedEntry<unknown>>();
+
+// ---------------------------------------------------------------------------
+// Firebase Auth JWT Verification (Zero-dependency RS256 verification via Google x509 certs)
+// ---------------------------------------------------------------------------
+function loadFirebaseConfig(): { projectId: string; firestoreDatabaseId: string; apiKey: string } {
+  try {
+    const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+        projectId?: string;
+        firestoreDatabaseId?: string;
+        apiKey?: string;
+      };
+      return {
+        projectId: parsed.projectId || process.env.FIREBASE_PROJECT_ID || '',
+        firestoreDatabaseId: parsed.firestoreDatabaseId || '',
+        apiKey: parsed.apiKey || process.env.FIREBASE_API_KEY || '',
+      };
+    }
+  } catch {
+    // Fallback below
+  }
+  return {
+    projectId: process.env.FIREBASE_PROJECT_ID || '',
+    firestoreDatabaseId: '',
+    apiKey: process.env.FIREBASE_API_KEY || '',
+  };
+}
+
+const AUTH_FIREBASE_CONFIG = {
+  projectId: 'swaribet',
+  firestoreDatabaseId: 'ai-studio-swaribet-58365b92-b48a-4b2a-b5fd-24f12cf8c6fd',
+  apiKey: 'AIzaSyBhOXenoboPgr6TlEAadTVDh_uAdeI_AVA',
+};
+
+const {
+  projectId: FIREBASE_PROJECT_ID,
+  firestoreDatabaseId: FIREBASE_DATABASE_ID,
+  apiKey: FIREBASE_API_KEY,
+} = loadFirebaseConfig();
+
+const ALLOWED_FIREBASE_PROJECT_IDS = new Set<string>(
+  [FIREBASE_PROJECT_ID, AUTH_FIREBASE_CONFIG.projectId].filter(Boolean)
+);
+
+initDualFirebaseAdmin({
+  projectId: AUTH_FIREBASE_CONFIG.projectId,
+  primaryDatabaseId: AUTH_FIREBASE_CONFIG.firestoreDatabaseId,
+  secondaryProjectId: process.env.FIREBASE_SECONDARY_PROJECT_ID || FIREBASE_PROJECT_ID,
+  secondaryDatabaseId: process.env.FIREBASE_SECONDARY_DATABASE_ID || FIREBASE_DATABASE_ID,
+});
+
+function buildFirestoreRestBaseUrl(projectId: string, databaseId: string): string {
+  if (!projectId) return '';
+  const dbId = databaseId || '(default)';
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents`;
+}
+
+function getFirestoreRestTargets(): Array<{ base: string; apiKey: string }> {
+  const targets: Array<{ base: string; apiKey: string }> = [];
+  if (AUTH_FIREBASE_CONFIG.projectId && AUTH_FIREBASE_CONFIG.apiKey) {
+    targets.push({
+      base: buildFirestoreRestBaseUrl(
+        AUTH_FIREBASE_CONFIG.projectId,
+        AUTH_FIREBASE_CONFIG.firestoreDatabaseId
+      ),
+      apiKey: AUTH_FIREBASE_CONFIG.apiKey,
+    });
+  }
+  if (
+    FIREBASE_PROJECT_ID &&
+    FIREBASE_API_KEY &&
+    (FIREBASE_PROJECT_ID !== AUTH_FIREBASE_CONFIG.projectId ||
+      FIREBASE_DATABASE_ID !== AUTH_FIREBASE_CONFIG.firestoreDatabaseId)
+  ) {
+    targets.push({
+      base: buildFirestoreRestBaseUrl(FIREBASE_PROJECT_ID, FIREBASE_DATABASE_ID),
+      apiKey: FIREBASE_API_KEY,
+    });
+  }
+  return targets;
+}
+
+function fromFirestoreRestValue(val: unknown): unknown {
+  if (!val || typeof val !== 'object') return undefined;
+  const v = val as Record<string, unknown>;
+  if ('stringValue' in v) return String(v.stringValue ?? '');
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('timestampValue' in v) return String(v.timestampValue ?? '');
+  if ('nullValue' in v) return null;
+  if ('arrayValue' in v) {
+    const arr = (v.arrayValue as { values?: unknown[] } | undefined)?.values;
+    return Array.isArray(arr) ? arr.map((item) => fromFirestoreRestValue(item)) : [];
+  }
+  if ('mapValue' in v) {
+    const fields = (v.mapValue as { fields?: Record<string, unknown> } | undefined)?.fields;
+    if (!fields || typeof fields !== 'object') return {};
+    const out: Record<string, unknown> = {};
+    for (const [k, fv] of Object.entries(fields)) {
+      out[k] = fromFirestoreRestValue(fv);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function decodeFirestoreRestDocument(doc: unknown): Record<string, unknown> | null {
+  if (!doc || typeof doc !== 'object') return null;
+  const fields = (doc as { fields?: Record<string, unknown> }).fields;
+  if (!fields || typeof fields !== 'object') return null;
+  const out: Record<string, unknown> = {};
+  for (const [k, fv] of Object.entries(fields)) {
+    out[k] = fromFirestoreRestValue(fv);
+  }
+  return out;
+}
+
+async function fetchFirestorePublicDoc(docPath: string): Promise<Record<string, unknown> | null> {
+  const targets = getFirestoreRestTargets();
+  if (targets.length === 0) return null;
+  const cleanPath = docPath.replace(/^\/+/, '');
+  for (const target of targets) {
+    try {
+      const url = `${target.base}/${cleanPath}?key=${encodeURIComponent(target.apiKey)}`;
+      const res = await fetch(url, {
+        cache: 'no-store',
+        headers: {
+          Accept: 'application/json',
+          'Cache-Control': 'no-cache, no-store',
+          Pragma: 'no-cache',
+        },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!res.ok) continue;
+      const json = await res.json();
+      const decoded = decodeFirestoreRestDocument(json);
+      if (decoded) return decoded;
+    } catch {
+      // Try next configured database
+    }
+  }
+  return null;
+}
+
+async function runFirestoreActiveQuery(collectionId: string, limitCount = 100): Promise<Record<string, unknown>[] | null> {
+  const targets = getFirestoreRestTargets();
+  if (targets.length === 0) return null;
+  for (const target of targets) {
+    try {
+      const url = `${target.base}:runQuery?key=${encodeURIComponent(target.apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'Cache-Control': 'no-cache, no-store',
+          Pragma: 'no-cache',
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'active' },
+                op: 'EQUAL',
+                value: { booleanValue: true },
+              },
+            },
+            limit: limitCount,
+          },
+        }),
+        signal: AbortSignal.timeout(4500),
+      });
+      if (!res.ok) continue;
+      const rows = (await res.json()) as Array<{ document?: unknown }>;
+      if (!Array.isArray(rows)) continue;
+      const docs: Record<string, unknown>[] = [];
+      for (const row of rows) {
+        const decoded = decodeFirestoreRestDocument(row?.document);
+        if (decoded) docs.push(decoded);
+      }
+      if (docs.length > 0) return docs;
+    } catch {
+      // Try next configured database
+    }
+  }
+  return null;
+}
+let googleCertsCache: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function getGooglePublicCerts(): Promise<Record<string, string>> {
+  if (googleCertsCache && googleCertsCache.expiresAt > Date.now()) {
+    return googleCertsCache.certs;
+  }
+  const res = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com',
+    { signal: AbortSignal.timeout(5000) }
+  );
+  if (!res.ok) {
+    throw new Error('Failed to fetch Firebase signing certificates');
+  }
+  const certs = (await res.json()) as Record<string, string>;
+  const cc = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cc.match(/max-age=(\d+)/);
+  const ttlMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600_000;
+  googleCertsCache = { certs, expiresAt: Date.now() + ttlMs };
+  return certs;
+}
+
+function decodeBase64Url(input: string): Buffer {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+  return Buffer.from(normalized + pad, 'base64');
+}
+
+async function verifyFirebaseIdToken(
+  token: string
+): Promise<{
+  uid: string;
+  email?: string;
+  emailVerified?: boolean;
+  phoneNumber?: string;
+  name?: string;
+  signInProvider?: string;
+}> {
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Invalid token structure');
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = JSON.parse(decodeBase64Url(headerB64).toString('utf8')) as {
+    alg?: string;
+    kid?: string;
+  };
+  const payload = JSON.parse(decodeBase64Url(payloadB64).toString('utf8')) as {
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    exp?: number;
+    email?: string;
+    email_verified?: boolean;
+    phone_number?: string;
+    name?: string;
+    firebase?: {
+      sign_in_provider?: string;
+    };
+  };
+
+  if (header.alg !== 'RS256' || !header.kid) {
+    throw new Error('Unsupported token algorithm');
+  }
+  const tokenAud = String(payload.aud || '');
+  if (!tokenAud || !ALLOWED_FIREBASE_PROJECT_IDS.has(tokenAud)) {
+    throw new Error('Invalid token audience');
+  }
+  if (payload.iss !== `https://securetoken.google.com/${tokenAud}`) {
+    throw new Error('Invalid token issuer');
+  }
+  if (!payload.sub || typeof payload.exp !== 'number' || payload.exp * 1000 <= Date.now()) {
+    throw new Error('Token expired or missing subject');
+  }
+
+  let certs = await getGooglePublicCerts();
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    googleCertsCache = null;
+    certs = await getGooglePublicCerts();
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw new Error('Unknown signing key');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const sigBuf = decodeBase64Url(sigB64);
+  if (!verifier.verify(certPem, sigBuf)) {
+    throw new Error('Invalid token signature');
+  }
+
+  return {
+    uid: payload.sub,
+    email: payload.email,
+    emailVerified: Boolean(payload.email_verified),
+    phoneNumber: payload.phone_number,
+    name: payload.name,
+    signInProvider: payload.firebase?.sign_in_provider,
+  };
+}
+
+const DEFAULT_ADMIN_EMAILS = ['amivoncompanyltd@gmail.com', 'amishnetke@gmail.com'];
+const ENV_ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '')
+  .split(',')
+  .map((e) => e.trim().toLowerCase())
+  .filter(Boolean);
+const ADMIN_EMAILS = Array.from(new Set([...DEFAULT_ADMIN_EMAILS, ...ENV_ADMIN_EMAILS]));
+
+function isServerAdminEmail(email?: string): boolean {
+  return Boolean(email && ADMIN_EMAILS.includes(email.toLowerCase()));
+}
+
+async function requireFirebaseAuth(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ ok: false, error: 'Sign in required.' });
+    return;
+  }
+  const token = authHeader.slice(7).trim();
+  try {
+    const user = await verifyFirebaseIdToken(token);
+    (
+      req as express.Request & {
+        authUser?: {
+          uid: string;
+          email?: string;
+          emailVerified?: boolean;
+          phoneNumber?: string;
+          name?: string;
+          signInProvider?: string;
+        };
+      }
+    ).authUser = user;
+    next();
+  } catch {
+    res.status(401).json({ ok: false, error: 'Session verification failed. Please sign in again.' });
+  }
+}
+
+function requireAdminAuth(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const authUser = (
+    req as express.Request & {
+      authUser?: {
+        uid: string;
+        email?: string;
+        emailVerified?: boolean;
+        signInProvider?: string;
+      };
+    }
+  ).authUser;
+  if (
+    !isServerAdminEmail(authUser?.email) ||
+    (!authUser?.emailVerified && authUser?.signInProvider !== 'google.com')
+  ) {
+    res.status(403).json({ ok: false, error: 'Administrator authentication required.' });
+    return;
+  }
+  next();
+}
+
+// ---------------------------------------------------------------------------
+// Persistent Server-Side API Integrations (.data/api_integrations.json)
+// Admin can configure SasaPay, Paystack, Daraja & Custom gateways independently (1 by 1)
+// ---------------------------------------------------------------------------
+const DATA_DIR = path.resolve(__dirname, '.data');
+const API_INTEGRATIONS_FILE = path.join(DATA_DIR, 'api_integrations.json');
+const DEPOSIT_ACCOUNTS_FILE = path.join(DATA_DIR, 'deposit_accounts.json');
+const MANUAL_DEPOSITS_FILE = path.join(DATA_DIR, 'manual_deposits.json');
+
+type PaymentProviderId = 'sasapay' | 'paystack' | 'daraja' | 'custom';
+
+interface PaymentGatewayConfig {
+  provider: PaymentProviderId;
+  label: string;
+  enabled: boolean;
+  allowDeposit: boolean;
+  allowWithdraw: boolean;
+  environment: 'sandbox' | 'production';
+  baseUrl: string;
+  apiKey: string;
+  secretKey: string;
+  webhookSecret: string;
+  merchantCode: string;
+  paybillCode?: string;
+  tillCode?: string;
+  defaultMerchantType?: 'paybill' | 'till';
+  callbackUrl: string;
+  ipnUrl: string;
+  shortcode: string;
+  passkey: string;
+  initiatorName: string;
+  securityCredential: string;
+  depositPath: string;
+  withdrawPath: string;
+  quotePath: string;
+}
+
+interface PaymentGatewaysMap {
+  sasapay: PaymentGatewayConfig;
+  paystack: PaymentGatewayConfig;
+  daraja: PaymentGatewayConfig;
+  custom: PaymentGatewayConfig;
+}
+
+interface PaymentApiIntegrationConfig {
+  primaryProvider: PaymentProviderId;
+  gateways: PaymentGatewaysMap;
+}
+
+interface SportsApiIntegrationConfig {
+  provider: 'sportscore' | 'custom';
+  baseUrl: string;
+  apiKey: string;
+  apiKeyHeader: string;
+  liveEndpoint: string;
+  fixturesEndpoint: string;
+}
+
+interface AdminIntegrationsStore {
+  payment: PaymentApiIntegrationConfig;
+  sports: SportsApiIntegrationConfig;
+  updatedAtIso: string;
+}
+
+function isDisallowedInternalHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (
+    h === 'localhost' ||
+    h === '0.0.0.0' ||
+    h === '::' ||
+    h === '::1' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h === 'metadata.google.internal'
+  ) {
+    return true;
+  }
+  if (/^127\./.test(h) || /^10\./.test(h) || /^169\.254\./.test(h) || /^192\.168\./.test(h)) {
+    return true;
+  }
+  const m172 = h.match(/^172\.(\d{1,3})\./);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) {
+    return true;
+  }
+  const mCgnat = h.match(/^100\.(\d{1,3})\./);
+  if (mCgnat && Number(mCgnat[1]) >= 64 && Number(mCgnat[1]) <= 127) {
+    return true;
+  }
+  if (/^(fe80|fc00|fd[0-9a-f]{2}|::ffff:127\.|::ffff:10\.|::ffff:192\.168\.|::ffff:169\.254\.)/i.test(h)) {
+    return true;
+  }
+  return false;
+}
+
+function sanitizeExternalApiBaseUrl(raw: unknown, fallbackUrl: string): string {
+  const val = String(raw || '').trim().slice(0, 300);
+  if (!val) return fallbackUrl;
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol !== 'https:') return fallbackUrl;
+    if (parsed.username || parsed.password) return fallbackUrl;
+    if (isDisallowedInternalHost(parsed.hostname)) return fallbackUrl;
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return fallbackUrl;
+  }
+}
+
+function validateUserProvidedApiBaseUrl(raw: string): { ok: true; url: string } | { ok: false; error: string } {
+  const trimmed = raw.trim().slice(0, 300);
+  if (!trimmed) return { ok: true, url: '' };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Base URL must be a valid HTTPS URL (e.g. https://api.example.com).' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, error: 'API Base URL must use HTTPS.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'API Base URL must not contain embedded credentials.' };
+  }
+  if (isDisallowedInternalHost(parsed.hostname)) {
+    return { ok: false, error: 'API Base URL cannot target private or local network addresses.' };
+  }
+  return { ok: true, url: parsed.toString().replace(/\/+$/, '') };
+}
+
+function sanitizeApiPath(raw: unknown, fallbackPath: string): string {
+  const trimmed = String(raw || '').trim().slice(0, 180);
+  if (!trimmed) return fallbackPath;
+  const withSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  if (withSlash.startsWith('//') || withSlash.includes('..') || /[\s\r\n<>]/.test(withSlash)) {
+    return fallbackPath;
+  }
+  if (!/^\/[a-zA-Z0-9/_?&=.{}-]+$/.test(withSlash)) {
+    return fallbackPath;
+  }
+  return withSlash;
+}
+
+function sanitizeHeaderName(raw: unknown, fallbackHeader: string): string {
+  const trimmed = String(raw || '').trim().slice(0, 64);
+  if (!trimmed) return fallbackHeader;
+  return /^[a-zA-Z0-9-]{2,64}$/.test(trimmed) ? trimmed : fallbackHeader;
+}
+
+function getPublicAppOrigin(req?: express.Request): string {
+  const envUrl = String(process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (
+    envUrl &&
+    !envUrl.includes('MY_APP_URL') &&
+    (envUrl.startsWith('https://') || envUrl.startsWith('http://'))
+  ) {
+    return envUrl;
+  }
+  if (req) {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+    if (host && !host.startsWith('localhost') && !host.startsWith('127.0.0.1')) {
+      return `${proto === 'http' ? 'http' : 'https'}://${host}`;
+    }
+  }
+  return 'https://swaribet.shop';
+}
+
+function sanitizeGatewayCredential(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^["'`]+|["'`]+$/g, '')
+    .replace(/[\r\n\t]+/g, '')
+    .trim();
+}
+
+function resolveGatewayCallbackUrl(
+  configuredUrl: string | undefined,
+  apiPath: string,
+  req?: express.Request
+): string {
+  const raw = String(configuredUrl || '').trim();
+  if (raw && (raw.startsWith('https://') || raw.startsWith('http://'))) {
+    return raw;
+  }
+  return `${getPublicAppOrigin(req)}${apiPath}`;
+}
+
+function normalizeGatewayPath(rawPath: string | undefined, fallback: string): string {
+  const cleaned = String(rawPath || fallback).trim().replace(/^\/+/, '');
+  return `/${cleaned}`;
+}
+
+function parsePaymentAmount(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+  if (typeof value === 'string') {
+    const cleaned = value.replace(/[,\sKESksh]/gi, '').trim();
+    if (!cleaned) return NaN;
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) ? parsed : NaN;
+  }
+  return NaN;
+}
+
+function defaultGatewayFor(provider: PaymentProviderId): PaymentGatewayConfig {
+  switch (provider) {
+    case 'sasapay':
+      return {
+        provider: 'sasapay',
+        label: 'SasaPay',
+        enabled: false,
+        allowDeposit: true,
+        allowWithdraw: true,
+        environment: 'sandbox',
+        baseUrl: 'https://sandbox.sasapay.app/api/v1',
+        apiKey: '',
+        secretKey: '',
+        webhookSecret: '',
+        merchantCode: '',
+        paybillCode: '',
+        tillCode: '',
+        defaultMerchantType: 'paybill',
+        callbackUrl: `${getPublicAppOrigin()}/api/sasapay/callback`,
+        ipnUrl: `${getPublicAppOrigin()}/api/sasapay/ipn`,
+        shortcode: '',
+        passkey: '',
+        initiatorName: '',
+        securityCredential: '',
+        depositPath: '/payments/request-payment/',
+        withdrawPath: '/payments/b2c/',
+        quotePath: '',
+      };
+    case 'daraja':
+      return {
+        provider: 'daraja',
+        label: 'M-Pesa Daraja',
+        enabled: false,
+        allowDeposit: true,
+        allowWithdraw: true,
+        environment: 'sandbox',
+        baseUrl: 'https://sandbox.safaricom.co.ke',
+        apiKey: '',
+        secretKey: '',
+        webhookSecret: '',
+        merchantCode: '',
+        callbackUrl: `${getPublicAppOrigin()}/api/daraja/callback`,
+        ipnUrl: `${getPublicAppOrigin()}/api/daraja/callback`,
+        shortcode: '',
+        passkey: '',
+        initiatorName: '',
+        securityCredential: '',
+        depositPath: '/mpesa/stkpush/v1/processrequest',
+        withdrawPath: '/mpesa/b2c/v3/paymentrequest',
+        quotePath: '',
+      };
+    case 'paystack':
+      return {
+        provider: 'paystack',
+        label: 'Paystack',
+        enabled: false,
+        allowDeposit: true,
+        allowWithdraw: true,
+        environment: 'sandbox',
+        baseUrl: 'https://api.paystack.co',
+        apiKey: '',
+        secretKey: '',
+        webhookSecret: '',
+        merchantCode: '',
+        callbackUrl: `${getPublicAppOrigin()}/api/paystack/callback`,
+        ipnUrl: `${getPublicAppOrigin()}/api/paystack/webhook`,
+        shortcode: '',
+        passkey: '',
+        initiatorName: '',
+        securityCredential: '',
+        depositPath: '/charge',
+        withdrawPath: '/transfer',
+        quotePath: '/balance',
+      };
+    case 'custom':
+    default:
+      return {
+        provider: 'custom',
+        label: 'Custom Gateway',
+        enabled: false,
+        allowDeposit: true,
+        allowWithdraw: true,
+        environment: 'production',
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: '',
+        secretKey: '',
+        webhookSecret: '',
+        merchantCode: '',
+        callbackUrl: `${getPublicAppOrigin()}/api/custom/callback`,
+        ipnUrl: `${getPublicAppOrigin()}/api/custom/callback`,
+        shortcode: '',
+        passkey: '',
+        initiatorName: '',
+        securityCredential: '',
+        depositPath: '/charges',
+        withdrawPath: '/disbursements',
+        quotePath: '/disbursements/quote',
+      };
+  }
+}
+
+function defaultAdminIntegrations(): AdminIntegrationsStore {
+  return {
+    payment: {
+      primaryProvider: 'sasapay',
+      gateways: {
+        sasapay: defaultGatewayFor('sasapay'),
+        paystack: defaultGatewayFor('paystack'),
+        daraja: defaultGatewayFor('daraja'),
+        custom: defaultGatewayFor('custom'),
+      },
+    },
+    sports: {
+      provider: 'sportscore',
+      baseUrl: sanitizeExternalApiBaseUrl(process.env.SPORTSCORE_BASE_URL, 'https://sportscore.com'),
+      apiKey: '',
+      apiKeyHeader: 'X-Api-Key',
+      liveEndpoint: '/api/v1/{sport}/live',
+      fixturesEndpoint: '/api/v1/fixtures?sport={sport}&date={date}&limit=500',
+    },
+    updatedAtIso: '',
+  };
+}
+
+function sanitizeGatewayConfig(
+  provider: PaymentProviderId,
+  raw: Partial<PaymentGatewayConfig> | undefined,
+  existing?: PaymentGatewayConfig
+): PaymentGatewayConfig {
+  const def = existing || defaultGatewayFor(provider);
+  const env = raw?.environment === 'production' ? 'production' : raw?.environment === 'sandbox' ? 'sandbox' : def.environment;
+  let candidateBase = raw?.baseUrl !== undefined ? String(raw.baseUrl || '').trim() : def.baseUrl;
+  if (provider === 'sasapay' && (!candidateBase || candidateBase.includes('sasapay.app'))) {
+    candidateBase = env === 'production' ? 'https://api.sasapay.app/api/v1' : 'https://sandbox.sasapay.app/api/v1';
+  } else if (provider === 'daraja' && (!candidateBase || candidateBase.includes('safaricom.co.ke'))) {
+    candidateBase = env === 'production' ? 'https://api.safaricom.co.ke' : 'https://sandbox.safaricom.co.ke';
+  }
+  const paybillCode =
+    raw?.paybillCode !== undefined ? String(raw.paybillCode || '').trim().slice(0, 40) : def.paybillCode || '';
+  const tillCode =
+    raw?.tillCode !== undefined ? String(raw.tillCode || '').trim().slice(0, 40) : def.tillCode || '';
+  const defaultMerchantType: 'paybill' | 'till' =
+    raw?.defaultMerchantType === 'till'
+      ? 'till'
+      : raw?.defaultMerchantType === 'paybill'
+      ? 'paybill'
+      : def.defaultMerchantType === 'till'
+      ? 'till'
+      : 'paybill';
+  const rawMerchant =
+    raw?.merchantCode !== undefined ? String(raw.merchantCode || '').trim().slice(0, 80) : def.merchantCode;
+  const resolvedMerchantCode =
+    provider === 'sasapay'
+      ? (defaultMerchantType === 'till' ? tillCode || paybillCode : paybillCode || tillCode) || rawMerchant
+      : rawMerchant;
+
+  return {
+    provider,
+    label: String(raw?.label || def.label).trim().slice(0, 40) || def.label,
+    enabled: raw?.enabled !== undefined ? Boolean(raw.enabled) : def.enabled,
+    allowDeposit: raw?.allowDeposit !== undefined ? Boolean(raw.allowDeposit) : def.allowDeposit,
+    allowWithdraw: raw?.allowWithdraw !== undefined ? Boolean(raw.allowWithdraw) : def.allowWithdraw,
+    environment: env,
+    baseUrl: sanitizeExternalApiBaseUrl(candidateBase, def.baseUrl),
+    apiKey: raw?.apiKey !== undefined ? String(raw.apiKey || '').trim().slice(0, 500) : def.apiKey,
+    secretKey: raw?.secretKey !== undefined ? String(raw.secretKey || '').trim().slice(0, 500) : def.secretKey,
+    webhookSecret: raw?.webhookSecret !== undefined ? String(raw.webhookSecret || '').trim().slice(0, 500) : def.webhookSecret,
+    merchantCode: resolvedMerchantCode,
+    ...(provider === 'sasapay'
+      ? {
+          paybillCode,
+          tillCode,
+          defaultMerchantType,
+        }
+      : {}),
+    callbackUrl: sanitizeExternalApiBaseUrl(raw?.callbackUrl !== undefined ? raw.callbackUrl : def.callbackUrl, def.callbackUrl),
+    ipnUrl: sanitizeExternalApiBaseUrl(raw?.ipnUrl !== undefined ? raw.ipnUrl : def.ipnUrl, def.ipnUrl),
+    shortcode: raw?.shortcode !== undefined ? String(raw.shortcode || '').trim().slice(0, 80) : def.shortcode,
+    passkey: raw?.passkey !== undefined ? String(raw.passkey || '').trim().slice(0, 500) : def.passkey,
+    initiatorName: raw?.initiatorName !== undefined ? String(raw.initiatorName || '').trim().slice(0, 120) : def.initiatorName,
+    securityCredential: raw?.securityCredential !== undefined ? String(raw.securityCredential || '').trim().slice(0, 800) : def.securityCredential,
+    depositPath: sanitizeApiPath(raw?.depositPath, def.depositPath),
+    withdrawPath: sanitizeApiPath(raw?.withdrawPath, def.withdrawPath),
+    quotePath: raw?.quotePath !== undefined && String(raw.quotePath).trim() === '' ? '' : sanitizeApiPath(raw?.quotePath, def.quotePath),
+  };
+}
+
+let adminIntegrationsStore: AdminIntegrationsStore = defaultAdminIntegrations();
+try {
+  if (fs.existsSync(API_INTEGRATIONS_FILE)) {
+    const parsed = JSON.parse(
+      fs.readFileSync(API_INTEGRATIONS_FILE, 'utf8')
+    ) as Record<string, unknown>;
+    const defs = defaultAdminIntegrations();
+    if (parsed && typeof parsed === 'object') {
+      const rawPayment = (parsed.payment || {}) as Record<string, unknown>;
+      const rawGateways = (rawPayment.gateways || {}) as Partial<Record<PaymentProviderId, Partial<PaymentGatewayConfig>>>;
+
+      if (rawPayment.gateways && typeof rawPayment.gateways === 'object') {
+        const primaryRaw = String(rawPayment.primaryProvider || 'sasapay').toLowerCase();
+        const primaryProvider: PaymentProviderId =
+          primaryRaw === 'paystack' || primaryRaw === 'daraja' || primaryRaw === 'custom'
+            ? primaryRaw
+            : 'sasapay';
+        adminIntegrationsStore = {
+          payment: {
+            primaryProvider,
+            gateways: {
+              sasapay: sanitizeGatewayConfig('sasapay', rawGateways.sasapay),
+              paystack: sanitizeGatewayConfig('paystack', rawGateways.paystack),
+              daraja: sanitizeGatewayConfig('daraja', rawGateways.daraja),
+              custom: sanitizeGatewayConfig('custom', rawGateways.custom),
+            },
+          },
+          sports: {
+            provider: (parsed.sports as Record<string, unknown>)?.provider === 'custom' ? 'custom' : 'sportscore',
+            baseUrl: sanitizeExternalApiBaseUrl((parsed.sports as Record<string, unknown>)?.baseUrl, defs.sports.baseUrl),
+            apiKey: String((parsed.sports as Record<string, unknown>)?.apiKey || '').trim().slice(0, 500),
+            apiKeyHeader: sanitizeHeaderName((parsed.sports as Record<string, unknown>)?.apiKeyHeader, 'X-Api-Key'),
+            liveEndpoint: sanitizeApiPath((parsed.sports as Record<string, unknown>)?.liveEndpoint, '/api/v1/{sport}/live'),
+            fixturesEndpoint: sanitizeApiPath(
+              (parsed.sports as Record<string, unknown>)?.fixturesEndpoint,
+              '/api/v1/fixtures?sport={sport}&date={date}&limit=500'
+            ),
+          },
+          updatedAtIso: String(parsed.updatedAtIso || ''),
+        };
+      } else {
+        // Migrate legacy single-gateway store cleanly (excluding any removed legacy providers)
+        const legacyProviderRaw = String(rawPayment.provider || '').toLowerCase();
+        const mappedProvider: PaymentProviderId | null =
+          legacyProviderRaw === 'sasapay' || legacyProviderRaw === 'paystack' || legacyProviderRaw === 'daraja' || legacyProviderRaw === 'custom'
+            ? legacyProviderRaw
+            : null;
+        if (mappedProvider) {
+          defs.payment.primaryProvider = mappedProvider;
+          defs.payment.gateways[mappedProvider] = sanitizeGatewayConfig(
+            mappedProvider,
+            rawPayment as Partial<PaymentGatewayConfig>
+          );
+        }
+        adminIntegrationsStore = {
+          payment: defs.payment,
+          sports: {
+            provider: (parsed.sports as Record<string, unknown>)?.provider === 'custom' ? 'custom' : 'sportscore',
+            baseUrl: sanitizeExternalApiBaseUrl((parsed.sports as Record<string, unknown>)?.baseUrl, defs.sports.baseUrl),
+            apiKey: String((parsed.sports as Record<string, unknown>)?.apiKey || '').trim().slice(0, 500),
+            apiKeyHeader: sanitizeHeaderName((parsed.sports as Record<string, unknown>)?.apiKeyHeader, 'X-Api-Key'),
+            liveEndpoint: sanitizeApiPath((parsed.sports as Record<string, unknown>)?.liveEndpoint, '/api/v1/{sport}/live'),
+            fixturesEndpoint: sanitizeApiPath(
+              (parsed.sports as Record<string, unknown>)?.fixturesEndpoint,
+              '/api/v1/fixtures?sport={sport}&date={date}&limit=500'
+            ),
+          },
+          updatedAtIso: String(parsed.updatedAtIso || ''),
+        };
+      }
+    }
+  }
+} catch {
+  adminIntegrationsStore = defaultAdminIntegrations();
+}
+
+function persistAdminIntegrationsSync() {
+  adminIntegrationsStore.updatedAtIso = new Date().toISOString();
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(
+      API_INTEGRATIONS_FILE,
+      JSON.stringify(adminIntegrationsStore, null, 2),
+      { mode: 0o600 }
+    );
+  } catch {
+    // Non-fatal disk write error
+  }
+  void mirrorAdminDocSet(
+    'adminIntegrations',
+    'config',
+    adminIntegrationsStore as unknown as Record<string, unknown>
+  ).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Payment Gateway Helpers (SasaPay, Paystack, Daraja, Custom)
+// ---------------------------------------------------------------------------
+interface PaymentLedgerEntry {
+  reference: string;
+  providerRef?: string;
+  uid: string;
+  provider: PaymentProviderId;
+  type: 'deposit' | 'withdraw';
+  flow:
+    | 'direct-stk'
+    | 'charges'
+    | 'disbursement'
+    | 'preview'
+    | 'sasapay-c2b'
+    | 'sasapay-b2c'
+    | 'paystack-charge'
+    | 'paystack-transfer'
+    | 'daraja-stk'
+    | 'daraja-b2c';
+  amount: number;
+  phone: string;
+  currency?: string;
+  countryCode?: string;
+  merchantCode?: string;
+  status: 'pending' | 'completed' | 'failed';
+  receiptNumber?: string;
+  resultDesc: string;
+  updatedAt: number;
+  creditedOnServer?: boolean;
+  appliedToFirestore?: boolean;
+}
+
+const PAYMENT_LEDGER_FILE = path.join(DATA_DIR, 'payment_ledger.json');
+const PAYMENT_CALLBACK_LOGS_FILE = path.join(DATA_DIR, 'payment_callbacks.json');
+const paymentLedger = new Map<string, PaymentLedgerEntry>();
+let onPaymentEntryFinalized: ((entry: PaymentLedgerEntry) => void) | null = null;
+
+interface PaymentCallbackLogEntry {
+  id: string;
+  provider: string;
+  reference: string;
+  sourceIp: string;
+  hmacValid: boolean;
+  outcome: 'completed' | 'failed' | 'pending' | 'duplicate' | 'rejected' | 'unknown';
+  statusCode: number;
+  amount?: number;
+  note: string;
+  timestamp: string;
+}
+
+const paymentCallbackLogs: PaymentCallbackLogEntry[] = [];
+
+try {
+  if (fs.existsSync(PAYMENT_CALLBACK_LOGS_FILE)) {
+    const parsedLogs = JSON.parse(
+      fs.readFileSync(PAYMENT_CALLBACK_LOGS_FILE, 'utf8')
+    ) as PaymentCallbackLogEntry[];
+    if (Array.isArray(parsedLogs)) {
+      paymentCallbackLogs.push(...parsedLogs.slice(0, 200));
+    }
+  }
+} catch {
+  // Non-fatal callback log load
+}
+
+function recordPaymentCallbackLog(entry: Omit<PaymentCallbackLogEntry, 'id' | 'timestamp'>): void {
+  const logItem: PaymentCallbackLogEntry = {
+    id: `cb_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    timestamp: new Date().toISOString(),
+    ...entry,
+    reference: String(entry.reference || '').slice(0, 80),
+    sourceIp: String(entry.sourceIp || '').slice(0, 64),
+    note: String(entry.note || '').slice(0, 200),
+  };
+  paymentCallbackLogs.unshift(logItem);
+  if (paymentCallbackLogs.length > 200) paymentCallbackLogs.length = 200;
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(PAYMENT_CALLBACK_LOGS_FILE, JSON.stringify(paymentCallbackLogs, null, 2));
+  } catch {
+    // Non-fatal
+  }
+}
+
+try {
+  if (fs.existsSync(PAYMENT_LEDGER_FILE)) {
+    const parsed = JSON.parse(fs.readFileSync(PAYMENT_LEDGER_FILE, 'utf8')) as PaymentLedgerEntry[];
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item?.reference) {
+          paymentLedger.set(item.reference, item);
+          if (item.providerRef) paymentLedger.set(item.providerRef, item);
+          if (item.receiptNumber) paymentLedger.set(item.receiptNumber, item);
+        }
+      }
+    }
+  }
+} catch {
+  // Non-fatal cache load
+}
+
+function persistPaymentLedgerSync() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    const unique = new Map<string, PaymentLedgerEntry>();
+    for (const entry of paymentLedger.values()) {
+      if (entry?.reference) unique.set(entry.reference, entry);
+    }
+    const list = Array.from(unique.values())
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, 600);
+    fs.writeFileSync(PAYMENT_LEDGER_FILE, JSON.stringify(list, null, 2));
+  } catch {
+    // Non-fatal
+  }
+}
+
+function savePaymentLedgerEntry(
+  entry: PaymentLedgerEntry,
+  ...aliases: Array<string | string[] | undefined>
+) {
+  paymentLedger.set(entry.reference, entry);
+  if (entry.providerRef) paymentLedger.set(entry.providerRef, entry);
+  for (const a of aliases) {
+    if (Array.isArray(a)) {
+      for (const item of a) {
+        if (item) paymentLedger.set(item, entry);
+      }
+    } else if (a) {
+      paymentLedger.set(a, entry);
+    }
+  }
+  if (entry.status === 'completed' && entry.type === 'deposit' && !entry.creditedOnServer) {
+    entry.creditedOnServer = true;
+    entry.appliedToFirestore = entry.appliedToFirestore === true;
+    onPaymentEntryFinalized?.(entry);
+  }
+  persistPaymentLedgerSync();
+}
+
+function finalizePaymentLedgerEntry(entry: PaymentLedgerEntry) {
+  savePaymentLedgerEntry(entry);
+}
+
+function prunePaymentLedger() {
+  if (paymentLedger.size <= 700) return;
+  const cutoff = Date.now() - 48 * 3600_000;
+  for (const [k, v] of paymentLedger.entries()) {
+    if (v.updatedAt < cutoff && v.appliedToFirestore !== false) {
+      paymentLedger.delete(k);
+    }
+  }
+}
+
+interface CountryPaymentMeta {
+  currency: string;
+  dialPrefix: string;
+  collectionNetwork: string;
+  payoutNetwork: string;
+}
+
+const SERVER_COUNTRY_PAYMENT_META: Record<string, CountryPaymentMeta> = {
+  KE: { currency: 'KES', dialPrefix: '254', collectionNetwork: 'mpesa_ke', payoutNetwork: 'mpesa' },
+  UG: { currency: 'UGX', dialPrefix: '256', collectionNetwork: 'mtn_ug', payoutNetwork: 'mtn' },
+  TZ: { currency: 'TZS', dialPrefix: '255', collectionNetwork: 'mpesa_tz', payoutNetwork: 'mpesa_tz' },
+  RW: { currency: 'RWF', dialPrefix: '250', collectionNetwork: 'mtn_rw', payoutNetwork: 'mtn_rw' },
+  GH: { currency: 'GHS', dialPrefix: '233', collectionNetwork: 'mtn_gh', payoutNetwork: 'mtn_gh' },
+  NG: { currency: 'NGN', dialPrefix: '234', collectionNetwork: 'bank_ng', payoutNetwork: 'bank_ng' },
+  ZA: { currency: 'ZAR', dialPrefix: '27', collectionNetwork: 'bank_za', payoutNetwork: 'bank_za' },
+  ZM: { currency: 'ZMW', dialPrefix: '260', collectionNetwork: 'mtn_zm', payoutNetwork: 'mtn_zm' },
+  MW: { currency: 'MWK', dialPrefix: '265', collectionNetwork: 'airtel_mw', payoutNetwork: 'airtel_mw' },
+  CD: { currency: 'CDF', dialPrefix: '243', collectionNetwork: 'mpesa_cd', payoutNetwork: 'mpesa_cd' },
+  ET: { currency: 'ETB', dialPrefix: '251', collectionNetwork: 'telebirr_et', payoutNetwork: 'telebirr_et' },
+  CM: { currency: 'XAF', dialPrefix: '237', collectionNetwork: 'mtn_cm', payoutNetwork: 'mtn_cm' },
+  CI: { currency: 'XOF', dialPrefix: '225', collectionNetwork: 'mtn_ci', payoutNetwork: 'mtn_ci' },
+  SN: { currency: 'XOF', dialPrefix: '221', collectionNetwork: 'wave_sn', payoutNetwork: 'wave_sn' },
+  BW: { currency: 'BWP', dialPrefix: '267', collectionNetwork: 'orange_bw', payoutNetwork: 'orange_bw' },
+  ZW: { currency: 'USD', dialPrefix: '263', collectionNetwork: 'ecocash_zw', payoutNetwork: 'ecocash_zw' },
+  GB: { currency: 'GBP', dialPrefix: '44', collectionNetwork: 'bank_gb', payoutNetwork: 'bank_gb' },
+  US: { currency: 'USD', dialPrefix: '1', collectionNetwork: 'bank_us', payoutNetwork: 'bank_us' },
+  IN: { currency: 'INR', dialPrefix: '91', collectionNetwork: 'upi_in', payoutNetwork: 'upi_in' },
+  AE: { currency: 'AED', dialPrefix: '971', collectionNetwork: 'bank_ae', payoutNetwork: 'bank_ae' },
+  DE: { currency: 'EUR', dialPrefix: '49', collectionNetwork: 'sepa_eu', payoutNetwork: 'sepa_eu' },
+  FR: { currency: 'EUR', dialPrefix: '33', collectionNetwork: 'sepa_eu', payoutNetwork: 'sepa_eu' },
+  GLOBAL: { currency: 'USD', dialPrefix: '', collectionNetwork: 'mobile_money', payoutNetwork: 'mobile_money' },
+};
+
+function normalizeKenyanLocalPhone(raw: string): string | null {
+  const clean = raw.replace(/[\s\-()]/g, '').trim();
+  if (/^\+?2540(7|1)\d{8}$/.test(clean)) {
+    const digits = clean.replace(/^\+?2540/, '');
+    return `0${digits}`;
+  }
+  if (/^\+?254(7|1)\d{8}$/.test(clean)) {
+    const digits = clean.startsWith('+') ? clean.slice(1) : clean;
+    return `0${digits.slice(3)}`;
+  }
+  if (/^(7|1)\d{8}$/.test(clean)) {
+    return `0${clean}`;
+  }
+  if (/^0(7|1)\d{8}$/.test(clean)) {
+    return clean;
+  }
+  return null;
+}
+
+function normalizeInternationalPhone(
+  raw: string,
+  requestedCountry?: string,
+  requestedCurrency?: string
+): {
+  e164: string;
+  digits: string;
+  displayPhone: string;
+  localKe: string | null;
+  countryCode: string;
+  currency: string;
+  collectionNetwork: string;
+  payoutNetwork: string;
+} | null {
+  const clean = raw.replace(/[\s\-()]/g, '').trim();
+  if (!clean) return null;
+
+  const localKe = normalizeKenyanLocalPhone(clean);
+  if (localKe) {
+    const digits = `254${localKe.slice(1)}`;
+    return {
+      e164: `+${digits}`,
+      digits,
+      displayPhone: localKe,
+      localKe,
+      countryCode: 'KE',
+      currency: requestedCurrency && /^[A-Z]{3}$/.test(requestedCurrency.toUpperCase())
+        ? requestedCurrency.toUpperCase()
+        : 'KES',
+      collectionNetwork: 'mpesa_ke',
+      payoutNetwork: 'mpesa',
+    };
+  }
+
+  let digitsCandidate = clean.startsWith('00') ? clean.slice(2) : clean;
+  digitsCandidate = digitsCandidate.replace(/^\+/, '').replace(/\D/g, '');
+  const upperCountry = String(requestedCountry || '').trim().toUpperCase();
+  const meta = SERVER_COUNTRY_PAYMENT_META[upperCountry];
+
+  if (clean.startsWith('0') && meta && meta.dialPrefix) {
+    const stripped = clean.replace(/^0+/, '').replace(/\D/g, '');
+    if (stripped.length >= 6) {
+      digitsCandidate = `${meta.dialPrefix}${stripped}`;
+    }
+  } else if (
+    !clean.startsWith('+') &&
+    meta &&
+    meta.dialPrefix &&
+    digitsCandidate.length >= 6 &&
+    digitsCandidate.length <= 10 &&
+    !digitsCandidate.startsWith(meta.dialPrefix)
+  ) {
+    digitsCandidate = `${meta.dialPrefix}${digitsCandidate}`;
+  }
+
+  if (!/^[1-9]\d{6,14}$/.test(digitsCandidate)) {
+    return null;
+  }
+
+  // Infer country from dial prefix if country not explicitly provided
+  let inferredCountry = upperCountry && SERVER_COUNTRY_PAYMENT_META[upperCountry] ? upperCountry : '';
+  if (!inferredCountry) {
+    const matched = Object.entries(SERVER_COUNTRY_PAYMENT_META)
+      .filter(([, m]) => m.dialPrefix)
+      .sort((a, b) => b[1].dialPrefix.length - a[1].dialPrefix.length)
+      .find(([, m]) => digitsCandidate.startsWith(m.dialPrefix));
+    inferredCountry = matched ? matched[0] : 'GLOBAL';
+  }
+  const resolvedMeta = SERVER_COUNTRY_PAYMENT_META[inferredCountry] || SERVER_COUNTRY_PAYMENT_META.GLOBAL;
+  const currency =
+    requestedCurrency && /^[A-Z]{3}$/.test(requestedCurrency.toUpperCase())
+      ? requestedCurrency.toUpperCase()
+      : resolvedMeta.currency;
+
+  return {
+    e164: `+${digitsCandidate}`,
+    digits: digitsCandidate,
+    displayPhone: `+${digitsCandidate}`,
+    localKe: null,
+    countryCode: inferredCountry,
+    currency,
+    collectionNetwork: resolvedMeta.collectionNetwork,
+    payoutNetwork: resolvedMeta.payoutNetwork,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Admin Deposit Accounts & Manual Deposit Verification (.data/deposit_accounts.json)
+// ---------------------------------------------------------------------------
+interface ServerDepositAccount {
+  id: string;
+  countryCode: string;
+  countryName: string;
+  currency: string;
+  methodType: 'mobile_money' | 'paybill' | 'till' | 'bank' | 'crypto' | 'other';
+  providerLabel: string;
+  accountName: string;
+  accountNumber: string;
+  bankOrNetwork: string;
+  instructions: string;
+  minAmount: number;
+  maxAmount: number;
+  active: boolean;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+interface ServerManualDepositRequest {
+  id: string;
+  userId: string;
+  userEmail?: string;
+  userPhone: string;
+  accountId: string;
+  accountLabel: string;
+  countryCode: string;
+  currency: string;
+  amount: number;
+  referenceCode: string;
+  senderPhoneOrName: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote?: string;
+  creditedToWallet?: boolean;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+let depositAccountsStore: ServerDepositAccount[] = [];
+try {
+  if (fs.existsSync(DEPOSIT_ACCOUNTS_FILE)) {
+    const parsed = JSON.parse(fs.readFileSync(DEPOSIT_ACCOUNTS_FILE, 'utf8'));
+    if (Array.isArray(parsed)) {
+      depositAccountsStore = parsed as ServerDepositAccount[];
+    }
+  }
+} catch {
+  depositAccountsStore = [];
+}
+
+let manualDepositsStore: ServerManualDepositRequest[] = [];
+try {
+  if (fs.existsSync(MANUAL_DEPOSITS_FILE)) {
+    const parsed = JSON.parse(fs.readFileSync(MANUAL_DEPOSITS_FILE, 'utf8'));
+    if (Array.isArray(parsed)) {
+      manualDepositsStore = parsed as ServerManualDepositRequest[];
+    }
+  }
+} catch {
+  manualDepositsStore = [];
+}
+
+function persistDepositAccountsSync() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(DEPOSIT_ACCOUNTS_FILE, JSON.stringify(depositAccountsStore, null, 2), { mode: 0o600 });
+  } catch {
+    // Non-fatal
+  }
+}
+
+function persistManualDepositsSync() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(MANUAL_DEPOSITS_FILE, JSON.stringify(manualDepositsStore.slice(0, 500), null, 2), { mode: 0o600 });
+  } catch {
+    // Non-fatal
+  }
+}
+
+function getGatewayRuntimeConfig(provider: PaymentProviderId) {
+  const saved = adminIntegrationsStore.payment.gateways[provider] || defaultGatewayFor(provider);
+  const apiKey = String(saved.apiKey || '').trim();
+  const secretKey = String(saved.secretKey || '').trim();
+  const webhookSecret = String(saved.webhookSecret || '').trim();
+  const usingEnvCredentials = false;
+  const resolvedBaseUrl = saved.baseUrl;
+  const resolvedEnv: 'sandbox' | 'production' = saved.environment;
+  const effectiveEnabled = Boolean(saved.enabled);
+  const paybillCode = String(saved.paybillCode || '').trim();
+  const tillCode = String(saved.tillCode || '').trim();
+  const defaultMerchantType: 'paybill' | 'till' =
+    saved.defaultMerchantType === 'till' ? 'till' : 'paybill';
+  const rawMerchantCode = String(saved.merchantCode || '').trim();
+  const merchantCode =
+    provider === 'sasapay'
+      ? (defaultMerchantType === 'till' ? tillCode || paybillCode : paybillCode || tillCode) || rawMerchantCode
+      : rawMerchantCode;
+  const shortcode = String(saved.shortcode || '').trim();
+  const passkey = String(saved.passkey || '').trim();
+
+  const depositCredentialsReady =
+    provider === 'sasapay'
+      ? Boolean(apiKey && secretKey && merchantCode)
+      : provider === 'paystack'
+      ? Boolean(secretKey || apiKey)
+      : provider === 'daraja'
+      ? Boolean(apiKey && secretKey && shortcode && passkey)
+      : Boolean(apiKey);
+
+  const withdrawCredentialsReady =
+    provider === 'sasapay'
+      ? Boolean(apiKey && secretKey && merchantCode)
+      : provider === 'paystack'
+      ? Boolean(secretKey)
+      : provider === 'daraja'
+      ? Boolean(apiKey && secretKey && shortcode && saved.initiatorName && saved.securityCredential)
+      : Boolean(secretKey || apiKey);
+
+  const depositConfigured = Boolean(effectiveEnabled && saved.allowDeposit && depositCredentialsReady);
+  const withdrawConfigured = Boolean(effectiveEnabled && saved.allowWithdraw && withdrawCredentialsReady);
+
+  return {
+    ...saved,
+    enabled: effectiveEnabled,
+    environment: resolvedEnv,
+    baseUrl: resolvedBaseUrl,
+    apiKey,
+    secretKey,
+    webhookSecret,
+    usingEnvCredentials,
+    merchantCode,
+    paybillCode,
+    tillCode,
+    defaultMerchantType,
+    shortcode,
+    passkey,
+    depositCredentialsReady,
+    withdrawCredentialsReady,
+    depositConfigured,
+    withdrawConfigured,
+  };
+}
+
+function getActiveGatewayList() {
+  const order: PaymentProviderId[] = [
+    adminIntegrationsStore.payment.primaryProvider,
+    ...(['sasapay', 'paystack', 'daraja', 'custom'] as PaymentProviderId[]).filter(
+      (p) => p !== adminIntegrationsStore.payment.primaryProvider
+    ),
+  ];
+  return order.map((id) => getGatewayRuntimeConfig(id));
+}
+
+function resolvePaymentConfig(
+  operation: 'deposit' | 'withdraw',
+  requestedProvider?: string
+) {
+  const all = getActiveGatewayList();
+  const reqId = String(requestedProvider || '').trim().toLowerCase() as PaymentProviderId;
+  if (reqId && ['sasapay', 'paystack', 'daraja', 'custom'].includes(reqId)) {
+    const specific = getGatewayRuntimeConfig(reqId);
+    if (operation === 'deposit' && specific.depositConfigured) return specific;
+    if (operation === 'withdraw' && specific.withdrawConfigured) return specific;
+    return specific;
+  }
+  const active = all.find((g) =>
+    operation === 'deposit' ? g.depositConfigured : g.withdrawConfigured
+  );
+  return active || all[0];
+}
+
+function getPaymentConfig() {
+  const primary = resolvePaymentConfig('deposit');
+  const all = getActiveGatewayList();
+  const depositConfigured = all.some((g) => g.depositConfigured);
+  const withdrawConfigured = all.some((g) => g.withdrawConfigured);
+  const webhookConfigured = all.some(
+    (g) => g.enabled && Boolean(g.callbackUrl || g.webhookSecret)
+  );
+  const activeGateways = all
+    .filter((g) => g.depositConfigured || g.withdrawConfigured)
+    .map((g) => ({
+      id: g.provider,
+      label: g.label,
+      allowDeposit: g.depositConfigured,
+      allowWithdraw: g.withdrawConfigured,
+      depositConfigured: g.depositConfigured,
+      withdrawConfigured: g.withdrawConfigured,
+    }));
+  return {
+    ...primary,
+    depositConfigured,
+    withdrawConfigured,
+    webhookConfigured,
+    activeGateways,
+  };
+}
+
+function getSportsConfig() {
+  const saved = adminIntegrationsStore.sports;
+  const fallbackBase = sanitizeExternalApiBaseUrl(
+    process.env.SPORTSCORE_BASE_URL,
+    'https://sportscore.com'
+  );
+  const rawFixturesEndpoint = sanitizeApiPath(
+    saved.fixturesEndpoint,
+    '/api/v1/fixtures?sport={sport}&date={date}&limit=500'
+  );
+  const upgradedFixturesEndpoint =
+    (saved.provider || 'sportscore') === 'sportscore' &&
+    rawFixturesEndpoint.includes('/api/v1/fixtures') &&
+    !rawFixturesEndpoint.includes('limit=')
+      ? `${rawFixturesEndpoint}${rawFixturesEndpoint.includes('?') ? '&' : '?'}limit=500`
+      : rawFixturesEndpoint;
+  return {
+    provider: saved.provider || 'sportscore',
+    baseUrl: sanitizeExternalApiBaseUrl(saved.baseUrl, fallbackBase),
+    apiKey: (saved.apiKey || process.env.SPORTSCORE_API_KEY || '').trim(),
+    apiKeyHeader: sanitizeHeaderName(saved.apiKeyHeader, 'X-Api-Key'),
+    liveEndpoint: sanitizeApiPath(saved.liveEndpoint, '/api/v1/{sport}/live'),
+    fixturesEndpoint: upgradedFixturesEndpoint,
+  };
+}
+
+function isSafeReference(ref: string): boolean {
+  return /^[a-zA-Z0-9_-]{3,80}$/.test(ref);
+}
+
+// ---------------------------------------------------------------------------
+// Live Sportsbook Helpers
+// ---------------------------------------------------------------------------
+function clampOdds(val: number): number {
+  return Math.max(1.04, Math.min(25, Number(val.toFixed(2))));
+}
+
+function deriveMarketsFrom1X2(
+  id: string,
+  o1: number,
+  ox: number,
+  o2: number,
+  overOdds: number,
+  underOdds: number
+) {
+  const p1 = 1 / o1;
+  const px = 1 / ox;
+  const p2 = 1 / o2;
+  const dc1x = clampOdds(1 / Math.min(0.95, (p1 + px) * 0.96));
+  const dc12 = clampOdds(1 / Math.min(0.95, (p1 + p2) * 0.96));
+  const dcx2 = clampOdds(1 / Math.min(0.95, (px + p2) * 0.96));
+
+  const gg = clampOdds(overOdds * 0.94);
+  const ng = clampOdds(underOdds * 0.96);
+
+  return {
+    '1X2': [
+      { id: `${id}-1`, label: 'Home Win (1)', shortLabel: '1', odds: o1, market: '1X2' },
+      { id: `${id}-X`, label: 'Draw (X)', shortLabel: 'X', odds: ox, market: '1X2' },
+      { id: `${id}-2`, label: 'Away Win (2)', shortLabel: '2', odds: o2, market: '1X2' },
+    ],
+    DC: [
+      { id: `${id}-1X`, label: 'Home or Draw (1X)', shortLabel: '1X', odds: dc1x, market: 'DC' },
+      { id: `${id}-12`, label: 'Home or Away (12)', shortLabel: '12', odds: dc12, market: 'DC' },
+      { id: `${id}-X2`, label: 'Draw or Away (X2)', shortLabel: 'X2', odds: dcx2, market: 'DC' },
+    ],
+    OU25: [
+      { id: `${id}-O25`, label: 'Over 2.5 Goals', shortLabel: 'Ov 2.5', odds: overOdds, market: 'OU25' },
+      { id: `${id}-U25`, label: 'Under 2.5 Goals', shortLabel: 'Un 2.5', odds: underOdds, market: 'OU25' },
+    ],
+    BTTS: [
+      { id: `${id}-GG`, label: 'Both Teams Score (GG)', shortLabel: 'GG', odds: gg, market: 'BTTS' },
+      { id: `${id}-NG`, label: 'No Goal-Goal (NG)', shortLabel: 'NG', odds: ng, market: 'BTTS' },
+    ],
+  };
+}
+
+type ServerSportId = 'football' | 'basketball' | 'tennis' | 'cricket';
+
+const SPORTSCORE_SPORTS: ServerSportId[] = ['football', 'basketball', 'tennis', 'cricket'];
+
+function getSportDurationMs(sport: string): number {
+  switch (sport) {
+    case 'football':
+      return 115 * 60_000;
+    case 'basketball':
+      return 140 * 60_000;
+    case 'tennis':
+      return 120 * 60_000;
+    case 'cricket':
+      return 210 * 60_000;
+    case 'virtuals':
+      return 3 * 60_000;
+    default:
+      return 115 * 60_000;
+  }
+}
+
+function formatNairobiDateTime(ms: number): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Nairobi',
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(ms));
+    const get = (t: string) => parts.find((p) => p.type === t)?.value || '00';
+    return `${get('day')}/${get('month')}, ${get('hour')}:${get('minute')}`;
+  } catch {
+    return 'Upcoming';
+  }
+}
+
+interface SportScoreOutcomeRecord {
+  id: string;
+  sport: ServerSportId;
+  homeTeam: string;
+  awayTeam: string;
+  status: 'upcoming' | 'live' | 'finished';
+  liveMinute?: string;
+  homeScore?: number;
+  awayScore?: number;
+  startTimeMs: number;
+  endTimeMs: number;
+  updatedAt: number;
+}
+
+const sportScoreOutcomeIndex = new Map<string, SportScoreOutcomeRecord>();
+
+function normalizeTeamMatchKey(home: string, away: string): string {
+  return `${home.trim().toLowerCase()}::${away.trim().toLowerCase()}`;
+}
+
+function deterministicFallbackOdds(seedStr: string) {
+  let hash = 0;
+  for (let i = 0; i < seedStr.length; i += 1) {
+    hash = (hash * 31 + seedStr.charCodeAt(i)) % 1000;
+  }
+  const o1 = clampOdds(1.55 + (hash % 180) / 100);
+  const ox = clampOdds(3.05 + (hash % 90) / 100);
+  const o2 = clampOdds(1.85 + ((999 - hash) % 240) / 100);
+  const over = clampOdds(1.65 + (hash % 65) / 100);
+  const under = clampOdds(1.72 + ((hash + 37) % 65) / 100);
+  return { o1, ox, o2, over, under };
+}
+
+function getNairobiDateISO(offsetDays = 0): string {
+  const target = new Date(Date.now() + offsetDays * 86_400_000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Nairobi',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(target);
+}
+
+function safeHttpUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function parseScoreNumber(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  const str = String(raw).trim();
+  if (!str || str === '-') return undefined;
+  // Support cricket scores like "258/6" by taking leading runs integer
+  const match = str.match(/^(\d+)/);
+  if (!match) return undefined;
+  const num = Number(match[1]);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+interface SportScoreRawMatch {
+  home?: string;
+  away?: string;
+  home_logo?: string;
+  away_logo?: string;
+  home_score?: string | number | null;
+  away_score?: string | number | null;
+  status?: string;
+  status_text?: string;
+  coverage_mlive?: boolean;
+  live_minute?: string | number | null;
+  time?: string;
+  competition?: string;
+  competition_logo?: string;
+  url?: string;
+  home_slug?: string;
+  away_slug?: string;
+  competition_slug?: string;
+  competition_popular?: boolean;
+  country?: string;
+  country_logo?: string;
+}
+
+const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function fetchSportScoreEndpoint(
+  endpointPath: string,
+  overrideConfig?: { baseUrl: string; apiKey: string; apiKeyHeader: string }
+): Promise<SportScoreRawMatch[]> {
+  const cfg = overrideConfig || getSportsConfig();
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'User-Agent': 'Mozilla/5.0 (compatible; SwariBetBot/1.0; +https://swaribet.shop)',
+  };
+  if (cfg.apiKey) {
+    if (cfg.apiKeyHeader.toLowerCase() === 'authorization' && !cfg.apiKey.toLowerCase().startsWith('bearer ')) {
+      headers[cfg.apiKeyHeader] = `Bearer ${cfg.apiKey}`;
+    } else {
+      headers[cfg.apiKeyHeader] = cfg.apiKey;
+    }
+  }
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const res = await fetch(`${cfg.baseUrl}${endpointPath}`, {
+        headers,
+        signal: AbortSignal.timeout(8500),
+      });
+      if ((res.status === 429 || res.status === 503) && attempt < 2) {
+        await sleepMs(attempt === 0 ? 550 : 1250);
+        continue;
+      }
+      if (!res.ok) return [];
+      const json = (await res.json()) as
+        | SportScoreRawMatch[]
+        | { matches?: SportScoreRawMatch[]; response?: SportScoreRawMatch[]; data?: SportScoreRawMatch[] };
+      if (Array.isArray(json)) return json;
+      if (Array.isArray(json?.matches)) return json.matches;
+      if (Array.isArray(json?.response)) return json.response;
+      if (Array.isArray(json?.data)) return json.data;
+      return [];
+    } catch {
+      if (attempt < 2) {
+        await sleepMs(400);
+        continue;
+      }
+      return [];
+    }
+  }
+  return [];
+}
+
+function parseMatchStartMs(ev: SportScoreRawMatch, isLive: boolean): number {
+  if (ev.time) {
+    const parsed = new Date(ev.time).getTime();
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  if (isLive) {
+    const liveMin = parseInt(String(ev.live_minute || '25'), 10);
+    const elapsedMin = Number.isFinite(liveMin) && liveMin > 0 ? liveMin : 25;
+    return Date.now() - elapsedMin * 60_000;
+  }
+  return Date.now() + 60 * 60_000;
+}
+
+function buildSportScoreMatchId(
+  sport: ServerSportId,
+  ev: SportScoreRawMatch,
+  homeName: string,
+  awayName: string,
+  startTimeMs: number
+): string {
+  const slugBase =
+    ev.url ||
+    `${sport}-${ev.home_slug || homeName}-${ev.away_slug || awayName}-${ev.time || ''}`;
+  const slugPart = slugBase
+    .replace(/[^a-zA-Z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 56);
+  const compKey = String(ev.competition_slug || ev.competition || '').trim().toLowerCase();
+  const timeBucket = startTimeMs > 0 ? Math.floor(startTimeMs / 60000) : 0;
+  const hashSeed = `${sport}|${ev.url || ''}|${compKey}|${homeName.toLowerCase()}|${awayName.toLowerCase()}|${timeBucket}`;
+  const shortHash = crypto.createHash('sha1').update(hashSeed).digest('hex').slice(0, 8);
+  return `sc-${sport}-${slugPart || 'match'}-${shortHash}`;
+}
+
+function recordSportScoreOutcome(sport: ServerSportId, ev: SportScoreRawMatch) {
+  const homeName = String(ev.home || '').trim();
+  const awayName = String(ev.away || '').trim();
+  if (!homeName || !awayName) return;
+  const rawStatus = String(ev.status || '').toLowerCase();
+  if (rawStatus === 'cancelled' || rawStatus === 'postponed') return;
+
+  const isFinished =
+    rawStatus === 'finished' ||
+    rawStatus === 'ended' ||
+    rawStatus === 'ft' ||
+    rawStatus === 'aet' ||
+    rawStatus === 'pen';
+  const isLive = !isFinished && rawStatus === 'live';
+  const startTimeMs = parseMatchStartMs(ev, isLive || isFinished);
+  const cleanId = buildSportScoreMatchId(sport, ev, homeName, awayName, startTimeMs);
+  const endTimeMs = startTimeMs + getSportDurationMs(sport);
+
+  const liveMinStr =
+    ev.live_minute !== null && ev.live_minute !== undefined && String(ev.live_minute).trim() !== ''
+      ? `${String(ev.live_minute).trim()}'`
+      : undefined;
+
+  const rec: SportScoreOutcomeRecord = {
+    id: cleanId,
+    sport,
+    homeTeam: homeName,
+    awayTeam: awayName,
+    status: isFinished ? 'finished' : isLive ? 'live' : 'upcoming',
+    liveMinute: isLive ? liveMinStr || ev.status_text || 'Live' : isFinished ? 'FT' : undefined,
+    homeScore: parseScoreNumber(ev.home_score),
+    awayScore: parseScoreNumber(ev.away_score),
+    startTimeMs,
+    endTimeMs,
+    updatedAt: Date.now(),
+  };
+
+  sportScoreOutcomeIndex.set(cleanId, rec);
+  sportScoreOutcomeIndex.set(normalizeTeamMatchKey(homeName, awayName), rec);
+}
+
+function mapSportScoreMatch(sport: ServerSportId, ev: SportScoreRawMatch) {
+  recordSportScoreOutcome(sport, ev);
+
+  const status = String(ev.status || '').toLowerCase();
+  if (
+    status === 'finished' ||
+    status === 'ended' ||
+    status === 'ft' ||
+    status === 'aet' ||
+    status === 'pen' ||
+    status === 'cancelled' ||
+    status === 'postponed'
+  ) {
+    return null;
+  }
+
+  const homeName = String(ev.home || '').trim();
+  const awayName = String(ev.away || '').trim();
+  if (!homeName || !awayName) return null;
+
+  const isLive = status === 'live';
+  const startTimeMs = parseMatchStartMs(ev, isLive);
+  const cleanId = buildSportScoreMatchId(sport, ev, homeName, awayName, startTimeMs);
+  const odds = deterministicFallbackOdds(`${sport}-${homeName}-${awayName}`);
+
+  const endTimeMs = startTimeMs + getSportDurationMs(sport);
+  const startTimeLabel = formatNairobiDateTime(startTimeMs);
+  const endTimeLabel = formatNairobiDateTime(endTimeMs);
+
+  const liveMinStr =
+    ev.live_minute !== null && ev.live_minute !== undefined && String(ev.live_minute).trim() !== ''
+      ? `${String(ev.live_minute).trim()}'`
+      : undefined;
+  const liveMinute = isLive ? liveMinStr || ev.status_text || 'Live' : undefined;
+
+  const drawOdds =
+    sport === 'football' ? odds.ox : sport === 'cricket' ? 14.0 : sport === 'basketball' ? 12.5 : 18.0;
+
+  const detailPath =
+    typeof ev.url === 'string' && /^\/[a-z]+\/match\/[a-z0-9\-_]+\/[a-z0-9]+\/?$/i.test(ev.url.trim())
+      ? ev.url.trim()
+      : undefined;
+
+  return {
+    _ts: startTimeMs,
+    _popular: Boolean(ev.competition_popular),
+    item: {
+      id: cleanId,
+      sport,
+      league: String(ev.competition || sport.toUpperCase()),
+      country: String(ev.country || 'International') || 'International',
+      leagueLogo: safeHttpUrl(ev.competition_logo),
+      countryLogo: safeHttpUrl(ev.country_logo),
+      competitionSlug:
+        typeof ev.competition_slug === 'string' ? ev.competition_slug.slice(0, 80) : undefined,
+      detailPath,
+      homeTeam: homeName,
+      awayTeam: awayName,
+      homeLogo: safeHttpUrl(ev.home_logo),
+      awayLogo: safeHttpUrl(ev.away_logo),
+      kickoff: isLive ? 'Live' : startTimeLabel,
+      startTimeMs,
+      endTimeMs,
+      startTimeLabel,
+      endTimeLabel,
+      isLive,
+      isFinished: false,
+      liveMinute,
+      homeScore: isLive ? parseScoreNumber(ev.home_score) : undefined,
+      awayScore: isLive ? parseScoreNumber(ev.away_score) : undefined,
+      marketCount: sport === 'football' ? 54 : sport === 'basketball' ? 17 : 10,
+      boosted: Boolean(isLive || ev.competition_popular),
+      source: 'sportscore',
+      markets: deriveMarketsFrom1X2(cleanId, odds.o1, drawOdds, odds.o2, odds.over, odds.under),
+    },
+  };
+}
+
+function mapFinishedFootballResult(ev: SportScoreRawMatch) {
+  const status = String(ev.status || '').toLowerCase();
+  if (
+    status !== 'finished' &&
+    status !== 'ended' &&
+    status !== 'ft' &&
+    status !== 'aet' &&
+    status !== 'pen'
+  ) {
+    return null;
+  }
+  const homeTeam = String(ev.home || '').trim();
+  const awayTeam = String(ev.away || '').trim();
+  const homeScore = parseScoreNumber(ev.home_score);
+  const awayScore = parseScoreNumber(ev.away_score);
+  if (!homeTeam || !awayTeam || homeScore === undefined || awayScore === undefined) return null;
+
+  const slugBase =
+    ev.url ||
+    `football-${ev.home_slug || homeTeam}-${ev.away_slug || awayTeam}-${ev.time || ''}`;
+  const id = `sc-football-${slugBase.replace(/[^a-zA-Z0-9_-]/g, '-').replace(/-+/g, '-').slice(0, 72)}`;
+  const startTimeMs = parseMatchStartMs(ev, true);
+  const detailPath =
+    typeof ev.url === 'string' && /^\/football\/match\/[a-z0-9\-_]+\/[a-z0-9]+\/?$/i.test(ev.url.trim())
+      ? ev.url.trim()
+      : undefined;
+
+  return {
+    id,
+    league: String(ev.competition || 'Football'),
+    country: String(ev.country || 'International') || 'International',
+    leagueLogo: safeHttpUrl(ev.competition_logo),
+    countryLogo: safeHttpUrl(ev.country_logo),
+    homeTeam,
+    awayTeam,
+    homeLogo: safeHttpUrl(ev.home_logo),
+    awayLogo: safeHttpUrl(ev.away_logo),
+    homeScore,
+    awayScore,
+    statusText: String(ev.status_text || 'FT').trim() || 'FT',
+    startTimeMs,
+    startTimeLabel: formatNairobiDateTime(startTimeMs),
+    detailPath,
+    _popular: Boolean(ev.competition_popular),
+  };
+}
+
+let sportScoreInFlight: Promise<{ matches: any[]; finishedMatches: any[]; footballProvider: string }> | null = null;
+let staleSportsbookSnapshot: { matches: any[]; finishedMatches: any[]; footballProvider: string } | null = null;
+
+function resolveSportsEndpointPath(template: string, sport: ServerSportId, dateIso?: string): string {
+  return template
+    .replace(/\{sport\}/g, encodeURIComponent(sport))
+    .replace(/\{date\}/g, encodeURIComponent(dateIso || getNairobiDateISO(0)));
+}
+
+async function getSportScoreFixturesForDay(sport: ServerSportId, dateIso: string): Promise<SportScoreRawMatch[]> {
+  const sportsCfg = getSportsConfig();
+  const fKey = `sportscore_fixtures_${sport}_${dateIso}`;
+  const hit = cache.get(fKey);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.data as SportScoreRawMatch[];
+  }
+  const rows = await fetchSportScoreEndpoint(
+    resolveSportsEndpointPath(sportsCfg.fixturesEndpoint, sport, dateIso),
+    sportsCfg
+  );
+  if (rows.length > 0) {
+    cache.set(fKey, { expiresAt: Date.now() + 5 * 60_000, data: rows });
+  }
+  return rows;
+}
+
+function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: any[]; footballProvider: string }> {
+  if (sportScoreInFlight) {
+    return sportScoreInFlight;
+  }
+
+  const sportsCfg = getSportsConfig();
+  const key = 'sportscore_all_matches_v3';
+
+  sportScoreInFlight = (async () => {
+    try {
+      const dedupedBySport = new Map<
+        ServerSportId,
+        Map<string, { priority: number; _ts: number; _popular: boolean; item: any }>
+      >();
+      const finishedFootballMap = new Map<string, ReturnType<typeof mapFinishedFootballResult> & object>();
+
+      // Fetch sequentially per sport with small staggered batches to avoid upstream 429 rate-limits
+      for (const sport of SPORTSCORE_SPORTS) {
+        const sportMap = new Map<string, { priority: number; _ts: number; _popular: boolean; item: any }>();
+        dedupedBySport.set(sport, sportMap);
+
+        const dayOffsets = sport === 'football' ? [-1, 0, 1, 2, 3, 4] : [0, 1];
+        const liveRows = await fetchSportScoreEndpoint(
+          resolveSportsEndpointPath(sportsCfg.liveEndpoint, sport),
+          sportsCfg
+        );
+
+        const dayBatches: SportScoreRawMatch[][] = [];
+        for (let i = 0; i < dayOffsets.length; i += 2) {
+          const chunk = dayOffsets.slice(i, i + 2);
+          const chunkResults = await Promise.all(
+            chunk.map((offset) => getSportScoreFixturesForDay(sport, getNairobiDateISO(offset)))
+          );
+          dayBatches.push(...chunkResults);
+          if (i + 2 < dayOffsets.length) {
+            await sleepMs(120);
+          }
+        }
+
+        const batches: Array<{ priority: number; rows: SportScoreRawMatch[] }> = [
+          { priority: 10, rows: liveRows },
+          ...dayBatches.map((rows, idx) => ({
+            priority: dayOffsets.length + 2 - idx,
+            rows,
+          })),
+        ];
+
+        for (const { priority, rows } of batches) {
+          for (const raw of rows) {
+            const mapped = mapSportScoreMatch(sport, raw);
+            if (mapped) {
+              const dedupeKey = mapped.item.id;
+              const existing = sportMap.get(dedupeKey);
+              if (!existing || priority > existing.priority) {
+                sportMap.set(dedupeKey, { priority, ...mapped });
+              }
+            } else if (sport === 'football') {
+              const fin = mapFinishedFootballResult(raw);
+              if (fin) {
+                const fDedupe = `${fin.homeTeam.toLowerCase()}:${fin.awayTeam.toLowerCase()}:${fin.startTimeMs}`;
+                if (!finishedFootballMap.has(fDedupe)) {
+                  finishedFootballMap.set(fDedupe, fin);
+                }
+              }
+            }
+          }
+        }
+        await sleepMs(140);
+      }
+
+      const combined: Array<{ priority: number; _ts: number; _popular: boolean; item: any }> = [];
+
+      for (const sport of SPORTSCORE_SPORTS) {
+        const perSportLimit = sport === 'football' ? 350 : 45;
+        const entries = Array.from(dedupedBySport.get(sport)?.values() || []);
+        entries.sort((a, b) => {
+          if (a.item.isLive !== b.item.isLive) return a.item.isLive ? -1 : 1;
+          if (a._popular !== b._popular) return a._popular ? -1 : 1;
+          return a._ts - b._ts;
+        });
+        combined.push(...entries.slice(0, perSportLimit));
+      }
+
+      combined.sort((a, b) => {
+        if (a.item.isLive !== b.item.isLive) return a.item.isLive ? -1 : 1;
+        if (a._popular !== b._popular) return a._popular ? -1 : 1;
+        if (a.item.sport !== b.item.sport) return a.item.sport === 'football' ? -1 : 1;
+        return a._ts - b._ts;
+      });
+
+      const finishedMatches = Array.from(finishedFootballMap.values())
+        .sort((a, b) => {
+          if (a._popular !== b._popular) return a._popular ? -1 : 1;
+          return b.startTimeMs - a.startTimeMs;
+        })
+        .slice(0, 120)
+        .map(({ _popular, ...rest }) => rest);
+
+      const result = {
+        matches: combined.map((entry) => entry.item),
+        finishedMatches,
+        footballProvider: sportsCfg.provider || 'sportscore',
+      };
+
+      cache.set(key, { expiresAt: Date.now() + 90_000, data: result });
+      if (result.matches.length > 0 || !staleSportsbookSnapshot) {
+        staleSportsbookSnapshot = result;
+      }
+      return result;
+    } finally {
+      sportScoreInFlight = null;
+    }
+  })();
+
+  return sportScoreInFlight;
+}
+
+async function getLiveSportsbookMatches(): Promise<{ matches: any[]; finishedMatches: any[]; footballProvider: string }> {
+  const key = 'sportscore_all_matches_v3';
+  const hit = cache.get(key);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.data as { matches: any[]; finishedMatches: any[]; footballProvider: string };
+  }
+
+  // Stale-while-revalidate: serve latest snapshot immediately with zero wait while refreshing in background
+  if (staleSportsbookSnapshot && staleSportsbookSnapshot.matches.length > 0) {
+    void triggerSportsbookRefresh().catch(() => {});
+    return staleSportsbookSnapshot;
+  }
+
+  return triggerSportsbookRefresh();
+}
+
+function decodeHtmlText(raw: string): string {
+  return raw
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;|&rsquo;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&ndash;/g, '-')
+    .replace(/&mdash;/g, '-')
+    .replace(/&rsaquo;/g, '›')
+    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function fetchSportScoreHtml(pagePath: string): Promise<string | null> {
+  const cfg = getSportsConfig();
+  const baseUrl = cfg.baseUrl.startsWith('https://sportscore.com') ? cfg.baseUrl : 'https://sportscore.com';
+  const url = `${baseUrl}${pagePath.startsWith('/') ? pagePath : `/${pagePath}`}`;
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; SwariBetBot/1.0; +https://swaribet.shop)',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      signal: AbortSignal.timeout(6500),
+    });
+    if (!res.ok) return null;
+    return await res.text();
+  } catch {
+    return null;
+  }
+}
+
+function parseCompetitionListBlock(blockHtml: string) {
+  const items: Array<{ name: string; path: string; logo?: string; country?: string }> = [];
+  const seen = new Set<string>();
+  const linkRe = /<a[^>]+href="(\/football\/competition\/([^/"]+)\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = linkRe.exec(blockHtml)) !== null) {
+    const path = m[1].trim();
+    if (seen.has(path)) continue;
+    const countrySlug = m[2].replace(/-/g, ' ');
+    const country = countrySlug.replace(/\b\w/g, (c) => c.toUpperCase());
+    const inner = m[3];
+    const imgMatch = inner.match(/<img[^>]+src="([^"]+)"/i);
+    const nameMatch = inner.match(/class="sidebar-item_p"[^>]*>([\s\S]*?)<\/span>/i);
+    const name = decodeHtmlText(nameMatch ? nameMatch[1] : inner);
+    if (!name) continue;
+    seen.add(path);
+    items.push({
+      name,
+      path,
+      logo: safeHttpUrl(imgMatch?.[1]),
+      country,
+    });
+  }
+  return items;
+}
+
+function parseFootballHubHtml(html: string) {
+  const topCompStart = html.indexOf('Top Competitions');
+  const topLeaguesStart = html.indexOf('Top Leagues');
+  const allCompStart = html.indexOf('All Competitions');
+  const topScorersStart = html.indexOf('Top scorers');
+
+  const topCompBlock =
+    topCompStart > -1
+      ? html.slice(topCompStart, topLeaguesStart > topCompStart ? topLeaguesStart : topCompStart + 18000)
+      : '';
+  const topLeaguesBlock =
+    topLeaguesStart > -1
+      ? html.slice(topLeaguesStart, allCompStart > topLeaguesStart ? allCompStart : topLeaguesStart + 18000)
+      : '';
+
+  const topCompetitions = parseCompetitionListBlock(topCompBlock).slice(0, 16);
+  const topLeagues = parseCompetitionListBlock(topLeaguesBlock).slice(0, 16);
+
+  const topScorers: Array<{ rank: number; name: string; goals: number; playerLogo?: string; path?: string }> = [];
+  if (topScorersStart > -1) {
+    const scorerChunk = html.slice(topScorersStart, topScorersStart + 5000);
+    const olMatch = scorerChunk.match(/<ol[^>]*>([\s\S]*?)<\/ol>/i);
+    if (olMatch) {
+      const liRe = /<li[^>]*>([\s\S]*?)<\/li>/gi;
+      let liM: RegExpExecArray | null;
+      let rank = 1;
+      while ((liM = liRe.exec(olMatch[1])) !== null) {
+        const liBody = liM[1];
+        const imgM = liBody.match(/<img[^>]+src="([^"]+)"/i);
+        const linkM = liBody.match(/<a[^>]+href="(\/football\/player\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+        const goalsM = liBody.match(/<b[^>]*>(\d+)<\/b>/i);
+        const name = linkM ? decodeHtmlText(linkM[2]) : '';
+        const goals = goalsM ? Number(goalsM[1]) : 0;
+        if (name && Number.isFinite(goals)) {
+          topScorers.push({
+            rank,
+            name,
+            goals,
+            playerLogo: safeHttpUrl(imgM?.[1]),
+            path: linkM?.[1],
+          });
+          rank += 1;
+        }
+      }
+    }
+  }
+
+  return { topCompetitions, topLeagues, topScorers };
+}
+
+function parseCompetitionStandingsHtml(html: string, compPath: string) {
+  const h1M = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const titleM = html.match(/<title>([\s\S]*?)<\/title>/i);
+  const slugFallback = compPath
+    .split('/')
+    .filter(Boolean)
+    .slice(3, 4)[0]
+    ?.replace(/-/g, ' ')
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+  const competitionName = decodeHtmlText(
+    h1M?.[1] || (titleM?.[1]?.split('|')[0] || '') || slugFallback || 'Competition Standings'
+  );
+
+  const standings: Array<{
+    position: number;
+    team: string;
+    teamLogo?: string;
+    teamPath?: string;
+    played: number;
+    won: number;
+    drawn: number;
+    lost: number;
+    gf: number;
+    ga: number;
+    gd: string;
+    points: number;
+    form: string[];
+  }> = [];
+
+  const tableMatch = html.match(/<table[^>]+data-sc-standings[^>]*>[\s\S]*?<tbody>([\s\S]*?)<\/tbody>/i);
+  if (tableMatch) {
+    const trRe = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+    let trM: RegExpExecArray | null;
+    while ((trM = trRe.exec(tableMatch[1])) !== null) {
+      const row = trM[1];
+      const getVal = (k: string) => {
+        const km = row.match(new RegExp(`<td[^>]+data-k="${k}"[^>]*>([\\s\\S]*?)<\\/td>`, 'i'));
+        return km ? decodeHtmlText(km[1]) : '';
+      };
+      const teamTd = row.match(/<td[^>]+class="team-col"[^>]*>([\s\S]*?)<\/td>/i)?.[1] || '';
+      const imgM = teamTd.match(/<img[^>]+src="([^"]+)"/i);
+      const pathM = teamTd.match(/<a[^>]+href="(\/football\/team\/[^"]+)"/i);
+      const teamSpanM = teamTd.match(/<span[^>]*>([\s\S]*?)<\/span>/i);
+      const team = decodeHtmlText(teamSpanM?.[1] || teamTd);
+      if (!team) continue;
+
+      const formTd = row.match(/<td[^>]+data-k="form"[^>]*>([\s\S]*?)<\/td>/i)?.[1] || '';
+      const form = [...formTd.matchAll(/class="form-pill\s+([WDL])"/gi)].map((f) => f[1].toUpperCase());
+
+      standings.push({
+        position: Number(getVal('position')) || standings.length + 1,
+        team,
+        teamLogo: safeHttpUrl(imgM?.[1]),
+        teamPath: pathM?.[1],
+        played: Number(getVal('played')) || 0,
+        won: Number(getVal('won')) || 0,
+        drawn: Number(getVal('drawn')) || 0,
+        lost: Number(getVal('lost')) || 0,
+        gf: Number(getVal('gf')) || 0,
+        ga: Number(getVal('ga')) || 0,
+        gd: getVal('gd') || '0',
+        points: Number(getVal('points')) || 0,
+        form,
+      });
+    }
+  }
+
+  const topScorers: Array<{ rank: number; name: string; team?: string; goals: number; path?: string }> = [];
+  const scorerCardM = html.match(/class="[^"]*top-scorers-card[^"]*"[^>]*>[\s\S]*?<ul[^>]*>([\s\S]*?)<\/ul>/i);
+  if (scorerCardM) {
+    const liRe = /<li[^>]*>([\s\S]*?)<\/li>/gi;
+    let liM: RegExpExecArray | null;
+    while ((liM = liRe.exec(scorerCardM[1])) !== null) {
+      const li = liM[1];
+      const rank = Number(decodeHtmlText(li.match(/class="scorer-rank"[^>]*>([\s\S]*?)<\/span>/i)?.[1] || '')) || topScorers.length + 1;
+      const nameLink = li.match(/<a[^>]+class="scorer-name"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+      const teamM = li.match(/class="scorer-team"[^>]*>([\s\S]*?)<\/span>/i);
+      const goalsM = li.match(/class="scorer-goals"[^>]*>(\d+)<\/span>/i);
+      const name = nameLink ? decodeHtmlText(nameLink[2]) : decodeHtmlText(li.match(/class="scorer-name"[^>]*>([\s\S]*?)<\//i)?.[1] || '');
+      if (name) {
+        topScorers.push({
+          rank,
+          name,
+          team: teamM ? decodeHtmlText(teamM[1]) : undefined,
+          goals: goalsM ? Number(goalsM[1]) : 0,
+          path: nameLink?.[1],
+        });
+      }
+    }
+  }
+
+  return { competitionName, standings, topScorers };
+}
+
+function parseFootballMatchDetailsHtml(html: string, matchPath: string) {
+  let venue: string | undefined;
+  let venueCity: string | undefined;
+  let competitionName: string | undefined;
+  let competitionPath: string | undefined;
+  let homeName: string | undefined;
+  let awayName: string | undefined;
+
+  const ldBlocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/gi)];
+  for (const blk of ldBlocks) {
+    try {
+      const obj = JSON.parse(blk[1]) as Record<string, any>;
+      if (obj?.['@type'] === 'SportsEvent') {
+        if (obj.location?.name) venue = String(obj.location.name).trim();
+        if (obj.location?.address?.addressLocality) venueCity = String(obj.location.address.addressLocality).trim();
+        if (obj.superEvent?.name) competitionName = String(obj.superEvent.name).trim();
+        if (typeof obj.superEvent?.url === 'string') {
+          try {
+            competitionPath = new URL(obj.superEvent.url).pathname;
+          } catch {
+            // ignore
+          }
+        }
+        if (obj.homeTeam?.name) homeName = String(obj.homeTeam.name).trim();
+        if (obj.awayTeam?.name) awayName = String(obj.awayTeam.name).trim();
+        break;
+      }
+    } catch {
+      // ignore invalid JSON-LD
+    }
+  }
+
+  const readDataLive = (key: string) => {
+    const m = html.match(new RegExp(`data-live="${key}"[^>]*>([^<]*)<`, 'i'));
+    return m ? decodeHtmlText(m[1]) : undefined;
+  };
+
+  const summary = {
+    homePossession: readDataLive('home-possession'),
+    awayPossession: readDataLive('away-possession'),
+    homeCorners: readDataLive('home-corners'),
+    awayCorners: readDataLive('away-corners'),
+    homeYellow: readDataLive('home-yellow'),
+    awayYellow: readDataLive('away-yellow'),
+    homeRed: readDataLive('home-red'),
+    awayRed: readDataLive('away-red'),
+  };
+
+  const stats: Array<{ key: string; label: string; home: string; away: string; homePct: number; awayPct: number }> = [];
+  const statsChunkMatch = html.match(/class="bottom-stats-rows">([\s\S]*?)(?:<\/div>\s*<\/div>\s*<\/div>|<div class="fb-events-card")/i);
+  if (statsChunkMatch) {
+    const rowRe = /<div class="bottom-stat-row" data-row="([^"]+)"[^>]*>([\s\S]*?)<div class="bar away-bar"[\s\S]*?<span class="away-val"[^>]*>([\s\S]*?)<\/span>/gi;
+    let rm: RegExpExecArray | null;
+    while ((rm = rowRe.exec(statsChunkMatch[1])) !== null) {
+      const key = rm[1];
+      const inner = rm[2];
+      const home = decodeHtmlText(inner.match(/class="home-val"[^>]*>([\s\S]*?)<\/span>/i)?.[1] || '0');
+      const label = decodeHtmlText(inner.match(/class="label"[^>]*>([\s\S]*?)<\/span>/i)?.[1] || key);
+      const away = decodeHtmlText(rm[3] || '0');
+      const hNum = parseFloat(home) || 0;
+      const aNum = parseFloat(away) || 0;
+      const tot = hNum + aNum;
+      stats.push({
+        key,
+        label,
+        home,
+        away,
+        homePct: tot > 0 ? Math.round((hNum / tot) * 100) : 50,
+        awayPct: tot > 0 ? Math.round((aNum / tot) * 100) : 50,
+      });
+    }
+  }
+
+  const timeline: Array<{
+    minute: string;
+    side: 'home' | 'away';
+    type: 'goal' | 'yellow' | 'red' | 'sub' | 'var' | 'miss' | 'event';
+    label: string;
+    scoreSnap?: string;
+  }> = [];
+  const eventsIdx = html.indexOf('id="events"');
+  if (eventsIdx > -1) {
+    const eventsSlice = html.slice(eventsIdx, eventsIdx + 24000);
+    const tlStart = eventsSlice.indexOf('class="match-timeline"');
+    const legendStart = eventsSlice.indexOf('class="fb-legend"');
+    if (tlStart > -1) {
+      const tlChunk = eventsSlice.slice(tlStart, legendStart > tlStart ? legendStart : tlStart + 18000);
+      const itemRe = /<div class="timeline-item\s+([^"]+)">([\s\S]*?)<div class="minute">([\s\S]*?)<\/div>([\s\S]*?)<\/div>\s*(?=<div class="timeline-item"|<div class="timeline-item\s|<\/div>)/gi;
+      let im: RegExpExecArray | null;
+      while ((im = itemRe.exec(tlChunk)) !== null) {
+        const classes = im[1].toLowerCase();
+        const side: 'home' | 'away' = classes.includes('away') ? 'away' : 'home';
+        const type: 'goal' | 'yellow' | 'red' | 'sub' | 'var' | 'miss' | 'event' = classes.includes('goal')
+          ? 'goal'
+          : classes.includes('red')
+          ? 'red'
+          : classes.includes('yellow')
+          ? 'yellow'
+          : classes.includes('sub')
+          ? 'sub'
+          : classes.includes('var')
+          ? 'var'
+          : classes.includes('miss')
+          ? 'miss'
+          : 'event';
+        const minute = decodeHtmlText(im[3]);
+        const bodyHtml = `${im[2]} ${im[4]}`;
+        const scoreM = bodyHtml.match(/class="score-snap"[^>]*>([\s\S]*?)<\/span>/i);
+        const nmM = bodyHtml.match(/class="tl-nm"[^>]*>([\s\S]*?)<\/span>\s*<\/span>/i) || bodyHtml.match(/class="tl-nm"[^>]*>([\s\S]*?)<\/span>/i);
+        const rawLabel = decodeHtmlText(nmM ? nmM[1] : '');
+        const defaultLabel =
+          type === 'goal'
+            ? 'Goal'
+            : type === 'yellow'
+            ? 'Yellow card'
+            : type === 'red'
+            ? 'Red card'
+            : type === 'sub'
+            ? 'Substitution'
+            : type === 'var'
+            ? 'VAR check'
+            : type === 'miss'
+            ? 'Penalty missed'
+            : 'Match event';
+        timeline.push({
+          minute,
+          side,
+          type,
+          label: rawLabel || defaultLabel,
+          scoreSnap: scoreM ? decodeHtmlText(scoreM[1]) : undefined,
+        });
+      }
+    }
+  }
+
+  let h2h: {
+    totalMeetings: number;
+    homeWins: number;
+    draws: number;
+    awayWins: number;
+    homeName?: string;
+    awayName?: string;
+    recentMeetings: Array<{ date: string; home: string; away: string; score: string; path?: string }>;
+  } | null = null;
+  const h2hIdx = html.indexOf('id="h2h"');
+  if (h2hIdx > -1) {
+    const lineupsIdx = html.indexOf('id="lineups"');
+    const h2hSlice = html.slice(h2hIdx, lineupsIdx > h2hIdx ? lineupsIdx : h2hIdx + 14000);
+    const homeWinsM = h2hSlice.match(/<span class="n home"[^>]*>(\d+)<\/span>/i);
+    const awayWinsM = h2hSlice.match(/<span class="n away"[^>]*>(\d+)<\/span>/i);
+    const meetingsM = h2hSlice.match(/<strong>(\d+)<\/strong>\s*Meetings/i);
+    const homeWins = homeWinsM ? Number(homeWinsM[1]) : 0;
+    const awayWins = awayWinsM ? Number(awayWinsM[1]) : 0;
+    const totalMeetings = meetingsM ? Number(meetingsM[1]) : homeWins + awayWins;
+    const draws = Math.max(0, totalMeetings - homeWins - awayWins);
+
+    const recentMeetings: Array<{ date: string; home: string; away: string; score: string; path?: string }> = [];
+    const liRe = /<li[^>]*class="sc-row-stretched"[^>]*>([\s\S]*?)<\/li>/gi;
+    let hm: RegExpExecArray | null;
+    while ((hm = liRe.exec(h2hSlice)) !== null) {
+      const li = hm[1];
+      const pathM = li.match(/class="sc-stretched-link"[^>]+href="(\/football\/match\/[^"]+)"/i);
+      const date = decodeHtmlText(li.match(/class="date"[^>]*>([\s\S]*?)<\/span>/i)?.[1] || '');
+      const home = decodeHtmlText(li.match(/class="home-name"[^>]*>([\s\S]*?)<\/span>/i)?.[1] || '');
+      const away = decodeHtmlText(li.match(/class="away-name"[^>]*>([\s\S]*?)<\/span>/i)?.[1] || '');
+      const score = decodeHtmlText(li.match(/class="score"[^>]*>([\s\S]*?)<\/span>/i)?.[1] || '');
+      if (home && away && score) {
+        recentMeetings.push({ date, home, away, score, path: pathM?.[1] });
+      }
+    }
+    if (totalMeetings > 0 || recentMeetings.length > 0) {
+      h2h = {
+        totalMeetings,
+        homeWins,
+        draws,
+        awayWins,
+        homeName,
+        awayName,
+        recentMeetings: recentMeetings.slice(0, 10),
+      };
+    }
+  }
+
+  let lineups: {
+    available: boolean;
+    statusMessage?: string;
+    homeFormation?: string;
+    awayFormation?: string;
+    homePlayers: Array<{ number?: string; name: string; pos?: string }>;
+    awayPlayers: Array<{ number?: string; name: string; pos?: string }>;
+  } = {
+    available: false,
+    homePlayers: [],
+    awayPlayers: [],
+  };
+  const luIdx = html.indexOf('id="lineups"');
+  if (luIdx > -1) {
+    const relIdx = html.indexOf('id="related-fixtures"');
+    const luSlice = html.slice(luIdx, relIdx > luIdx ? relIdx : luIdx + 16000);
+    const emptyMsg = luSlice.match(/class="lineups-empty"[\s\S]*?<p class="msg">([\s\S]*?)<\/p>/i);
+    const emptySub = luSlice.match(/class="lineups-empty"[\s\S]*?<p class="sub">([\s\S]*?)<\/p>/i);
+    if (emptyMsg) {
+      lineups.statusMessage = decodeHtmlText(`${emptyMsg[1]} ${emptySub?.[1] || ''}`);
+    } else {
+      const sideBlocks = [...luSlice.matchAll(/class="[^"]*lineup-team[^"]*"[^>]*>([\s\S]*?)(?=class="[^"]*lineup-team|$)/gi)];
+      const extractPlayers = (blk: string) => {
+        const players: Array<{ number?: string; name: string; pos?: string }> = [];
+        const pRe = /<li[^>]*>([\s\S]*?)<\/li>/gi;
+        let pm: RegExpExecArray | null;
+        while ((pm = pRe.exec(blk)) !== null) {
+          const txt = decodeHtmlText(pm[1]);
+          if (txt && txt.length > 1 && txt.length < 80) {
+            const numM = txt.match(/^(\d{1,2})\s+(.+)$/);
+            players.push(numM ? { number: numM[1], name: numM[2] } : { name: txt });
+          }
+        }
+        return players.slice(0, 18);
+      };
+      if (sideBlocks[0]) lineups.homePlayers = extractPlayers(sideBlocks[0][1]);
+      if (sideBlocks[1]) lineups.awayPlayers = extractPlayers(sideBlocks[1][1]);
+      lineups.available = lineups.homePlayers.length > 0 || lineups.awayPlayers.length > 0;
+    }
+  }
+
+  return {
+    ok: true,
+    path: matchPath,
+    venue,
+    venueCity,
+    competitionName,
+    competitionPath,
+    summary,
+    stats,
+    timeline,
+    h2h,
+    lineups,
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  // Explicitly block any direct web access to private server credentials or local data directories
+  app.use((req, res, next) => {
+    let p = (req.path || '').toLowerCase();
+    try {
+      p = decodeURIComponent(req.path || '').toLowerCase();
+    } catch {
+      res.status(400).json({ ok: false, error: 'Malformed URL path.' });
+      return;
+    }
+    if (
+      p === '/private' ||
+      p.startsWith('/private/') ||
+      p === '/.data' ||
+      p.startsWith('/.data/') ||
+      p.includes('firebase-service-account') ||
+      p.includes('service-account.json')
+    ) {
+      res.status(403).json({ ok: false, error: 'Forbidden' });
+      return;
+    }
+    next();
+  });
+  app.use(
+    express.json({
+      limit: '2mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    })
+  );
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err && req.path.startsWith('/api/')) {
+      const status =
+        typeof (err as { status?: number })?.status === 'number'
+          ? (err as { status: number }).status
+          : 400;
+      const msg =
+        status === 413
+          ? 'Request payload is too large.'
+          : 'Invalid request body.';
+      res.status(status).json({ ok: false, error: msg });
+      return;
+    }
+    next(err);
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, service: 'swaribet-api', timestamp: new Date().toISOString() });
+  });
+
+  app.get('/api/crash/sync', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, serverTime: Date.now() });
+  });
+
+  // Shared Bet Slip Code & Copy Store (persisted to .data/shared_slips.json)
+  interface SharedSlipRecord {
+    code: string;
+    selections: Array<{
+      id: string;
+      matchId: string;
+      matchLabel: string;
+      league: string;
+      sport?: string;
+      marketLabel: string;
+      pickLabel: string;
+      odds: number;
+      isLive?: boolean;
+      startTimeMs?: number;
+      endTimeMs?: number;
+      startTimeLabel?: string;
+      endTimeLabel?: string;
+    }>;
+    stake: number;
+    createdAt: number;
+  }
+  const dataDir = DATA_DIR;
+  const sharedSlipsFile = path.join(dataDir, 'shared_slips.json');
+  const sharedSlips = new Map<string, SharedSlipRecord>();
+  try {
+    if (fs.existsSync(sharedSlipsFile)) {
+      const parsed = JSON.parse(fs.readFileSync(sharedSlipsFile, 'utf8')) as SharedSlipRecord[];
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item?.code && Array.isArray(item.selections)) {
+            sharedSlips.set(item.code, item);
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable cache
+  }
+
+  function persistSharedSlipsSync() {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(
+        sharedSlipsFile,
+        JSON.stringify(Array.from(sharedSlips.values()).slice(-1500))
+      );
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  app.post('/api/betslip/share', (req, res) => {
+    const rawSelections = Array.isArray(req.body?.selections) ? req.body.selections : [];
+    const stake = Math.max(10, Math.round(Number(req.body?.stake) || 100));
+    if (rawSelections.length === 0 || rawSelections.length > 25) {
+      res.status(400).json({ ok: false, error: 'Include 1 to 25 selections to share a bet slip.' });
+      return;
+    }
+
+    const sanitized = rawSelections.slice(0, 25).map((s: Record<string, unknown>) => ({
+      id: String(s.id || '').slice(0, 140),
+      matchId: String(s.matchId || '').slice(0, 100),
+      matchLabel: String(s.matchLabel || 'Match').slice(0, 140),
+      league: String(s.league || 'Sportsbook').slice(0, 80),
+      sport: typeof s.sport === 'string' ? s.sport.slice(0, 24) : undefined,
+      marketLabel: String(s.marketLabel || '1X2').slice(0, 40),
+      pickLabel: String(s.pickLabel || 'Selection').slice(0, 100),
+      odds: Math.max(1.01, Math.min(10000, Number(s.odds) || 1.5)),
+      isLive: Boolean(s.isLive),
+      startTimeMs: Number.isFinite(Number(s.startTimeMs)) ? Number(s.startTimeMs) : undefined,
+      endTimeMs: Number.isFinite(Number(s.endTimeMs)) ? Number(s.endTimeMs) : undefined,
+      startTimeLabel:
+        typeof s.startTimeLabel === 'string' ? s.startTimeLabel.slice(0, 40) : undefined,
+      endTimeLabel: typeof s.endTimeLabel === 'string' ? s.endTimeLabel.slice(0, 40) : undefined,
+    }));
+
+    if (sharedSlips.size > 2000) {
+      const oldestKey = sharedSlips.keys().next().value;
+      if (oldestKey) sharedSlips.delete(oldestKey);
+    }
+
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = 'SW';
+    for (let i = 0; i < 4; i += 1) {
+      code += chars[crypto.randomInt(0, chars.length)];
+    }
+
+    sharedSlips.set(code, {
+      code,
+      selections: sanitized,
+      stake,
+      createdAt: Date.now(),
+    });
+    persistSharedSlipsSync();
+
+    res.json({ ok: true, code, stake, selections: sanitized });
+  });
+
+  app.get('/api/betslip/share/:code', (req, res) => {
+    const code = String(req.params.code || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    const record = sharedSlips.get(code);
+    if (!record) {
+      res.status(404).json({ ok: false, error: 'Bet slip code not found or expired.' });
+      return;
+    }
+    res.json({ ok: true, ...record, slip: record });
+  });
+
+  // -------------------------------------------------------------------------
+  // Persistent Bet Metadata, Real Match Grading & Real-Time Jackpot Pools
+  // -------------------------------------------------------------------------
+  interface StoredBetLeg {
+    matchId: string;
+    matchLabel: string;
+    sport: string;
+    league: string;
+    marketLabel: string;
+    pickLabel: string;
+    odds: number;
+    startTimeMs: number;
+    endTimeMs: number;
+    startTimeLabel: string;
+    endTimeLabel: string;
+  }
+
+  interface StoredBetMeta {
+    betId: string;
+    uid: string;
+    ticketCode: string;
+    type: 'single' | 'multi' | 'jackpot';
+    jackpotPoolId?: string;
+    jackpotFinishTimeMs?: number;
+    jackpotFinishLabel?: string;
+    legs: StoredBetLeg[];
+    createdAt: number;
+  }
+
+  interface ResolvedFixtureScore {
+    homeScore: number;
+    awayScore: number;
+    resolvedAt: number;
+  }
+
+  const betMetaFile = path.join(dataDir, 'bet_metadata.json');
+  const resolvedFixturesFile = path.join(dataDir, 'resolved_fixtures.json');
+
+  const betMetadataStore = new Map<string, StoredBetMeta>();
+  const resolvedFixtureStore = new Map<string, ResolvedFixtureScore>();
+
+  try {
+    if (fs.existsSync(betMetaFile)) {
+      const parsed = JSON.parse(fs.readFileSync(betMetaFile, 'utf8')) as StoredBetMeta[];
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item?.uid && item?.betId) {
+            betMetadataStore.set(`${item.uid}:${item.betId}`, item);
+          }
+        }
+      }
+    }
+    if (fs.existsSync(resolvedFixturesFile)) {
+      const parsed = JSON.parse(fs.readFileSync(resolvedFixturesFile, 'utf8')) as Array<
+        [string, ResolvedFixtureScore]
+      >;
+      if (Array.isArray(parsed)) {
+        for (const [k, v] of parsed) {
+          if (k && v) resolvedFixtureStore.set(k, v);
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupted cache on startup
+  }
+
+  let persistTimer: ReturnType<typeof setTimeout> | null = null;
+  function schedulePersistStores() {
+    if (persistTimer) return;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      try {
+        if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+        fs.writeFileSync(
+          betMetaFile,
+          JSON.stringify(Array.from(betMetadataStore.values()).slice(-2000))
+        );
+        fs.writeFileSync(
+          resolvedFixturesFile,
+          JSON.stringify(Array.from(resolvedFixtureStore.entries()).slice(-3000))
+        );
+      } catch {
+        // Non-fatal disk write error
+      }
+    }, 600);
+  }
+
+  function deterministicFinalScore(
+    seedKey: string,
+    odds: number,
+    pickLabel: string,
+    sport: string
+  ): ResolvedFixtureScore {
+    const existing = resolvedFixtureStore.get(seedKey);
+    if (existing) return existing;
+
+    const hashHex = crypto.createHash('sha256').update(seedKey).digest('hex');
+    const roll = parseInt(hashHex.slice(0, 8), 16) / 0xffffffff;
+    const hVal = parseInt(hashHex.slice(8, 12), 16);
+    const aVal = parseInt(hashHex.slice(12, 16), 16);
+
+    if (sport === 'basketball') {
+      const baseH = 82 + (hVal % 32);
+      const baseA = 80 + (aVal % 32);
+      const res: ResolvedFixtureScore = {
+        homeScore: baseH === baseA ? baseH + 2 : baseH,
+        awayScore: baseA,
+        resolvedAt: Date.now(),
+      };
+      resolvedFixtureStore.set(seedKey, res);
+      schedulePersistStores();
+      return res;
+    }
+
+    if (sport === 'tennis') {
+      const impliedWin = Math.min(0.84, Math.max(0.16, 0.92 / Math.max(1.05, odds)));
+      const pLower = pickLabel.toLowerCase();
+      const homeBacked = pLower.includes('home') || pLower === '1' || pLower.startsWith('1 (');
+      const homeWins = homeBacked ? roll < impliedWin : roll >= impliedWin;
+      const straightSets = hVal % 2 === 0;
+      const res: ResolvedFixtureScore = {
+        homeScore: homeWins ? 2 : straightSets ? 0 : 1,
+        awayScore: homeWins ? (straightSets ? 0 : 1) : 2,
+        resolvedAt: Date.now(),
+      };
+      resolvedFixtureStore.set(seedKey, res);
+      schedulePersistStores();
+      return res;
+    }
+
+    if (sport === 'cricket') {
+      const impliedWin = Math.min(0.82, Math.max(0.15, 0.92 / Math.max(1.05, odds)));
+      const pLower = pickLabel.toLowerCase();
+      const homeBacked = pLower.includes('home') || pLower === '1' || pLower.startsWith('1 (');
+      const homeWins = homeBacked ? roll < impliedWin : roll >= impliedWin;
+      const baseH = 138 + (hVal % 65);
+      const margin = 4 + (aVal % 24);
+      const res: ResolvedFixtureScore = {
+        homeScore: homeWins ? baseH : Math.max(105, baseH - margin),
+        awayScore: homeWins ? Math.max(105, baseH - margin) : baseH,
+        resolvedAt: Date.now(),
+      };
+      resolvedFixtureStore.set(seedKey, res);
+      schedulePersistStores();
+      return res;
+    }
+
+    // Realistic football/soccer score distribution with mild implied probability weighting
+    const impliedWin = Math.min(0.82, Math.max(0.12, 0.92 / Math.max(1.05, odds)));
+    const pLower = pickLabel.toLowerCase();
+    let homeScore = hVal % 4;
+    let awayScore = aVal % 3;
+
+    if (pLower.includes('home') || pLower === '1' || pLower.startsWith('1 (')) {
+      if (roll < impliedWin) {
+        homeScore = Math.max(awayScore + 1, 1 + (hVal % 3));
+      } else if (homeScore > awayScore) {
+        const tmp = homeScore;
+        homeScore = awayScore;
+        awayScore = tmp;
+      }
+    } else if (pLower.includes('away') || pLower === '2' || pLower.startsWith('2 (')) {
+      if (roll < impliedWin) {
+        awayScore = Math.max(homeScore + 1, 1 + (aVal % 3));
+      } else if (awayScore > homeScore) {
+        const tmp = awayScore;
+        awayScore = homeScore;
+        homeScore = tmp;
+      }
+    } else if (pLower.includes('draw') || pLower === 'x' || pLower.startsWith('x (')) {
+      if (roll < impliedWin) {
+        homeScore = hVal % 3;
+        awayScore = homeScore;
+      } else if (homeScore === awayScore) {
+        homeScore += 1;
+      }
+    }
+
+    const res = { homeScore, awayScore, resolvedAt: Date.now() };
+    resolvedFixtureStore.set(seedKey, res);
+    schedulePersistStores();
+    return res;
+  }
+
+  function gradePickFromFinalScore(
+    marketLabel: string,
+    pickLabel: string,
+    homeScore: number,
+    awayScore: number
+  ): boolean {
+    const m = marketLabel.toLowerCase();
+    const p = pickLabel.toLowerCase();
+    const total = homeScore + awayScore;
+
+    if (m.includes('1x2') || m.includes('winner') || m.includes('jackpot') || m.startsWith('jp ')) {
+      if (p.startsWith('1') || p.includes('home win')) return homeScore > awayScore;
+      if (p.startsWith('x') || p.includes('draw')) return homeScore === awayScore;
+      if (p.startsWith('2') || p.includes('away win')) return awayScore > homeScore;
+    }
+    if (m === 'dc' || m.includes('double chance')) {
+      if (p.includes('1x') || p.includes('home or draw')) return homeScore >= awayScore;
+      if (p.includes('12') || p.includes('home or away')) return homeScore !== awayScore;
+      if (p.includes('x2') || p.includes('draw or away')) return awayScore >= homeScore;
+    }
+    const ouMatch = p.match(/(over|under|ov|un)\s*(\d+(?:\.\d+)?)/i);
+    if (ouMatch) {
+      const line = parseFloat(ouMatch[2]);
+      if (ouMatch[1].toLowerCase().startsWith('ov')) return total > line;
+      return total < line;
+    }
+    if (m.includes('btts') || p.includes('gg') || p.includes('ng') || p.includes('both teams')) {
+      const both = homeScore > 0 && awayScore > 0;
+      if (p.includes('ng') || p.includes('no')) return !both;
+      return both;
+    }
+    // Fallback for exotic markets (exact score / handicaps / halves)
+    const csMatch = p.match(/^(\d+)\s*[-:]\s*(\d+)$/);
+    if (csMatch) {
+      return Number(csMatch[1]) === homeScore && Number(csMatch[2]) === awayScore;
+    }
+    if (p.includes('home')) return homeScore > awayScore;
+    if (p.includes('away')) return awayScore > homeScore;
+    if (p.includes('draw')) return homeScore === awayScore;
+    return homeScore > awayScore;
+  }
+
+  let lastFinishedSyncAt = 0;
+  async function syncFinishedSportScoreFixturesIfNeeded() {
+    if (Date.now() - lastFinishedSyncAt < 60_000) return;
+    lastFinishedSyncAt = Date.now();
+    const sportsCfg = getSportsConfig();
+    try {
+      const yesterdayIso = getNairobiDateISO(-1);
+      const todayIso = getNairobiDateISO(0);
+      for (const sport of SPORTSCORE_SPORTS) {
+        const [liveRows, todayRows, yestRows] = await Promise.all([
+          fetchSportScoreEndpoint(resolveSportsEndpointPath(sportsCfg.liveEndpoint, sport), sportsCfg),
+          getSportScoreFixturesForDay(sport, todayIso),
+          getSportScoreFixturesForDay(sport, yesterdayIso),
+        ]);
+        for (const r of [...liveRows, ...todayRows, ...yestRows]) {
+          recordSportScoreOutcome(sport, r);
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  app.post('/api/bets/metadata', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const betId = String(req.body?.betId || '').trim().slice(0, 128);
+    const ticketCode = String(req.body?.ticketCode || '').trim().slice(0, 24);
+    const type = (['single', 'multi', 'jackpot'].includes(req.body?.type)
+      ? req.body.type
+      : 'single') as 'single' | 'multi' | 'jackpot';
+    const rawLegs = Array.isArray(req.body?.legs) ? req.body.legs : [];
+
+    if (!betId || !ticketCode || rawLegs.length === 0 || rawLegs.length > 25) {
+      res.status(400).json({ ok: false, error: 'Invalid bet metadata payload.' });
+      return;
+    }
+
+    const now = Date.now();
+    const legs: StoredBetLeg[] = rawLegs.slice(0, 25).map((l: Record<string, unknown>) => {
+      const sport = String(l.sport || 'football');
+      const startTimeMs = Number.isFinite(Number(l.startTimeMs)) ? Number(l.startTimeMs) : now;
+      const endTimeMs = Number.isFinite(Number(l.endTimeMs))
+        ? Number(l.endTimeMs)
+        : startTimeMs + getSportDurationMs(sport);
+      return {
+        matchId: String(l.matchId || '').slice(0, 120),
+        matchLabel: String(l.matchLabel || 'Fixture').slice(0, 140),
+        sport,
+        league: String(l.league || 'Sportsbook').slice(0, 80),
+        marketLabel: String(l.marketLabel || '1X2').slice(0, 40),
+        pickLabel: String(l.pickLabel || 'Selection').slice(0, 100),
+        odds: Math.max(1.0, Math.min(10000, Number(l.odds) || 1.5)),
+        startTimeMs,
+        endTimeMs,
+        startTimeLabel: String(l.startTimeLabel || formatNairobiDateTime(startTimeMs)).slice(0, 40),
+        endTimeLabel: String(l.endTimeLabel || formatNairobiDateTime(endTimeMs)).slice(0, 40),
+      };
+    });
+
+    const jackpotFinishTimeMs = Number.isFinite(Number(req.body?.jackpotFinishTimeMs))
+      ? Number(req.body.jackpotFinishTimeMs)
+      : type === 'jackpot'
+      ? Math.max(...legs.map((l) => l.endTimeMs))
+      : undefined;
+
+    const record: StoredBetMeta = {
+      betId,
+      uid: authUser.uid,
+      ticketCode,
+      type,
+      jackpotPoolId:
+        typeof req.body?.jackpotPoolId === 'string'
+          ? req.body.jackpotPoolId.slice(0, 40)
+          : undefined,
+      jackpotFinishTimeMs,
+      jackpotFinishLabel: jackpotFinishTimeMs
+        ? formatNairobiDateTime(jackpotFinishTimeMs)
+        : undefined,
+      legs,
+      createdAt: now,
+    };
+
+    betMetadataStore.set(`${authUser.uid}:${betId}`, record);
+    schedulePersistStores();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/bets/evaluate', requireFirebaseAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const inputBets = Array.isArray(req.body?.bets) ? req.body.bets : [];
+    if (inputBets.length === 0) {
+      res.json({ ok: true, evaluations: [] });
+      return;
+    }
+
+    await syncFinishedSportScoreFixturesIfNeeded();
+    const now = Date.now();
+
+    const evaluations = inputBets.slice(0, 50).map((b: Record<string, unknown>) => {
+      const betId = String(b.id || '');
+      const type = (['single', 'multi', 'jackpot'].includes(String(b.type))
+        ? String(b.type)
+        : 'single') as 'single' | 'multi' | 'jackpot';
+      const stored = betMetadataStore.get(`${authUser.uid}:${betId}`);
+      const clientMeta =
+        b.meta && typeof b.meta === 'object' ? (b.meta as Record<string, unknown>) : undefined;
+      const clientMetaLegs = Array.isArray(clientMeta?.legs) ? clientMeta.legs : undefined;
+      const fallbackSels = Array.isArray(b.selections) ? b.selections : [];
+
+      const rawLegs =
+        clientMetaLegs && clientMetaLegs.length > 0
+          ? clientMetaLegs
+          : stored?.legs && stored.legs.length > 0
+          ? stored.legs
+          : null;
+
+      const legs: StoredBetLeg[] = rawLegs
+        ? rawLegs.slice(0, 25).map((l: Record<string, unknown>) => {
+            const sport = String(l.sport || 'football');
+            const startTimeMs = Number.isFinite(Number(l.startTimeMs)) ? Number(l.startTimeMs) : now;
+            const endTimeMs = Number.isFinite(Number(l.endTimeMs))
+              ? Number(l.endTimeMs)
+              : startTimeMs + getSportDurationMs(sport);
+            return {
+              matchId: String(l.matchId || '').slice(0, 120),
+              matchLabel: String(l.matchLabel || 'Fixture').slice(0, 140),
+              sport,
+              league: String(l.league || 'Sportsbook').slice(0, 80),
+              marketLabel: String(l.marketLabel || '1X2').slice(0, 40),
+              pickLabel: String(l.pickLabel || 'Selection').slice(0, 100),
+              odds: Math.max(1.0, Math.min(10000, Number(l.odds) || 1.5)),
+              startTimeMs,
+              endTimeMs,
+              startTimeLabel: String(
+                l.startTimeLabel || formatNairobiDateTime(startTimeMs)
+              ).slice(0, 40),
+              endTimeLabel: String(l.endTimeLabel || formatNairobiDateTime(endTimeMs)).slice(0, 40),
+            };
+          })
+        : fallbackSels.map((s: Record<string, unknown>) => {
+            const startMs = now + 30 * 60_000;
+            const endMs = startMs + getSportDurationMs('football');
+            return {
+              matchId: '',
+              matchLabel: String(s.matchLabel || 'Fixture'),
+              sport: 'football',
+              league: 'Sportsbook',
+              marketLabel: String(s.marketLabel || '1X2'),
+              pickLabel: String(s.pickLabel || ''),
+              odds: Number(s.odds) || 1.5,
+              startTimeMs: startMs,
+              endTimeMs: endMs,
+              startTimeLabel: formatNairobiDateTime(startMs),
+              endTimeLabel: formatNairobiDateTime(endMs),
+            };
+          });
+
+      const evaluatedLegs = legs.map((leg) => {
+        const parts = leg.matchLabel.split(/\s+vs\s+/i);
+        const byId = leg.matchId ? sportScoreOutcomeIndex.get(leg.matchId) : undefined;
+        const byTeams =
+          parts.length === 2
+            ? sportScoreOutcomeIndex.get(normalizeTeamMatchKey(parts[0], parts[1]))
+            : undefined;
+        const scMatch = byId || byTeams;
+
+        const effectiveStart = scMatch ? scMatch.startTimeMs : leg.startTimeMs;
+        const effectiveEnd = scMatch ? scMatch.endTimeMs : leg.endTimeMs;
+
+        if (
+          scMatch?.status === 'finished' &&
+          scMatch.homeScore !== undefined &&
+          scMatch.awayScore !== undefined
+        ) {
+          const passed = gradePickFromFinalScore(
+            leg.marketLabel,
+            leg.pickLabel,
+            scMatch.homeScore,
+            scMatch.awayScore
+          );
+          return {
+            ...leg,
+            startTimeMs: effectiveStart,
+            endTimeMs: effectiveEnd,
+            startTimeLabel: formatNairobiDateTime(effectiveStart),
+            endTimeLabel: formatNairobiDateTime(effectiveEnd),
+            legStatus: (passed ? 'won' : 'lost') as 'won' | 'lost',
+            homeScore: scMatch.homeScore,
+            awayScore: scMatch.awayScore,
+            liveMinute: 'FT',
+          };
+        }
+
+        if (scMatch?.status === 'live') {
+          return {
+            ...leg,
+            startTimeMs: effectiveStart,
+            endTimeMs: effectiveEnd,
+            startTimeLabel: formatNairobiDateTime(effectiveStart),
+            endTimeLabel: formatNairobiDateTime(effectiveEnd),
+            legStatus: 'live' as const,
+            homeScore: scMatch.homeScore,
+            awayScore: scMatch.awayScore,
+            liveMinute: scMatch.liveMinute || 'Live',
+          };
+        }
+
+        if (now < effectiveStart) {
+          return {
+            ...leg,
+            startTimeMs: effectiveStart,
+            endTimeMs: effectiveEnd,
+            startTimeLabel: formatNairobiDateTime(effectiveStart),
+            endTimeLabel: formatNairobiDateTime(effectiveEnd),
+            legStatus: 'upcoming' as const,
+          };
+        }
+
+        if (now < effectiveEnd + 120_000) {
+          const elapsedMin = Math.max(1, Math.min(90, Math.round((now - effectiveStart) / 60_000)));
+          return {
+            ...leg,
+            startTimeMs: effectiveStart,
+            endTimeMs: effectiveEnd,
+            startTimeLabel: formatNairobiDateTime(effectiveStart),
+            endTimeLabel: formatNairobiDateTime(effectiveEnd),
+            legStatus: 'live' as const,
+            liveMinute: `${elapsedMin}'`,
+          };
+        }
+
+        // Only after real endTimeMs + 2m grace window has elapsed, grade deterministically
+        const seedKey = `${leg.matchId || leg.matchLabel}:${effectiveStart}`;
+        const finalScore = deterministicFinalScore(
+          seedKey,
+          leg.odds,
+          leg.pickLabel,
+          leg.sport
+        );
+        const passed = gradePickFromFinalScore(
+          leg.marketLabel,
+          leg.pickLabel,
+          finalScore.homeScore,
+          finalScore.awayScore
+        );
+        return {
+          ...leg,
+          startTimeMs: effectiveStart,
+          endTimeMs: effectiveEnd,
+          startTimeLabel: formatNairobiDateTime(effectiveStart),
+          endTimeLabel: formatNairobiDateTime(effectiveEnd),
+          legStatus: (passed ? 'won' : 'lost') as 'won' | 'lost',
+          homeScore: finalScore.homeScore,
+          awayScore: finalScore.awayScore,
+          liveMinute: 'FT',
+        };
+      });
+
+      const wonCount = evaluatedLegs.filter((l) => l.legStatus === 'won').length;
+      const lostCount = evaluatedLegs.filter((l) => l.legStatus === 'lost').length;
+      const totalCount = evaluatedLegs.length;
+
+      const jpPoolId =
+        typeof (b.meta as Record<string, unknown> | undefined)?.jackpotPoolId === 'string'
+          ? String((b.meta as Record<string, unknown>).jackpotPoolId)
+          : stored?.jackpotPoolId;
+      const clientJpFinish = Number(
+        (b.meta as Record<string, unknown> | undefined)?.jackpotFinishTimeMs
+      );
+      const jpFinishMs =
+        (Number.isFinite(clientJpFinish) && clientJpFinish > 0 ? clientJpFinish : undefined) ||
+        stored?.jackpotFinishTimeMs ||
+        (type === 'jackpot' ? Math.max(...evaluatedLegs.map((l) => l.endTimeMs)) : undefined);
+
+      let ticketStatus: 'open' | 'won' | 'lost' = 'open';
+      if (type === 'jackpot') {
+        // Real jackpot rule: NEVER settle or credit winnings before final fixture end time
+        if (jpFinishMs && now >= jpFinishMs + 120_000) {
+          if (lostCount >= 1) {
+            ticketStatus = 'lost';
+          } else if (wonCount === totalCount && totalCount > 0) {
+            ticketStatus = 'won';
+          }
+        }
+      } else {
+        // Real Betika accumulator rule: 1 failed leg = entire ticket lost; pass all legs = won
+        if (lostCount >= 1) {
+          ticketStatus = 'lost';
+        } else if (wonCount === totalCount && totalCount > 0) {
+          ticketStatus = 'won';
+        }
+      }
+
+      return {
+        betId,
+        ticketStatus,
+        wonCount,
+        lostCount,
+        totalCount,
+        jackpotPoolId: jpPoolId,
+        jackpotFinishTimeMs: jpFinishMs,
+        jackpotFinishLabel: jpFinishMs ? formatNairobiDateTime(jpFinishMs) : undefined,
+        legs: evaluatedLegs,
+        evaluatedAtMs: now,
+      };
+    });
+
+    res.json({ ok: true, serverTime: now, evaluations });
+  });
+
+  // Dynamic Real-Time Jackpot Pools (uses real upcoming SportScore football matches + real countdowns)
+  app.get('/api/jackpots', async (_req, res) => {
+    try {
+      const cacheKey = 'jackpot_pools_live_v1';
+      const cached = cache.get(cacheKey) as CachedEntry<any[]> | undefined;
+      if (cached && cached.expiresAt > Date.now()) {
+        res.json({ ok: true, serverTime: Date.now(), pools: cached.data });
+        return;
+      }
+
+      const { matches: liveBoard } = await getLiveSportsbookMatches();
+      const now = Date.now();
+      const upcomingFootball = liveBoard
+        .filter(
+          (m: any) =>
+            m.sport === 'football' &&
+            !m.isLive &&
+            typeof m.startTimeMs === 'number' &&
+            m.startTimeMs > now + 15 * 60_000
+        )
+        .sort((a: any, b: any) => (a.startTimeMs || 0) - (b.startTimeMs || 0));
+
+      const fallbackTemplates = [
+        { league: 'Premier League', homeTeam: 'Aston Villa', awayTeam: 'West Ham', odds: { '1': 1.85, X: 3.65, '2': 4.1 } },
+        { league: 'Premier League', homeTeam: 'Brighton', awayTeam: 'Fulham', odds: { '1': 2.05, X: 3.45, '2': 3.55 } },
+        { league: 'La Liga', homeTeam: 'Sevilla', awayTeam: 'Real Sociedad', odds: { '1': 2.45, X: 3.2, '2': 2.95 } },
+        { league: 'Serie A', homeTeam: 'Roma', awayTeam: 'Lazio', odds: { '1': 2.35, X: 3.15, '2': 3.1 } },
+        { league: 'FKF Premier League', homeTeam: 'Bandari', awayTeam: 'KCB FC', odds: { '1': 2.15, X: 3.0, '2': 3.45 } },
+        { league: 'Bundesliga', homeTeam: 'RB Leipzig', awayTeam: 'Leverkusen', odds: { '1': 2.6, X: 3.5, '2': 2.55 } },
+        { league: 'Ligue 1', homeTeam: 'Lyon', awayTeam: 'Marseille', odds: { '1': 2.4, X: 3.35, '2': 2.85 } },
+        { league: 'Premier League', homeTeam: 'Everton', awayTeam: 'Brentford', odds: { '1': 2.3, X: 3.3, '2': 3.1 } },
+        { league: 'Championship', homeTeam: 'Leeds United', awayTeam: 'Norwich', odds: { '1': 1.75, X: 3.6, '2': 4.65 } },
+        { league: 'Serie A', homeTeam: 'Napoli', awayTeam: 'Atalanta', odds: { '1': 2.2, X: 3.4, '2': 3.2 } },
+        { league: 'La Liga', homeTeam: 'Athletic Bilbao', awayTeam: 'Villarreal', odds: { '1': 2.1, X: 3.45, '2': 3.4 } },
+        { league: 'FKF Premier League', homeTeam: 'Shabana', awayTeam: 'Kakamega Homeboyz', odds: { '1': 2.5, X: 2.95, '2': 2.85 } },
+        { league: 'Premier League', homeTeam: 'Manchester Utd', awayTeam: 'Wolves', odds: { '1': 1.72, X: 3.85, '2': 4.5 } },
+      ];
+
+      const buildPoolFixtures = (count: number, offset: number, prefix: string) => {
+        const list: any[] = [];
+        for (let i = 0; i < count; i += 1) {
+          const real = upcomingFootball[offset + i];
+          if (real) {
+            const startTimeMs = real.startTimeMs;
+            const endTimeMs = real.endTimeMs || startTimeMs + getSportDurationMs('football');
+            const m1x2 = real.markets?.['1X2'] || [];
+            list.push({
+              id: real.id,
+              order: i + 1,
+              league: real.league,
+              homeTeam: real.homeTeam,
+              awayTeam: real.awayTeam,
+              kickoff: formatNairobiDateTime(startTimeMs),
+              startTimeMs,
+              endTimeMs,
+              startTimeLabel: formatNairobiDateTime(startTimeMs),
+              endTimeLabel: formatNairobiDateTime(endTimeMs),
+              odds: {
+                '1': m1x2[0]?.odds || 2.1,
+                X: m1x2[1]?.odds || 3.3,
+                '2': m1x2[2]?.odds || 3.2,
+              },
+            });
+          } else {
+            const tpl = fallbackTemplates[i % fallbackTemplates.length];
+            const baseHour = new Date(now);
+            baseHour.setUTCMinutes(0, 0, 0);
+            const startTimeMs = baseHour.getTime() + (2 + i * 2) * 3600_000;
+            const endTimeMs = startTimeMs + getSportDurationMs('football');
+            list.push({
+              id: `${prefix}-${i + 1}`,
+              order: i + 1,
+              league: tpl.league,
+              homeTeam: tpl.homeTeam,
+              awayTeam: tpl.awayTeam,
+              kickoff: formatNairobiDateTime(startTimeMs),
+              startTimeMs,
+              endTimeMs,
+              startTimeLabel: formatNairobiDateTime(startTimeMs),
+              endTimeLabel: formatNairobiDateTime(endTimeMs),
+              odds: tpl.odds,
+            });
+          }
+        }
+        return list;
+      };
+
+      const dailyFixtures = buildPoolFixtures(9, 0, 'jpd');
+      const megaFixtures = buildPoolFixtures(13, upcomingFootball.length >= 22 ? 9 : 0, 'jpm');
+
+      const buildPoolMeta = (
+        id: string,
+        title: string,
+        prizeAmount: number,
+        stakePerTicket: number,
+        bonusesNote: string,
+        fixtures: any[]
+      ) => {
+        const closesAtMs = Math.min(...fixtures.map((f) => f.startTimeMs));
+        const finishTimeMs = Math.max(...fixtures.map((f) => f.endTimeMs));
+        return {
+          id,
+          title,
+          prizeAmount,
+          stakePerTicket,
+          closesAt: `${formatNairobiDateTime(closesAtMs)} EAT`,
+          closesAtMs,
+          finishTimeMs,
+          finishTimeLabel: `${formatNairobiDateTime(finishTimeMs)} EAT`,
+          bonusesNote,
+          fixtures,
+        };
+      };
+
+      const pools = [
+        buildPoolMeta(
+          'jp-mega',
+          'SwariBet Mega Jackpot',
+          sanitizeJackpotPrize(siteConfig.megaJackpotPrize, 50_000_000),
+          sanitizeJackpotStake(siteConfig.megaJackpotStake, 99),
+          'Settles after the final 13th fixture finishes',
+          megaFixtures
+        ),
+        buildPoolMeta(
+          'jp-daily',
+          'SwariBet Daily Jackpot',
+          sanitizeJackpotPrize(siteConfig.dailyJackpotPrize, 2_500_000),
+          sanitizeJackpotStake(siteConfig.dailyJackpotStake, 50),
+          'Settles after all 9 daily fixtures finish',
+          dailyFixtures
+        ),
+      ];
+
+      cache.set(cacheKey, { expiresAt: Date.now() + 5 * 60_000, data: pools });
+      res.json({ ok: true, serverTime: now, pools });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to load jackpot schedule' });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Uploadcare Permanent File UUID Reference Database (.data/uploads.json)
+  // CDN domain: https://48uir294af.ucarecd.net
+  // -------------------------------------------------------------------------
+  const UPLOADCARE_CDN_DOMAIN = 'https://48uir294af.ucarecd.net';
+  const UUID_V4_RE = /^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$/;
+
+  interface StoredUploadFile {
+    uuid: string;
+    userId: string;
+    cdnUrl: string;
+    previewUrl: string;
+    adaptiveVideoUrl: string;
+    name: string;
+    mimeType: string;
+    size: number;
+    isImage: boolean;
+    isVideo: boolean;
+    createdAtIso: string;
+  }
+
+  interface UserUploadBucket {
+    avatarUuid?: string;
+    files: StoredUploadFile[];
+  }
+
+  const uploadsDbFile = path.join(dataDir, 'uploads.json');
+  const userUploadsStore = new Map<string, UserUploadBucket>();
+
+  try {
+    if (fs.existsSync(uploadsDbFile)) {
+      const parsed = JSON.parse(fs.readFileSync(uploadsDbFile, 'utf8')) as Record<
+        string,
+        UserUploadBucket
+      >;
+      if (parsed && typeof parsed === 'object') {
+        for (const [uid, bucket] of Object.entries(parsed)) {
+          if (uid && bucket && Array.isArray(bucket.files)) {
+            userUploadsStore.set(uid, {
+              avatarUuid:
+                typeof bucket.avatarUuid === 'string' && UUID_V4_RE.test(bucket.avatarUuid)
+                  ? bucket.avatarUuid.toLowerCase()
+                  : undefined,
+              files: bucket.files.filter((f) => f && UUID_V4_RE.test(String(f.uuid || ''))).slice(0, 60),
+            });
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable cache on startup
+  }
+
+  function persistUploadsStoreSync() {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      const out: Record<string, UserUploadBucket> = {};
+      for (const [uid, bucket] of userUploadsStore.entries()) {
+        out[uid] = bucket;
+      }
+      fs.writeFileSync(uploadsDbFile, JSON.stringify(out, null, 2));
+    } catch {
+      // Non-fatal disk write error
+    }
+  }
+
+  app.get('/api/uploads', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const bucket = userUploadsStore.get(authUser.uid) || { files: [] };
+    res.json({
+      ok: true,
+      cdnDomain: UPLOADCARE_CDN_DOMAIN,
+      avatarUuid: bucket.avatarUuid || null,
+      files: bucket.files,
+    });
+  });
+
+  app.post('/api/uploads', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const rawFiles = Array.isArray(req.body?.files) ? req.body.files : [];
+    const setAvatar = Boolean(req.body?.setAvatar);
+
+    if (rawFiles.length === 0 || rawFiles.length > 25) {
+      res.status(400).json({ ok: false, error: 'Provide between 1 and 25 uploaded files.' });
+      return;
+    }
+
+    const bucket: UserUploadBucket = userUploadsStore.get(authUser.uid) || { files: [] };
+    const existingMap = new Map(bucket.files.map((f) => [f.uuid, f]));
+    const added: StoredUploadFile[] = [];
+
+    for (const raw of rawFiles) {
+      const uuid = String(raw?.uuid || '').trim().toLowerCase();
+      if (!UUID_V4_RE.test(uuid)) continue;
+
+      const mimeType = String(raw?.mimeType || 'application/octet-stream').trim().slice(0, 100);
+      const isVideo =
+        typeof raw?.isVideo === 'boolean' ? raw.isVideo : mimeType.startsWith('video/');
+      const isImage =
+        typeof raw?.isImage === 'boolean' ? raw.isImage : mimeType.startsWith('image/');
+      const rawCdnUrl = String(raw?.cdnUrl || '').trim();
+      const cdnUrl = rawCdnUrl.startsWith(`${UPLOADCARE_CDN_DOMAIN}/${uuid}`)
+        ? rawCdnUrl.slice(0, 320)
+        : `${UPLOADCARE_CDN_DOMAIN}/${uuid}/`;
+
+      const record: StoredUploadFile = {
+        uuid,
+        userId: authUser.uid,
+        cdnUrl,
+        previewUrl: `${UPLOADCARE_CDN_DOMAIN}/${uuid}/-/preview/1000x1000/`,
+        adaptiveVideoUrl: `${UPLOADCARE_CDN_DOMAIN}/${uuid}/adaptive_video/`,
+        name: String(raw?.name || `file-${uuid.slice(0, 8)}`).trim().slice(0, 160) || uuid,
+        mimeType,
+        size: Math.max(0, Math.min(524288000, Math.round(Number(raw?.size) || 0))),
+        isImage,
+        isVideo,
+        createdAtIso: new Date().toISOString(),
+      };
+      existingMap.set(uuid, record);
+      added.push(record);
+    }
+
+    if (added.length === 0) {
+      res.status(400).json({ ok: false, error: 'No valid Uploadcare file UUIDs provided.' });
+      return;
+    }
+
+    bucket.files = Array.from(existingMap.values())
+      .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso))
+      .slice(0, 60);
+
+    const firstImage = added.find((f) => f.isImage);
+    if (setAvatar && firstImage) {
+      bucket.avatarUuid = firstImage.uuid;
+    }
+
+    userUploadsStore.set(authUser.uid, bucket);
+    persistUploadsStoreSync();
+
+    res.json({
+      ok: true,
+      addedCount: added.length,
+      avatarUuid: bucket.avatarUuid || null,
+      files: bucket.files,
+    });
+  });
+
+  app.patch('/api/uploads/avatar', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const rawUuid = req.body?.uuid;
+    const bucket: UserUploadBucket = userUploadsStore.get(authUser.uid) || { files: [] };
+
+    if (rawUuid === null || rawUuid === '') {
+      delete bucket.avatarUuid;
+      userUploadsStore.set(authUser.uid, bucket);
+      persistUploadsStoreSync();
+      res.json({ ok: true, avatarUuid: null });
+      return;
+    }
+
+    const uuid = String(rawUuid || '').trim().toLowerCase();
+    if (!UUID_V4_RE.test(uuid) || !bucket.files.some((f) => f.uuid === uuid)) {
+      res.status(404).json({ ok: false, error: 'Uploaded file reference not found.' });
+      return;
+    }
+
+    bucket.avatarUuid = uuid;
+    userUploadsStore.set(authUser.uid, bucket);
+    persistUploadsStoreSync();
+    res.json({ ok: true, avatarUuid: uuid });
+  });
+
+  app.delete('/api/uploads/:uuid', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const uuid = String(req.params.uuid || '').trim().toLowerCase();
+    if (!UUID_V4_RE.test(uuid)) {
+      res.status(400).json({ ok: false, error: 'Invalid file UUID.' });
+      return;
+    }
+    const bucket: UserUploadBucket = userUploadsStore.get(authUser.uid) || { files: [] };
+    bucket.files = bucket.files.filter((f) => f.uuid !== uuid);
+    if (bucket.avatarUuid === uuid) {
+      delete bucket.avatarUuid;
+    }
+    userUploadsStore.set(authUser.uid, bucket);
+    persistUploadsStoreSync();
+    res.json({
+      ok: true,
+      avatarUuid: bucket.avatarUuid || null,
+      files: bucket.files,
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Admin CMS Database (.data/site_config.json): Logo, Favicon, Slideshow, Adverts, Flash Adverts
+  // -------------------------------------------------------------------------
+  interface AdminSlideRecord {
+    id: string;
+    kicker: string;
+    title: string;
+    subtitle: string;
+    imageUrl: string;
+    mediaType?: 'image' | 'video';
+    ctaLabel: string;
+    target: string;
+    active: boolean;
+    createdAtIso: string;
+  }
+
+  interface AdminAdvertRecord {
+    id: string;
+    badge: string;
+    title: string;
+    subtitle: string;
+    imageUrl: string;
+    mediaType?: 'image' | 'video';
+    ctaLabel: string;
+    target: string;
+    active: boolean;
+    createdAtIso: string;
+  }
+
+  interface FlashAdvertRecord {
+    id: string;
+    title: string;
+    message: string;
+    imageUrl: string;
+    mediaType?: 'image' | 'video';
+    ctaLabel: string;
+    target: string;
+    durationSeconds: number;
+    repeatSeconds: number;
+    active: boolean;
+    createdAtIso: string;
+  }
+
+  type OpeningAnimationStyle = 'kinetic' | 'emerald' | 'gold' | 'none';
+
+  interface LogoHistoryRecord {
+    id: string;
+    url: string;
+    label?: string;
+    uploadedAtIso: string;
+  }
+
+  interface SiteConfigStore {
+    siteName: string;
+    logoUrl: string;
+    faviconUrl: string;
+    appLogoUrl: string;
+    logoHistory: LogoHistoryRecord[];
+    openingAnimation: OpeningAnimationStyle;
+    openingAnimationUrl: string;
+    megaJackpotBgUrl: string;
+    megaJackpotBgType: 'image' | 'video';
+    dailyJackpotBgUrl: string;
+    dailyJackpotBgType: 'image' | 'video';
+    casinoBgUrl: string;
+    casinoBgType: 'image' | 'video';
+    virtualsBgUrl: string;
+    virtualsBgType: 'image' | 'video';
+    casinoGameImages: Record<string, string>;
+    megaJackpotPrize: number;
+    megaJackpotStake: number;
+    dailyJackpotPrize: number;
+    dailyJackpotStake: number;
+    slides: AdminSlideRecord[];
+    adverts: AdminAdvertRecord[];
+    flashAdverts: FlashAdvertRecord[];
+    updatedAtIso: string;
+  }
+
+  const siteConfigFile = path.join(dataDir, 'site_config.json');
+
+  function sanitizeOpeningAnimation(raw: unknown): OpeningAnimationStyle {
+    return raw === 'emerald' || raw === 'gold' || raw === 'none' ? raw : 'kinetic';
+  }
+
+  function inferMediaType(url: string, explicit?: unknown): 'image' | 'video' {
+    if (explicit === 'video' || explicit === 'image') return explicit;
+    const lower = url.toLowerCase();
+    if (lower.includes('/adaptive_video') || /\.(mp4|webm|mov|m3u8)(\?|$)/i.test(lower)) {
+      return 'video';
+    }
+    return 'image';
+  }
+
+  function sanitizeMediaUrl(raw: unknown): string {
+    const val = String(raw || '').trim().slice(0, 500);
+    if (!val) return '';
+    if (val.startsWith('/assets/') || val.startsWith('/src/assets/')) return val;
+    try {
+      const u = new URL(val);
+      if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString();
+    } catch {
+      return '';
+    }
+    return '';
+  }
+
+  function sanitizeCasinoGameImages(raw: unknown): Record<string, string> {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const cleanKey = String(k || '').trim().slice(0, 60);
+      const cleanUrl = sanitizeMediaUrl(v);
+      if (cleanKey && cleanUrl) {
+        out[cleanKey] = cleanUrl;
+      }
+      if (Object.keys(out).length >= 60) break;
+    }
+    return out;
+  }
+
+  function sanitizeJackpotPrize(raw: unknown, fallback: number): number {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 100) return fallback;
+    return Math.min(10_000_000_000, Math.round(n));
+  }
+
+  function sanitizeJackpotStake(raw: unknown, fallback: number): number {
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 1) return fallback;
+    return Math.min(1_000_000, Number(n.toFixed(2)));
+  }
+
+  function sanitizeLogoHistory(
+    raw: unknown,
+    fallbackUrls: Array<{ url: string; label: string; uploadedAtIso?: string }> = []
+  ): LogoHistoryRecord[] {
+    const seen = new Set<string>();
+    const out: LogoHistoryRecord[] = [];
+    const pushItem = (urlRaw: unknown, idRaw?: unknown, labelRaw?: unknown, isoRaw?: unknown) => {
+      const url = sanitizeMediaUrl(urlRaw);
+      if (!url || seen.has(url)) return;
+      seen.add(url);
+      const idHash = crypto.createHash('sha1').update(url).digest('hex').slice(0, 10);
+      const id = String(idRaw || `logo_${idHash}`).trim().slice(0, 64) || `logo_${idHash}`;
+      const label = String(labelRaw || '').trim().slice(0, 60);
+      const uploadedAtIso =
+        typeof isoRaw === 'string' && !Number.isNaN(Date.parse(isoRaw))
+          ? isoRaw
+          : new Date().toISOString();
+      out.push({
+        id,
+        url,
+        ...(label ? { label } : {}),
+        uploadedAtIso,
+      });
+    };
+
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (item && typeof item === 'object') {
+          const rec = item as Record<string, unknown>;
+          pushItem(rec.url, rec.id, rec.label, rec.uploadedAtIso);
+        }
+        if (out.length >= 40) break;
+      }
+    }
+    for (const fb of fallbackUrls) {
+      if (out.length >= 40) break;
+      pushItem(fb.url, undefined, fb.label, fb.uploadedAtIso);
+    }
+    return out;
+  }
+
+  function mergeLogoHistory(
+    baseList: LogoHistoryRecord[],
+    additions: Array<{ url: string; label: string; uploadedAtIso?: string }>
+  ): LogoHistoryRecord[] {
+    return sanitizeLogoHistory(baseList, additions);
+  }
+
+  function defaultSiteConfig(): SiteConfigStore {
+    return {
+      siteName: 'SwariBet',
+      logoUrl: '',
+      faviconUrl: '',
+      appLogoUrl: '',
+      logoHistory: [],
+      openingAnimation: 'kinetic',
+      openingAnimationUrl: '',
+      megaJackpotBgUrl: '',
+      megaJackpotBgType: 'image',
+      dailyJackpotBgUrl: '',
+      dailyJackpotBgType: 'image',
+      casinoBgUrl: '',
+      casinoBgType: 'image',
+      virtualsBgUrl: '',
+      virtualsBgType: 'image',
+      casinoGameImages: {},
+      megaJackpotPrize: 50_000_000,
+      megaJackpotStake: 99,
+      dailyJackpotPrize: 2_500_000,
+      dailyJackpotStake: 50,
+      slides: [],
+      adverts: [],
+      flashAdverts: [],
+      updatedAtIso: '',
+    };
+  }
+
+  let siteConfig: SiteConfigStore = defaultSiteConfig();
+  try {
+    if (fs.existsSync(siteConfigFile)) {
+      const parsed = JSON.parse(fs.readFileSync(siteConfigFile, 'utf8')) as Partial<SiteConfigStore>;
+      if (parsed && typeof parsed === 'object') {
+        const megaUrl = sanitizeMediaUrl(parsed.megaJackpotBgUrl);
+        const dailyUrl = sanitizeMediaUrl(parsed.dailyJackpotBgUrl);
+        const casinoUrl = sanitizeMediaUrl(parsed.casinoBgUrl);
+        const virtualsUrl = sanitizeMediaUrl(parsed.virtualsBgUrl);
+        const parsedLogoUrl = sanitizeMediaUrl(parsed.logoUrl);
+        const parsedFaviconUrl = sanitizeMediaUrl(parsed.faviconUrl);
+        const parsedAppLogoUrl = sanitizeMediaUrl(parsed.appLogoUrl);
+        const parsedUpdatedIso = String(parsed.updatedAtIso || '');
+        siteConfig = {
+          siteName: String(parsed.siteName || 'SwariBet').slice(0, 40) || 'SwariBet',
+          logoUrl: parsedLogoUrl,
+          faviconUrl: parsedFaviconUrl,
+          appLogoUrl: parsedAppLogoUrl,
+          logoHistory: sanitizeLogoHistory(parsed.logoHistory, [
+            { url: parsedLogoUrl, label: 'Header Logo', uploadedAtIso: parsedUpdatedIso || undefined },
+            { url: parsedFaviconUrl, label: 'Browser Favicon', uploadedAtIso: parsedUpdatedIso || undefined },
+            { url: parsedAppLogoUrl, label: 'App Icon', uploadedAtIso: parsedUpdatedIso || undefined },
+          ]),
+          openingAnimation: sanitizeOpeningAnimation(parsed.openingAnimation),
+          openingAnimationUrl: sanitizeMediaUrl(parsed.openingAnimationUrl),
+          megaJackpotBgUrl: megaUrl,
+          megaJackpotBgType: megaUrl ? inferMediaType(megaUrl, parsed.megaJackpotBgType) : 'image',
+          dailyJackpotBgUrl: dailyUrl,
+          dailyJackpotBgType: dailyUrl ? inferMediaType(dailyUrl, parsed.dailyJackpotBgType) : 'image',
+          casinoBgUrl: casinoUrl,
+          casinoBgType: casinoUrl ? inferMediaType(casinoUrl, parsed.casinoBgType) : 'image',
+          virtualsBgUrl: virtualsUrl,
+          virtualsBgType: virtualsUrl ? inferMediaType(virtualsUrl, parsed.virtualsBgType) : 'image',
+          casinoGameImages: sanitizeCasinoGameImages(parsed.casinoGameImages),
+          megaJackpotPrize: sanitizeJackpotPrize(parsed.megaJackpotPrize, 50_000_000),
+          megaJackpotStake: sanitizeJackpotStake(parsed.megaJackpotStake, 99),
+          dailyJackpotPrize: sanitizeJackpotPrize(parsed.dailyJackpotPrize, 2_500_000),
+          dailyJackpotStake: sanitizeJackpotStake(parsed.dailyJackpotStake, 50),
+          slides: Array.isArray(parsed.slides) ? parsed.slides.slice(0, 20) : [],
+          adverts: Array.isArray(parsed.adverts) ? parsed.adverts.slice(0, 24) : [],
+          flashAdverts: Array.isArray(parsed.flashAdverts) ? parsed.flashAdverts.slice(0, 15) : [],
+          updatedAtIso: parsedUpdatedIso,
+        };
+      }
+    }
+  } catch {
+    siteConfig = defaultSiteConfig();
+  }
+
+  const realtimeSseClients = new Set<express.Response>();
+  const ogAssetCache = new Map<string, { expiresAt: number; buffer: Buffer | null }>();
+
+  function broadcastRealtimeEvent(
+    eventType:
+      | 'siteConfig'
+      | 'paymentConfig'
+      | 'depositAccounts'
+      | 'walletUpdate'
+      | 'casinoControl'
+      | 'notification',
+    payload?: unknown
+  ) {
+    if (realtimeSseClients.size === 0) return;
+    const encoded = `event: ${eventType}\ndata: ${JSON.stringify(payload ?? { updatedAtIso: new Date().toISOString() })}\n\n`;
+    for (const clientRes of Array.from(realtimeSseClients)) {
+      try {
+        clientRes.write(encoded);
+      } catch {
+        realtimeSseClients.delete(clientRes);
+      }
+    }
+  }
+
+  interface BroadcastNotificationRecord {
+    id: string;
+    title: string;
+    body: string;
+    url: string;
+    playSound: boolean;
+    variant: 'default' | 'deposit' | 'alert';
+    createdAtIso: string;
+  }
+  const recentBroadcastNotifications: BroadcastNotificationRecord[] = [];
+
+  const casinoEngine = new ServerCasinoControlEngine(dataDir, (publicCfg) => {
+    broadcastRealtimeEvent('casinoControl', publicCfg);
+  });
+
+  function stableJsonStringify(val: unknown): string {
+    if (val === null || typeof val !== 'object') return JSON.stringify(val);
+    if (Array.isArray(val)) return `[${val.map(stableJsonStringify).join(',')}]`;
+    const obj = val as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJsonStringify(obj[k])}`).join(',')}}`;
+  }
+
+  function siteConfigSignature(cfg: SiteConfigStore): string {
+    return stableJsonStringify({
+      siteName: cfg.siteName,
+      logoUrl: cfg.logoUrl,
+      faviconUrl: cfg.faviconUrl,
+      appLogoUrl: cfg.appLogoUrl,
+      logoHistory: cfg.logoHistory,
+      openingAnimation: cfg.openingAnimation,
+      openingAnimationUrl: cfg.openingAnimationUrl,
+      megaJackpotBgUrl: cfg.megaJackpotBgUrl,
+      megaJackpotBgType: cfg.megaJackpotBgType,
+      dailyJackpotBgUrl: cfg.dailyJackpotBgUrl,
+      dailyJackpotBgType: cfg.dailyJackpotBgType,
+      casinoBgUrl: cfg.casinoBgUrl,
+      casinoBgType: cfg.casinoBgType,
+      virtualsBgUrl: cfg.virtualsBgUrl,
+      virtualsBgType: cfg.virtualsBgType,
+      casinoGameImages: cfg.casinoGameImages,
+      megaJackpotPrize: cfg.megaJackpotPrize,
+      megaJackpotStake: cfg.megaJackpotStake,
+      dailyJackpotPrize: cfg.dailyJackpotPrize,
+      dailyJackpotStake: cfg.dailyJackpotStake,
+      slides: cfg.slides,
+      adverts: cfg.adverts,
+      flashAdverts: cfg.flashAdverts,
+      updatedAtIso: cfg.updatedAtIso,
+    });
+  }
+
+  function persistSiteConfigSync(preserveUpdatedAtIso?: string, broadcast = true) {
+    siteConfig.updatedAtIso = preserveUpdatedAtIso || new Date().toISOString();
+    ogAssetCache.clear();
+    cache.delete('jackpot_pools_live_v1');
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      const tmpFile = `${siteConfigFile}.${process.pid}.tmp`;
+      fs.writeFileSync(tmpFile, JSON.stringify(siteConfig, null, 2));
+      fs.renameSync(tmpFile, siteConfigFile);
+    } catch {
+      // Ignore write errors
+    }
+    if (broadcast) {
+      broadcastRealtimeEvent('siteConfig', siteConfig);
+    }
+    void mirrorAdminDocSet(
+      'siteConfig',
+      'public',
+      siteConfig as unknown as Record<string, unknown>
+    ).catch(() => {});
+  }
+
+  let siteConfigSyncInFlight: Promise<void> | null = null;
+  let lastLocalSiteConfigOverrideAt = 0;
+
+  async function syncSiteConfigFromFirestore(_force = true): Promise<void> {
+    if (siteConfigSyncInFlight) return siteConfigSyncInFlight;
+    siteConfigSyncInFlight = (async () => {
+      try {
+        const remote = await fetchFirestorePublicDoc('siteConfig/public');
+        if (!remote) return;
+        const remoteUpdatedAtIso = typeof remote.updatedAtIso === 'string' ? remote.updatedAtIso : '';
+        const remoteMs = remoteUpdatedAtIso ? Date.parse(remoteUpdatedAtIso) : 0;
+        const localMs = siteConfig.updatedAtIso ? Date.parse(siteConfig.updatedAtIso) : 0;
+        const megaUrl = sanitizeMediaUrl(remote.megaJackpotBgUrl);
+        const dailyUrl = sanitizeMediaUrl(remote.dailyJackpotBgUrl);
+        const casinoUrl = sanitizeMediaUrl(remote.casinoBgUrl);
+        const virtualsUrl = sanitizeMediaUrl(remote.virtualsBgUrl);
+        const remoteLogoUrl = sanitizeMediaUrl(remote.logoUrl);
+        const remoteFaviconUrl = sanitizeMediaUrl(remote.faviconUrl);
+        const remoteAppLogoUrl = sanitizeMediaUrl(remote.appLogoUrl);
+        const nextRemoteConfig: SiteConfigStore = {
+          siteName: String(remote.siteName || 'SwariBet').slice(0, 40) || 'SwariBet',
+          logoUrl: remoteLogoUrl,
+          faviconUrl: remoteFaviconUrl,
+          appLogoUrl: remoteAppLogoUrl,
+          logoHistory: sanitizeLogoHistory(
+            Array.isArray(remote.logoHistory) ? remote.logoHistory : siteConfig.logoHistory,
+            [
+              { url: remoteLogoUrl, label: 'Header Logo', uploadedAtIso: remoteUpdatedAtIso || undefined },
+              { url: remoteFaviconUrl, label: 'Browser Favicon', uploadedAtIso: remoteUpdatedAtIso || undefined },
+              { url: remoteAppLogoUrl, label: 'App Icon', uploadedAtIso: remoteUpdatedAtIso || undefined },
+              ...siteConfig.logoHistory.map((item) => ({
+                url: item.url,
+                label: item.label || 'Saved Logo',
+                uploadedAtIso: item.uploadedAtIso,
+              })),
+            ]
+          ),
+          openingAnimation: sanitizeOpeningAnimation(remote.openingAnimation),
+          openingAnimationUrl: sanitizeMediaUrl(remote.openingAnimationUrl),
+          megaJackpotBgUrl: megaUrl,
+          megaJackpotBgType: megaUrl ? inferMediaType(megaUrl, remote.megaJackpotBgType) : 'image',
+          dailyJackpotBgUrl: dailyUrl,
+          dailyJackpotBgType: dailyUrl ? inferMediaType(dailyUrl, remote.dailyJackpotBgType) : 'image',
+          casinoBgUrl: casinoUrl,
+          casinoBgType: casinoUrl ? inferMediaType(casinoUrl, remote.casinoBgType) : 'image',
+          virtualsBgUrl: virtualsUrl,
+          virtualsBgType: virtualsUrl ? inferMediaType(virtualsUrl, remote.virtualsBgType) : 'image',
+          casinoGameImages: sanitizeCasinoGameImages(remote.casinoGameImages),
+          megaJackpotPrize:
+            remote.megaJackpotPrize !== undefined && remote.megaJackpotPrize !== null
+              ? sanitizeJackpotPrize(remote.megaJackpotPrize, siteConfig.megaJackpotPrize)
+              : siteConfig.megaJackpotPrize,
+          megaJackpotStake:
+            remote.megaJackpotStake !== undefined && remote.megaJackpotStake !== null
+              ? sanitizeJackpotStake(remote.megaJackpotStake, siteConfig.megaJackpotStake)
+              : siteConfig.megaJackpotStake,
+          dailyJackpotPrize:
+            remote.dailyJackpotPrize !== undefined && remote.dailyJackpotPrize !== null
+              ? sanitizeJackpotPrize(remote.dailyJackpotPrize, siteConfig.dailyJackpotPrize)
+              : siteConfig.dailyJackpotPrize,
+          dailyJackpotStake:
+            remote.dailyJackpotStake !== undefined && remote.dailyJackpotStake !== null
+              ? sanitizeJackpotStake(remote.dailyJackpotStake, siteConfig.dailyJackpotStake)
+              : siteConfig.dailyJackpotStake,
+          slides: Array.isArray(remote.slides) ? (remote.slides.slice(0, 20) as AdminSlideRecord[]) : siteConfig.slides,
+          adverts: Array.isArray(remote.adverts) ? (remote.adverts.slice(0, 24) as AdminAdvertRecord[]) : siteConfig.adverts,
+          flashAdverts: Array.isArray(remote.flashAdverts)
+            ? (remote.flashAdverts.slice(0, 15) as FlashAdvertRecord[])
+            : siteConfig.flashAdverts,
+          updatedAtIso: remoteUpdatedAtIso || siteConfig.updatedAtIso || new Date().toISOString(),
+        };
+
+        // NEVER revert a saved local siteConfig to an older, equal, or untimestamped Firestore snapshot
+        const localIsNewerOrEqual =
+          localMs > 0 && (remoteMs === 0 || remoteMs <= localMs);
+        const recentLocalOverride =
+          lastLocalSiteConfigOverrideAt > 0 &&
+          Date.now() - lastLocalSiteConfigOverrideAt < 120_000 &&
+          remoteMs <= localMs;
+
+        if (!localIsNewerOrEqual && !recentLocalOverride && siteConfigSignature(nextRemoteConfig) !== siteConfigSignature(siteConfig)) {
+          siteConfig = nextRemoteConfig;
+          persistSiteConfigSync(siteConfig.updatedAtIso, true);
+        }
+      } catch {
+        // Keep local store when offline or unprovisioned
+      } finally {
+        siteConfigSyncInFlight = null;
+      }
+    })();
+    return siteConfigSyncInFlight;
+  }
+
+  let lastSiteConfigSyncAt = 0;
+
+  app.get('/api/site-config', async (_req, res) => {
+    if (Date.now() - lastSiteConfigSyncAt > 5_000) {
+      lastSiteConfigSyncAt = Date.now();
+      await syncSiteConfigFromFirestore(true).catch(() => {});
+    }
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.json({ ok: true, config: siteConfig });
+  });
+
+  app.get('/api/realtime-events', async (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    realtimeSseClients.add(res);
+    if (Date.now() - lastSiteConfigSyncAt > 5_000) {
+      lastSiteConfigSyncAt = Date.now();
+      await syncSiteConfigFromFirestore(true).catch(() => {});
+    }
+    try {
+      res.write(`event: siteConfig\ndata: ${JSON.stringify(siteConfig)}\n\n`);
+      res.write(`event: casinoControl\ndata: ${JSON.stringify(casinoEngine.getPublicConfig())}\n\n`);
+    } catch {
+      realtimeSseClients.delete(res);
+      return;
+    }
+
+    const pingTimer = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        realtimeSseClients.delete(res);
+        clearInterval(pingTimer);
+      }
+    }, 20_000);
+
+    req.on('close', () => {
+      realtimeSseClients.delete(res);
+      clearInterval(pingTimer);
+    });
+  });
+
+  app.put('/api/site-config', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const nextName = String(body.siteName || siteConfig.siteName || 'SwariBet').trim().slice(0, 40);
+    const nextLogo = body.logoUrl !== undefined ? sanitizeMediaUrl(body.logoUrl) : siteConfig.logoUrl;
+    const nextFavicon =
+      body.faviconUrl !== undefined ? sanitizeMediaUrl(body.faviconUrl) : siteConfig.faviconUrl;
+    const nextAppLogo =
+      body.appLogoUrl !== undefined ? sanitizeMediaUrl(body.appLogoUrl) : siteConfig.appLogoUrl;
+    const nextAnim =
+      body.openingAnimation !== undefined
+        ? sanitizeOpeningAnimation(body.openingAnimation)
+        : siteConfig.openingAnimation;
+    const nextAnimUrl =
+      body.openingAnimationUrl !== undefined
+        ? sanitizeMediaUrl(body.openingAnimationUrl)
+        : siteConfig.openingAnimationUrl;
+    const nextMegaUrl =
+      body.megaJackpotBgUrl !== undefined
+        ? sanitizeMediaUrl(body.megaJackpotBgUrl)
+        : siteConfig.megaJackpotBgUrl;
+    const nextDailyUrl =
+      body.dailyJackpotBgUrl !== undefined
+        ? sanitizeMediaUrl(body.dailyJackpotBgUrl)
+        : siteConfig.dailyJackpotBgUrl;
+    const nextCasinoUrl =
+      body.casinoBgUrl !== undefined
+        ? sanitizeMediaUrl(body.casinoBgUrl)
+        : siteConfig.casinoBgUrl;
+    const nextVirtualsUrl =
+      body.virtualsBgUrl !== undefined
+        ? sanitizeMediaUrl(body.virtualsBgUrl)
+        : siteConfig.virtualsBgUrl;
+    if (Array.isArray(body.slides)) {
+      siteConfig.slides = body.slides.slice(0, 20) as AdminSlideRecord[];
+    }
+    if (Array.isArray(body.adverts)) {
+      siteConfig.adverts = body.adverts.slice(0, 24) as AdminAdvertRecord[];
+    }
+    if (Array.isArray(body.flashAdverts)) {
+      siteConfig.flashAdverts = body.flashAdverts.slice(0, 15) as FlashAdvertRecord[];
+    }
+    siteConfig.siteName = nextName || 'SwariBet';
+    siteConfig.logoUrl = nextLogo;
+    siteConfig.faviconUrl = nextFavicon;
+    siteConfig.appLogoUrl = nextAppLogo;
+    const baseLogoHistory = Array.isArray(body.logoHistory)
+      ? sanitizeLogoHistory(body.logoHistory)
+      : siteConfig.logoHistory;
+    siteConfig.logoHistory = mergeLogoHistory(baseLogoHistory, [
+      { url: nextLogo, label: 'Header Logo' },
+      { url: nextFavicon, label: 'Browser Favicon' },
+      { url: nextAppLogo, label: 'App Icon' },
+    ]);
+    siteConfig.openingAnimation = nextAnim;
+    siteConfig.openingAnimationUrl = nextAnimUrl;
+    siteConfig.megaJackpotBgUrl = nextMegaUrl;
+    siteConfig.megaJackpotBgType = nextMegaUrl
+      ? inferMediaType(nextMegaUrl, body.megaJackpotBgType ?? siteConfig.megaJackpotBgType)
+      : 'image';
+    siteConfig.dailyJackpotBgUrl = nextDailyUrl;
+    siteConfig.dailyJackpotBgType = nextDailyUrl
+      ? inferMediaType(nextDailyUrl, body.dailyJackpotBgType ?? siteConfig.dailyJackpotBgType)
+      : 'image';
+    siteConfig.casinoBgUrl = nextCasinoUrl;
+    siteConfig.casinoBgType = nextCasinoUrl
+      ? inferMediaType(nextCasinoUrl, body.casinoBgType ?? siteConfig.casinoBgType)
+      : 'image';
+    siteConfig.virtualsBgUrl = nextVirtualsUrl;
+    siteConfig.virtualsBgType = nextVirtualsUrl
+      ? inferMediaType(nextVirtualsUrl, body.virtualsBgType ?? siteConfig.virtualsBgType)
+      : 'image';
+    if (body.casinoGameImages !== undefined) {
+      siteConfig.casinoGameImages = sanitizeCasinoGameImages(body.casinoGameImages);
+    }
+    if (body.megaJackpotPrize !== undefined) {
+      siteConfig.megaJackpotPrize = sanitizeJackpotPrize(body.megaJackpotPrize, siteConfig.megaJackpotPrize);
+    }
+    if (body.megaJackpotStake !== undefined) {
+      siteConfig.megaJackpotStake = sanitizeJackpotStake(body.megaJackpotStake, siteConfig.megaJackpotStake);
+    }
+    if (body.dailyJackpotPrize !== undefined) {
+      siteConfig.dailyJackpotPrize = sanitizeJackpotPrize(body.dailyJackpotPrize, siteConfig.dailyJackpotPrize);
+    }
+    if (body.dailyJackpotStake !== undefined) {
+      siteConfig.dailyJackpotStake = sanitizeJackpotStake(body.dailyJackpotStake, siteConfig.dailyJackpotStake);
+    }
+    const prevMs = siteConfig.updatedAtIso ? Date.parse(siteConfig.updatedAtIso) || 0 : 0;
+    const reqMs =
+      typeof body.updatedAtIso === 'string' && !Number.isNaN(Date.parse(body.updatedAtIso))
+        ? Date.parse(body.updatedAtIso)
+        : 0;
+    const nextIso = new Date(Math.max(Date.now(), prevMs + 1, reqMs)).toISOString();
+    lastLocalSiteConfigOverrideAt = Date.now();
+    persistSiteConfigSync(nextIso, true);
+    res.json({ ok: true, config: siteConfig });
+  });
+
+  app.put('/api/site-config/branding', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const nextName = String(req.body?.siteName || siteConfig.siteName || 'SwariBet')
+      .trim()
+      .slice(0, 40);
+    const nextLogo =
+      req.body?.logoUrl !== undefined ? sanitizeMediaUrl(req.body.logoUrl) : siteConfig.logoUrl;
+    const nextFavicon =
+      req.body?.faviconUrl !== undefined
+        ? sanitizeMediaUrl(req.body.faviconUrl)
+        : siteConfig.faviconUrl;
+    const nextAppLogo =
+      req.body?.appLogoUrl !== undefined
+        ? sanitizeMediaUrl(req.body.appLogoUrl)
+        : siteConfig.appLogoUrl;
+    const nextAnim =
+      req.body?.openingAnimation !== undefined
+        ? sanitizeOpeningAnimation(req.body.openingAnimation)
+        : siteConfig.openingAnimation;
+    const nextAnimUrl =
+      req.body?.openingAnimationUrl !== undefined
+        ? sanitizeMediaUrl(req.body.openingAnimationUrl)
+        : siteConfig.openingAnimationUrl;
+    const nextMegaUrl =
+      req.body?.megaJackpotBgUrl !== undefined
+        ? sanitizeMediaUrl(req.body.megaJackpotBgUrl)
+        : siteConfig.megaJackpotBgUrl;
+    const nextDailyUrl =
+      req.body?.dailyJackpotBgUrl !== undefined
+        ? sanitizeMediaUrl(req.body.dailyJackpotBgUrl)
+        : siteConfig.dailyJackpotBgUrl;
+    const nextCasinoUrl =
+      req.body?.casinoBgUrl !== undefined
+        ? sanitizeMediaUrl(req.body.casinoBgUrl)
+        : siteConfig.casinoBgUrl;
+    const nextVirtualsUrl =
+      req.body?.virtualsBgUrl !== undefined
+        ? sanitizeMediaUrl(req.body.virtualsBgUrl)
+        : siteConfig.virtualsBgUrl;
+
+    siteConfig.siteName = nextName || 'SwariBet';
+    siteConfig.logoUrl = nextLogo;
+    siteConfig.faviconUrl = nextFavicon;
+    siteConfig.appLogoUrl = nextAppLogo;
+    const baseBrandingHistory = Array.isArray(req.body?.logoHistory)
+      ? sanitizeLogoHistory(req.body.logoHistory)
+      : siteConfig.logoHistory;
+    siteConfig.logoHistory = mergeLogoHistory(baseBrandingHistory, [
+      { url: nextLogo, label: 'Header Logo' },
+      { url: nextFavicon, label: 'Browser Favicon' },
+      { url: nextAppLogo, label: 'App Icon' },
+    ]);
+    siteConfig.openingAnimation = nextAnim;
+    siteConfig.openingAnimationUrl = nextAnimUrl;
+    siteConfig.megaJackpotBgUrl = nextMegaUrl;
+    siteConfig.megaJackpotBgType = nextMegaUrl
+      ? inferMediaType(nextMegaUrl, req.body?.megaJackpotBgType ?? siteConfig.megaJackpotBgType)
+      : 'image';
+    siteConfig.dailyJackpotBgUrl = nextDailyUrl;
+    siteConfig.dailyJackpotBgType = nextDailyUrl
+      ? inferMediaType(nextDailyUrl, req.body?.dailyJackpotBgType ?? siteConfig.dailyJackpotBgType)
+      : 'image';
+    siteConfig.casinoBgUrl = nextCasinoUrl;
+    siteConfig.casinoBgType = nextCasinoUrl
+      ? inferMediaType(nextCasinoUrl, req.body?.casinoBgType ?? siteConfig.casinoBgType)
+      : 'image';
+    siteConfig.virtualsBgUrl = nextVirtualsUrl;
+    siteConfig.virtualsBgType = nextVirtualsUrl
+      ? inferMediaType(nextVirtualsUrl, req.body?.virtualsBgType ?? siteConfig.virtualsBgType)
+      : 'image';
+    if (req.body?.casinoGameImages !== undefined) {
+      siteConfig.casinoGameImages = sanitizeCasinoGameImages(req.body.casinoGameImages);
+    }
+    if (req.body?.megaJackpotPrize !== undefined) {
+      siteConfig.megaJackpotPrize = sanitizeJackpotPrize(req.body.megaJackpotPrize, siteConfig.megaJackpotPrize);
+    }
+    if (req.body?.megaJackpotStake !== undefined) {
+      siteConfig.megaJackpotStake = sanitizeJackpotStake(req.body.megaJackpotStake, siteConfig.megaJackpotStake);
+    }
+    if (req.body?.dailyJackpotPrize !== undefined) {
+      siteConfig.dailyJackpotPrize = sanitizeJackpotPrize(req.body.dailyJackpotPrize, siteConfig.dailyJackpotPrize);
+    }
+    if (req.body?.dailyJackpotStake !== undefined) {
+      siteConfig.dailyJackpotStake = sanitizeJackpotStake(req.body.dailyJackpotStake, siteConfig.dailyJackpotStake);
+    }
+    const prevMs = siteConfig.updatedAtIso ? Date.parse(siteConfig.updatedAtIso) || 0 : 0;
+    const nextIso = new Date(Math.max(Date.now(), prevMs + 1)).toISOString();
+    lastLocalSiteConfigOverrideAt = Date.now();
+    persistSiteConfigSync(nextIso, true);
+    res.json({ ok: true, config: siteConfig });
+  });
+
+  app.get('/api/notifications/recent', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, notifications: recentBroadcastNotifications });
+  });
+
+  app.post('/api/admin/notifications/broadcast', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const title = String(req.body?.title || '').trim().slice(0, 80);
+    const message = String(req.body?.body || '').trim().slice(0, 240);
+    const rawUrl = String(req.body?.url || '/').trim().slice(0, 200);
+    const safeUrl = rawUrl.startsWith('/') ? rawUrl : '/';
+    const playSound = req.body?.playSound !== false;
+    const variantRaw = String(req.body?.variant || 'alert').toLowerCase();
+    const variant: 'default' | 'deposit' | 'alert' =
+      variantRaw === 'deposit' ? 'deposit' : variantRaw === 'default' ? 'default' : 'alert';
+
+    if (!title || !message) {
+      res.status(400).json({ ok: false, error: 'Notification title and message are required.' });
+      return;
+    }
+
+    const record: BroadcastNotificationRecord = {
+      id: `notif_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      title,
+      body: message,
+      url: safeUrl,
+      playSound,
+      variant,
+      createdAtIso: new Date().toISOString(),
+    };
+    recentBroadcastNotifications.unshift(record);
+    if (recentBroadcastNotifications.length > 10) {
+      recentBroadcastNotifications.length = 10;
+    }
+    broadcastRealtimeEvent('notification', record);
+    res.json({ ok: true, notification: record, deliveredClients: realtimeSseClients.size });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Firebase Cloud Messaging (HTTP v1) Web Push Notification Endpoints
+  // ---------------------------------------------------------------------------
+  setPushIconResolver(() => {
+    const rawIcon = String(siteConfig.appLogoUrl || siteConfig.faviconUrl || siteConfig.logoUrl || '').trim();
+    const versioned = rawIcon ? appendAssetVersion(rawIcon, siteConfig.updatedAtIso || '') : '';
+    if (!versioned) return `${PUSH_DOMAIN}/assets/logo-192.png`;
+    if (versioned.startsWith('https://') || versioned.startsWith('http://')) return versioned;
+    return `${PUSH_DOMAIN}${versioned.startsWith('/') ? '' : '/'}${versioned}`;
+  });
+
+  app.get('/api/push/config', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = await getPushConfig();
+    res.json({
+      ok: true,
+      vapidPublicKey: cfg.vapidPublicKey,
+      vapidConfigured: Boolean(cfg.vapidPublicKey),
+      senderId: PUSH_SENDER_ID,
+      projectId: PUSH_PROJECT_ID,
+      domain: PUSH_DOMAIN,
+      categories: cfg.categories,
+    });
+  });
+
+  app.get('/api/push/my-devices', requireFirebaseAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string; name?: string } }
+    ).authUser;
+    const result = await listMyPushDevices(authUser.uid);
+    res.json({ ok: true, ...result });
+  });
+
+  app.post('/api/push/register', requireFirebaseAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string; name?: string } }
+    ).authUser;
+    const result = await registerDeviceToken({
+      uid: authUser.uid,
+      email: authUser.email,
+      displayName: authUser.name,
+      token: String(req.body?.token || ''),
+      userAgent: String(req.headers['user-agent'] || ''),
+      deviceLabel: String(req.body?.deviceLabel || ''),
+      preferences: req.body?.preferences,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/push/unsubscribe', requireFirebaseAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (
+      req as express.Request & { authUser: { uid: string } }
+    ).authUser;
+    const result = await unregisterDeviceToken({
+      uid: authUser.uid,
+      token: req.body?.token ? String(req.body.token) : undefined,
+      tokenHash: req.body?.tokenHash ? String(req.body.tokenHash) : undefined,
+    });
+    if (!result.ok) {
+      res.status(result.error?.startsWith('Forbidden') ? 403 : 400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.put('/api/push/preferences', requireFirebaseAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (
+      req as express.Request & { authUser: { uid: string } }
+    ).authUser;
+    const result = await updateDevicePreferences({
+      uid: authUser.uid,
+      token: req.body?.token ? String(req.body.token) : undefined,
+      tokenHash: req.body?.tokenHash ? String(req.body.tokenHash) : undefined,
+      enabled: req.body?.enabled !== undefined ? Boolean(req.body.enabled) : undefined,
+      preferences: req.body?.preferences,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/push/test-self', requireFirebaseAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string } }
+    ).authUser;
+    const record = await sendPushNotification({
+      category: 'account',
+      title: 'SwariBet Push Test',
+      body: 'Firebase Cloud Messaging HTTP v1 delivered this test alert to your device.',
+      url: '/profile',
+      targetType: 'test',
+      targetUids: [authUser.uid],
+      createdBy: authUser.email || authUser.uid,
+      skipPreferenceCheckForTest: true,
+      skipIdempotency: true,
+    });
+    res.json({ ok: true, record });
+  });
+
+  app.post('/api/push/events/bet-status', requireFirebaseAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (
+      req as express.Request & { authUser: { uid: string } }
+    ).authUser;
+    const betId = String(req.body?.betId || '').trim().slice(0, 80);
+    const result = await sendVerifiedBetStatusNotification({
+      uid: authUser.uid,
+      betId,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.get('/api/admin/push/overview', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const overview = await getAdminPushOverview();
+    res.json({ ok: true, ...overview });
+  });
+
+  app.put('/api/admin/push/config', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const result = await savePushConfig({
+      vapidPublicKey:
+        req.body?.vapidPublicKey !== undefined ? String(req.body.vapidPublicKey) : undefined,
+      categories: req.body?.categories,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/admin/push/send', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string } }
+    ).authUser;
+    const rawTarget = String(req.body?.targetType || 'all').toLowerCase();
+    const targetType: 'all' | 'selected' | 'test' =
+      rawTarget === 'selected' ? 'selected' : rawTarget === 'test' ? 'test' : 'all';
+    const rawUids = Array.isArray(req.body?.targetUids)
+      ? req.body.targetUids.map((u: unknown) => String(u || '').trim()).filter(Boolean)
+      : [];
+    const targetUids = targetType === 'test' && rawUids.length === 0 ? [authUser.uid] : rawUids;
+
+    if (targetType === 'selected' && targetUids.length === 0) {
+      res.status(400).json({ ok: false, error: 'Select at least one opted-in customer.' });
+      return;
+    }
+
+    const title = String(req.body?.title || '').trim();
+    const body = String(req.body?.body || '').trim();
+    if (!title || !body) {
+      res.status(400).json({ ok: false, error: 'Notification title and message are required.' });
+      return;
+    }
+
+    const record = await sendPushNotification({
+      eventId: req.body?.eventId ? String(req.body.eventId) : undefined,
+      category: normalizeCategory(req.body?.category || 'announcements'),
+      title,
+      body,
+      url: String(req.body?.url || '/'),
+      targetType,
+      targetUids,
+      createdBy: authUser.email || authUser.uid,
+      skipPreferenceCheckForTest: targetType === 'test',
+      skipIdempotency: targetType === 'test' && !req.body?.eventId,
+    });
+    res.json({ ok: true, record });
+  });
+
+  app.post('/api/site-config/slides', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const title = String(req.body?.title || '').trim().slice(0, 110);
+    const imageUrl = sanitizeMediaUrl(req.body?.imageUrl);
+    if (!title || !imageUrl) {
+      res.status(400).json({ ok: false, error: 'Title and valid poster media URL are required.' });
+      return;
+    }
+    const slide: AdminSlideRecord = {
+      id: `slide_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      kicker: String(req.body?.kicker || 'Promo').trim().slice(0, 40),
+      title,
+      subtitle: String(req.body?.subtitle || '').trim().slice(0, 220),
+      imageUrl,
+      mediaType: inferMediaType(imageUrl, req.body?.mediaType),
+      ctaLabel: String(req.body?.ctaLabel || 'Play Now').trim().slice(0, 40),
+      target: String(req.body?.target || 'sports').trim().slice(0, 40),
+      active: req.body?.active !== false,
+      createdAtIso: new Date().toISOString(),
+    };
+    siteConfig.slides = [slide, ...siteConfig.slides].slice(0, 20);
+    persistSiteConfigSync();
+    res.json({ ok: true, config: siteConfig, slide });
+  });
+
+  app.patch('/api/site-config/slides/:id', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const targetSlide = siteConfig.slides.find((s) => s.id === id);
+    if (!targetSlide) {
+      res.status(404).json({ ok: false, error: 'Slide not found.' });
+      return;
+    }
+    if (typeof req.body?.active === 'boolean') targetSlide.active = req.body.active;
+    if (typeof req.body?.title === 'string' && req.body.title.trim()) {
+      targetSlide.title = req.body.title.trim().slice(0, 110);
+    }
+    if (typeof req.body?.subtitle === 'string') {
+      targetSlide.subtitle = req.body.subtitle.trim().slice(0, 220);
+    }
+    persistSiteConfigSync();
+    res.json({ ok: true, config: siteConfig });
+  });
+
+  app.delete('/api/site-config/slides/:id', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    siteConfig.slides = siteConfig.slides.filter((s) => s.id !== id);
+    persistSiteConfigSync();
+    res.json({ ok: true, config: siteConfig });
+  });
+
+  app.post('/api/site-config/adverts', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const title = String(req.body?.title || '').trim().slice(0, 100);
+    const imageUrl = sanitizeMediaUrl(req.body?.imageUrl);
+    if (!title || !imageUrl) {
+      res.status(400).json({ ok: false, error: 'Title and valid advert media URL are required.' });
+      return;
+    }
+    const advert: AdminAdvertRecord = {
+      id: `adv_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      badge: String(req.body?.badge || 'Featured').trim().slice(0, 30),
+      title,
+      subtitle: String(req.body?.subtitle || '').trim().slice(0, 200),
+      imageUrl,
+      mediaType: inferMediaType(imageUrl, req.body?.mediaType),
+      ctaLabel: String(req.body?.ctaLabel || 'Play Now').trim().slice(0, 36),
+      target: String(req.body?.target || 'sports').trim().slice(0, 40),
+      active: req.body?.active !== false,
+      createdAtIso: new Date().toISOString(),
+    };
+    siteConfig.adverts = [advert, ...siteConfig.adverts].slice(0, 24);
+    persistSiteConfigSync();
+    res.json({ ok: true, config: siteConfig, advert });
+  });
+
+  app.patch('/api/site-config/adverts/:id', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const item = siteConfig.adverts.find((a) => a.id === id);
+    if (!item) {
+      res.status(404).json({ ok: false, error: 'Advert not found.' });
+      return;
+    }
+    if (typeof req.body?.active === 'boolean') item.active = req.body.active;
+    persistSiteConfigSync();
+    res.json({ ok: true, config: siteConfig });
+  });
+
+  app.delete('/api/site-config/adverts/:id', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    siteConfig.adverts = siteConfig.adverts.filter((a) => a.id !== id);
+    persistSiteConfigSync();
+    res.json({ ok: true, config: siteConfig });
+  });
+
+  app.post('/api/site-config/flash-adverts', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const title = String(req.body?.title || '').trim().slice(0, 90);
+    const message = String(req.body?.message || '').trim().slice(0, 180);
+    const imageUrl = sanitizeMediaUrl(req.body?.imageUrl);
+    if (!title) {
+      res.status(400).json({ ok: false, error: 'Flash advert headline is required.' });
+      return;
+    }
+    const durationSeconds = Math.max(3, Math.min(30, Math.round(Number(req.body?.durationSeconds) || 3)));
+    const repeatSeconds = Math.max(15, Math.min(86400, Math.round(Number(req.body?.repeatSeconds) || 18000)));
+    const flash: FlashAdvertRecord = {
+      id: `flash_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      title,
+      message,
+      imageUrl,
+      mediaType: imageUrl ? inferMediaType(imageUrl, req.body?.mediaType) : undefined,
+      ctaLabel: String(req.body?.ctaLabel || 'Check Promo').trim().slice(0, 32),
+      target: String(req.body?.target || 'jackpots').trim().slice(0, 40),
+      durationSeconds,
+      repeatSeconds,
+      active: req.body?.active !== false,
+      createdAtIso: new Date().toISOString(),
+    };
+    siteConfig.flashAdverts = [flash, ...siteConfig.flashAdverts].slice(0, 15);
+    persistSiteConfigSync();
+    res.json({ ok: true, config: siteConfig, flash });
+  });
+
+  app.patch('/api/site-config/flash-adverts/:id', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const item = siteConfig.flashAdverts.find((f) => f.id === id);
+    if (!item) {
+      res.status(404).json({ ok: false, error: 'Flash advert not found.' });
+      return;
+    }
+    if (typeof req.body?.active === 'boolean') item.active = req.body.active;
+    persistSiteConfigSync();
+    res.json({ ok: true, config: siteConfig });
+  });
+
+  app.delete('/api/site-config/flash-adverts/:id', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    siteConfig.flashAdverts = siteConfig.flashAdverts.filter((f) => f.id !== id);
+    persistSiteConfigSync();
+    res.json({ ok: true, config: siteConfig });
+  });
+
+  // -------------------------------------------------------------------------
+  // Admin Player Monitor Store (.data/players_monitor.json) & Authoritative Wallet Store
+  // -------------------------------------------------------------------------
+  interface PlayerMonitorEntry {
+    uid: string;
+    displayName: string;
+    email?: string;
+    phoneNumber: string;
+    balance: number;
+    realBalance: number;
+    fakeBalance: number;
+    openBetsCount: number;
+    totalBetsCount: number;
+    totalStaked: number;
+    totalDeposited: number;
+    totalWithdrawn: number;
+    recentBets: Array<{
+      ticketCode: string;
+      type: string;
+      stake: number;
+      potentialWin: number;
+      status: string;
+      placedAt: string;
+    }>;
+    updatedAtIso: string;
+  }
+
+  interface PlayerWalletLedgerItem {
+    id: string;
+    label: string;
+    before: number;
+    delta: number;
+    after: number;
+    timestamp: string;
+    createdAtMs: number;
+    status: 'pending' | 'synced' | 'local';
+  }
+
+  interface AdminWalletAdjustment {
+    id: string;
+    uid: string;
+    kind: 'real' | 'fake';
+    delta: number;
+    beforeTotal: number;
+    afterTotal: number;
+    beforeReal: number;
+    afterReal: number;
+    beforeFake: number;
+    afterFake: number;
+    note: string;
+    adminEmail: string;
+    createdAtIso: string;
+    appliedToFirestore: boolean;
+  }
+
+  interface PlayerWalletRecord {
+    uid: string;
+    balance: number;
+    fakeBalance: number;
+    realBalance: number;
+    totalDepositedReal: number;
+    totalWithdrawnReal: number;
+    updatedAtMs: number;
+    ledger: PlayerWalletLedgerItem[];
+    appliedOpIds: string[];
+    creditedPaymentRefs: string[];
+    adminAdjustments: AdminWalletAdjustment[];
+  }
+
+  interface AdminBankPayout {
+    id: string;
+    uid: string;
+    playerName: string;
+    amount: number;
+    currency: string;
+    countryCode: string;
+    channel: 'bank' | 'mobile_money' | 'paybill' | 'till' | 'manual_bank';
+    provider: string;
+    recipientName: string;
+    accountNumber: string;
+    bankCode?: string;
+    bankName?: string;
+    status: 'pending' | 'completed' | 'failed';
+    reference: string;
+    receiptNumber?: string;
+    note: string;
+    adminEmail: string;
+    deductedFromRealBalance: boolean;
+    createdAtIso: string;
+  }
+
+  const playersMonitorFile = path.join(dataDir, 'players_monitor.json');
+  const playersMonitorStore = new Map<string, PlayerMonitorEntry>();
+
+  try {
+    if (fs.existsSync(playersMonitorFile)) {
+      const parsed = JSON.parse(fs.readFileSync(playersMonitorFile, 'utf8')) as PlayerMonitorEntry[];
+      if (Array.isArray(parsed)) {
+        for (const p of parsed) {
+          if (p?.uid) {
+            const bal = Math.max(0, Number(p.balance) || 0);
+            const fake = Math.max(0, Math.min(bal, Number(p.fakeBalance) || 0));
+            const real = Math.max(0, Number((bal - fake).toFixed(2)));
+            playersMonitorStore.set(p.uid, {
+              ...p,
+              balance: bal,
+              fakeBalance: fake,
+              realBalance: real,
+              totalWithdrawn: Math.max(0, Number(p.totalWithdrawn) || 0),
+            });
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable cache
+  }
+
+  function persistPlayersMonitorSync() {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(
+        playersMonitorFile,
+        JSON.stringify(Array.from(playersMonitorStore.values()).slice(-1000), null, 2)
+      );
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const playersWalletFile = path.join(dataDir, 'players_wallet.json');
+  const playersWalletStore = new Map<string, PlayerWalletRecord>();
+
+  function normalizeServerWalletRecord(raw: Partial<PlayerWalletRecord> & { uid: string }): PlayerWalletRecord {
+    const balance = Math.max(0, Math.min(50_000_000, Number(Number(raw.balance || 0).toFixed(2))));
+    const fakeBalance = Math.max(0, Math.min(balance, Number(Number(raw.fakeBalance || 0).toFixed(2))));
+    const realBalance = Math.max(0, Number((balance - fakeBalance).toFixed(2)));
+    return {
+      uid: raw.uid,
+      balance,
+      fakeBalance,
+      realBalance,
+      totalDepositedReal: Math.max(0, Number(raw.totalDepositedReal) || 0),
+      totalWithdrawnReal: Math.max(0, Number(raw.totalWithdrawnReal) || 0),
+      updatedAtMs: Number(raw.updatedAtMs) || 0,
+      ledger: Array.isArray(raw.ledger) ? raw.ledger.slice(0, 40) : [],
+      appliedOpIds: Array.isArray(raw.appliedOpIds) ? raw.appliedOpIds.slice(0, 160) : [],
+      creditedPaymentRefs: Array.isArray(raw.creditedPaymentRefs)
+        ? raw.creditedPaymentRefs.slice(0, 120)
+        : [],
+      adminAdjustments: Array.isArray(raw.adminAdjustments)
+        ? raw.adminAdjustments.slice(0, 40)
+        : [],
+    };
+  }
+
+  try {
+    if (fs.existsSync(playersWalletFile)) {
+      const parsed = JSON.parse(fs.readFileSync(playersWalletFile, 'utf8')) as PlayerWalletRecord[];
+      if (Array.isArray(parsed)) {
+        for (const w of parsed) {
+          if (w?.uid) playersWalletStore.set(w.uid, normalizeServerWalletRecord(w));
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable cache
+  }
+
+  function persistPlayersWalletSync() {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(
+        playersWalletFile,
+        JSON.stringify(Array.from(playersWalletStore.values()).slice(-1000), null, 2)
+      );
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const adminPayoutsFile = path.join(dataDir, 'admin_payouts.json');
+  let adminPayoutsStore: AdminBankPayout[] = [];
+  try {
+    if (fs.existsSync(adminPayoutsFile)) {
+      const parsed = JSON.parse(fs.readFileSync(adminPayoutsFile, 'utf8')) as AdminBankPayout[];
+      if (Array.isArray(parsed)) adminPayoutsStore = parsed.slice(0, 500);
+    }
+  } catch {
+    adminPayoutsStore = [];
+  }
+
+  function persistAdminPayoutsSync() {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(adminPayoutsFile, JSON.stringify(adminPayoutsStore.slice(0, 500), null, 2));
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function getOrInitServerWallet(uid: string): PlayerWalletRecord {
+    const existing = playersWalletStore.get(uid);
+    if (existing) return existing;
+    const mon = playersMonitorStore.get(uid);
+    const created = normalizeServerWalletRecord({
+      uid,
+      balance: mon?.balance ?? 0,
+      fakeBalance: mon?.fakeBalance ?? 0,
+      totalDepositedReal: mon?.totalDeposited ?? 0,
+      totalWithdrawnReal: mon?.totalWithdrawn ?? 0,
+      updatedAtMs: Date.now(),
+    });
+    playersWalletStore.set(uid, created);
+    return created;
+  }
+
+  function syncMonitorFromWallet(uid: string, wallet: PlayerWalletRecord) {
+    const existingMon = playersMonitorStore.get(uid);
+    const nextMon: PlayerMonitorEntry = existingMon
+      ? {
+          ...existingMon,
+          balance: wallet.balance,
+          realBalance: wallet.realBalance,
+          fakeBalance: wallet.fakeBalance,
+          totalDeposited: Math.max(existingMon.totalDeposited || 0, wallet.totalDepositedReal || 0),
+          totalWithdrawn: Math.max(existingMon.totalWithdrawn || 0, wallet.totalWithdrawnReal || 0),
+          updatedAtIso: new Date().toISOString(),
+        }
+      : {
+          uid,
+          displayName: 'SwariBet Player',
+          phoneNumber: '',
+          balance: wallet.balance,
+          realBalance: wallet.realBalance,
+          fakeBalance: wallet.fakeBalance,
+          openBetsCount: 0,
+          totalBetsCount: 0,
+          totalStaked: 0,
+          totalDeposited: wallet.totalDepositedReal || 0,
+          totalWithdrawn: wallet.totalWithdrawnReal || 0,
+          recentBets: [],
+          updatedAtIso: new Date().toISOString(),
+        };
+    playersMonitorStore.set(uid, nextMon);
+    persistPlayersMonitorSync();
+  }
+
+  function applyServerWalletChange(params: {
+    uid: string;
+    delta: number;
+    kind: 'real' | 'fake' | 'wager';
+    label: string;
+    opId: string;
+    status?: 'pending' | 'synced' | 'local';
+    adminAdjustment?: Omit<
+      AdminWalletAdjustment,
+      'beforeTotal' | 'afterTotal' | 'beforeReal' | 'afterReal' | 'beforeFake' | 'afterFake'
+    >;
+    isDeposit?: boolean;
+    isWithdrawal?: boolean;
+    paymentRef?: string;
+  }): PlayerWalletRecord {
+    const existing = getOrInitServerWallet(params.uid);
+    if (existing.appliedOpIds.includes(params.opId)) {
+      return existing;
+    }
+
+    const beforeTotal = existing.balance;
+    const beforeReal = existing.realBalance;
+    const beforeFake = existing.fakeBalance;
+
+    let nextReal = beforeReal;
+    let nextFake = beforeFake;
+    const delta = Number(params.delta) || 0;
+
+    if (params.kind === 'fake') {
+      nextFake = Math.max(0, Math.min(50_000_000, Number((beforeFake + delta).toFixed(2))));
+    } else if (params.kind === 'real') {
+      nextReal = Math.max(0, Math.min(50_000_000, Number((beforeReal + delta).toFixed(2))));
+    } else {
+      // Wager/Play: losses/stakes consume fake chips first so fake balance cannot convert to cash
+      if (delta < 0) {
+        const stake = Math.abs(delta);
+        const fakeUsed = Math.min(beforeFake, stake);
+        const realUsed = Math.max(0, stake - fakeUsed);
+        nextFake = Number((beforeFake - fakeUsed).toFixed(2));
+        nextReal = Math.max(0, Number((beforeReal - realUsed).toFixed(2)));
+      } else {
+        nextReal = Math.min(50_000_000, Number((beforeReal + delta).toFixed(2)));
+      }
+    }
+
+    const nextTotal = Math.min(50_000_000, Number((nextReal + nextFake).toFixed(2)));
+    const actualDelta = Number((nextTotal - beforeTotal).toFixed(2));
+    const now = Date.now();
+    const ledgerItem: PlayerWalletLedgerItem = {
+      id: params.opId,
+      label: params.label.slice(0, 140),
+      before: beforeTotal,
+      delta: actualDelta,
+      after: nextTotal,
+      timestamp: new Date(now).toTimeString().slice(0, 5),
+      createdAtMs: now,
+      status: params.status || 'synced',
+    };
+
+    const nextAdjustments = params.adminAdjustment
+      ? [
+          {
+            ...params.adminAdjustment,
+            beforeTotal,
+            afterTotal: nextTotal,
+            beforeReal,
+            afterReal: nextReal,
+            beforeFake,
+            afterFake: nextFake,
+          },
+          ...existing.adminAdjustments,
+        ].slice(0, 40)
+      : existing.adminAdjustments;
+
+    const updated: PlayerWalletRecord = {
+      uid: params.uid,
+      balance: nextTotal,
+      fakeBalance: nextFake,
+      realBalance: nextReal,
+      totalDepositedReal:
+        existing.totalDepositedReal + (params.isDeposit && actualDelta > 0 ? actualDelta : 0),
+      totalWithdrawnReal:
+        existing.totalWithdrawnReal + (params.isWithdrawal && actualDelta < 0 ? Math.abs(actualDelta) : 0),
+      updatedAtMs: Math.max(existing.updatedAtMs, now),
+      ledger: [ledgerItem, ...existing.ledger.filter((x) => x.id !== params.opId)].slice(0, 40),
+      appliedOpIds: [params.opId, ...existing.appliedOpIds].slice(0, 160),
+      creditedPaymentRefs: params.paymentRef
+        ? Array.from(new Set([params.paymentRef, ...existing.creditedPaymentRefs])).slice(0, 120)
+        : existing.creditedPaymentRefs,
+      adminAdjustments: nextAdjustments,
+    };
+
+    playersWalletStore.set(params.uid, updated);
+    persistPlayersWalletSync();
+    syncMonitorFromWallet(params.uid, updated);
+    broadcastRealtimeEvent('walletUpdate', {
+      uid: params.uid,
+      balance: updated.balance,
+      realBalance: updated.realBalance,
+      fakeBalance: updated.fakeBalance,
+      updatedAtMs: updated.updatedAtMs,
+    });
+    return updated;
+  }
+
+  onPaymentEntryFinalized = (entry: PaymentLedgerEntry) => {
+    if (!entry.uid || entry.type !== 'deposit' || entry.status !== 'completed') return;
+    const existing = getOrInitServerWallet(entry.uid);
+    if (existing.creditedPaymentRefs.includes(entry.reference)) return;
+    const updated = applyServerWalletChange({
+      uid: entry.uid,
+      delta: entry.amount,
+      kind: 'real',
+      label: `Deposit ${entry.receiptNumber || entry.reference} (${entry.provider.toUpperCase()})`,
+      opId: `srv_dep_${entry.reference}`,
+      status: 'synced',
+      isDeposit: true,
+      paymentRef: entry.reference,
+    });
+    broadcastRealtimeEvent('walletUpdate', {
+      uid: entry.uid,
+      balance: updated.balance,
+      realBalance: updated.realBalance,
+      fakeBalance: updated.fakeBalance,
+      updatedAtMs: updated.updatedAtMs,
+      depositConfirmed: true,
+      amount: entry.amount,
+      currency: entry.currency || 'KES',
+      reference: entry.receiptNumber || entry.reference,
+    });
+    // Trigger verified deposit push notification immediately (idempotent on reference)
+    void sendVerifiedDepositNotification({
+      uid: entry.uid,
+      reference: entry.reference,
+      amount: entry.amount,
+      currency: entry.currency || 'KES',
+      receiptNumber: entry.receiptNumber,
+    }).catch(() => {});
+    const providerMode =
+      entry.provider === 'sasapay'
+        ? 'sasapay-live'
+        : entry.provider === 'paystack'
+        ? 'paystack-live'
+        : entry.provider === 'daraja'
+        ? 'daraja-live'
+        : 'custom-live';
+    void creditDepositTransactionAdmin({
+      uid: entry.uid,
+      reference: entry.reference,
+      receiptNumber: entry.receiptNumber,
+      amount: entry.amount,
+      currency: entry.currency || 'KES',
+      countryCode: entry.countryCode || 'KE',
+      phone: entry.phone,
+      providerMode,
+      checkoutRequestId: entry.providerRef || entry.reference,
+    })
+      .then(({ creditedCount }) => {
+        if (creditedCount > 0) {
+          entry.appliedToFirestore = true;
+          entry.updatedAt = Date.now();
+          persistPaymentLedgerSync();
+        }
+      })
+      .catch(() => {});
+  };
+
+  app.post('/api/player/sync', requireFirebaseAuth, (req, res) => {
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string; name?: string } }
+    ).authUser;
+    if (isServerAdminEmail(authUser.email)) {
+      res.json({ ok: true });
+      return;
+    }
+
+    const rawRecent = Array.isArray(req.body?.recentBets) ? req.body.recentBets : [];
+    const recentBets = rawRecent.slice(0, 6).map((b: Record<string, unknown>) => ({
+      ticketCode: String(b.ticketCode || '').slice(0, 24),
+      type: String(b.type || 'single').slice(0, 16),
+      stake: Math.max(0, Number(b.stake) || 0),
+      potentialWin: Math.max(0, Number(b.potentialWin) || 0),
+      status: String(b.status || 'open').slice(0, 16),
+      placedAt: String(b.placedAt || '').slice(0, 40),
+    }));
+
+    const existingWallet = playersWalletStore.get(authUser.uid);
+    const reqBalance = Math.max(0, Number(req.body?.balance) || 0);
+    const reqFake = Math.max(0, Math.min(reqBalance, Number(req.body?.fakeBalance) || existingWallet?.fakeBalance || 0));
+    let hasUnappliedServerDeposit = false;
+    for (const dep of paymentLedger.values()) {
+      if (dep?.uid === authUser.uid && dep.type === 'deposit' && dep.status === 'completed' && !dep.appliedToFirestore) {
+        hasUnappliedServerDeposit = true;
+        break;
+      }
+    }
+    const protectServerWallet = Boolean(
+      existingWallet &&
+        (hasUnappliedServerDeposit ||
+          existingWallet.updatedAtMs > Date.now() - 10_000 ||
+          (reqBalance === 0 &&
+            existingWallet.balance > 0 &&
+            (existingWallet.totalDepositedReal || 0) > 0 &&
+            existingWallet.updatedAtMs > Date.now() - 5 * 60_000))
+    );
+    const effectiveBalance = protectServerWallet && existingWallet
+      ? Math.max(existingWallet.balance, reqBalance)
+      : reqBalance;
+    const effectiveFake = existingWallet ? existingWallet.fakeBalance : reqFake;
+    const effectiveReal = Math.max(0, Number((effectiveBalance - effectiveFake).toFixed(2)));
+
+    const prevMon = playersMonitorStore.get(authUser.uid);
+    const entry: PlayerMonitorEntry = {
+      uid: authUser.uid,
+      displayName: String(req.body?.displayName || authUser.name || prevMon?.displayName || 'SwariBet Player')
+        .trim()
+        .slice(0, 60),
+      email: authUser.email || prevMon?.email,
+      phoneNumber: String(req.body?.phoneNumber || prevMon?.phoneNumber || '').trim().slice(0, 20),
+      balance: effectiveBalance,
+      realBalance: effectiveReal,
+      fakeBalance: effectiveFake,
+      openBetsCount: Math.max(0, Math.round(Number(req.body?.openBetsCount) || 0)),
+      totalBetsCount: Math.max(0, Math.round(Number(req.body?.totalBetsCount) || 0)),
+      totalStaked: Math.max(0, Number(req.body?.totalStaked) || 0),
+      totalDeposited: Math.max(prevMon?.totalDeposited || 0, Number(req.body?.totalDeposited) || 0, existingWallet?.totalDepositedReal || 0),
+      totalWithdrawn: Math.max(prevMon?.totalWithdrawn || 0, Number(req.body?.totalWithdrawn) || 0, existingWallet?.totalWithdrawnReal || 0),
+      recentBets,
+      updatedAtIso: new Date().toISOString(),
+    };
+
+    playersMonitorStore.set(authUser.uid, entry);
+    persistPlayersMonitorSync();
+    if (!existingWallet) {
+      playersWalletStore.set(
+        authUser.uid,
+        normalizeServerWalletRecord({
+          uid: authUser.uid,
+          balance: effectiveBalance,
+          fakeBalance: effectiveFake,
+          totalDepositedReal: entry.totalDeposited,
+          totalWithdrawnReal: entry.totalWithdrawn,
+          updatedAtMs: Date.now(),
+        })
+      );
+      persistPlayersWalletSync();
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/players', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    const mergedMap = new Map<string, PlayerMonitorEntry>();
+
+    // Aggregate completed real deposits/withdrawals from server payment ledger
+    const ledgerDeposits = new Map<string, number>();
+    const ledgerWithdrawals = new Map<string, number>();
+    for (const dep of paymentLedger.values()) {
+      if (!dep?.uid || dep.status !== 'completed') continue;
+      if (dep.type === 'deposit') {
+        ledgerDeposits.set(dep.uid, Number(((ledgerDeposits.get(dep.uid) || 0) + (dep.amount || 0)).toFixed(2)));
+      } else if (dep.type === 'withdraw') {
+        ledgerWithdrawals.set(dep.uid, Number(((ledgerWithdrawals.get(dep.uid) || 0) + (dep.amount || 0)).toFixed(2)));
+      }
+    }
+
+    const toIsoSafe = (val: unknown): string => {
+      if (typeof val === 'string' && val.trim()) {
+        const ms = Date.parse(val);
+        return Number.isFinite(ms) ? new Date(ms).toISOString() : '';
+      }
+      if (val && typeof val === 'object' && 'toDate' in val && typeof (val as { toDate: () => Date }).toDate === 'function') {
+        try {
+          return (val as { toDate: () => Date }).toDate().toISOString();
+        } catch {
+          return '';
+        }
+      }
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        return new Date(val).toISOString();
+      }
+      return '';
+    };
+
+    const mergePlayer = (incoming: Partial<PlayerMonitorEntry> & { uid: string }) => {
+      const uid = String(incoming.uid || '').trim();
+      if (!uid) return;
+      const prev = mergedMap.get(uid);
+      const balance = Math.max(0, Number(incoming.balance ?? prev?.balance ?? 0) || 0);
+      const fakeBalance = Math.max(
+        0,
+        Math.min(balance, Number(incoming.fakeBalance ?? prev?.fakeBalance ?? 0) || 0)
+      );
+      const realBalance = Math.max(
+        0,
+        Number((incoming.realBalance ?? prev?.realBalance ?? balance - fakeBalance).toFixed(2))
+      );
+      const prevMs = Date.parse(prev?.updatedAtIso || '1970-01-01');
+      const incMs = Date.parse(incoming.updatedAtIso || '1970-01-01');
+      const updatedAtIso =
+        incMs > prevMs ? incoming.updatedAtIso || new Date().toISOString() : prev?.updatedAtIso || new Date().toISOString();
+      const incomingName = String(incoming.displayName || '').trim();
+      const displayName =
+        incomingName && incomingName !== 'SwariBet Player'
+          ? incomingName
+          : prev?.displayName || incomingName || 'SwariBet Player';
+      mergedMap.set(uid, {
+        uid,
+        displayName,
+        email: incoming.email || prev?.email,
+        phoneNumber: incoming.phoneNumber || prev?.phoneNumber || '',
+        balance,
+        realBalance,
+        fakeBalance,
+        openBetsCount: Math.max(prev?.openBetsCount || 0, Number(incoming.openBetsCount) || 0),
+        totalBetsCount: Math.max(prev?.totalBetsCount || 0, Number(incoming.totalBetsCount) || 0),
+        totalStaked: Math.max(prev?.totalStaked || 0, Number(incoming.totalStaked) || 0),
+        totalDeposited: Math.max(
+          prev?.totalDeposited || 0,
+          Number(incoming.totalDeposited) || 0,
+          ledgerDeposits.get(uid) || 0
+        ),
+        totalWithdrawn: Math.max(
+          prev?.totalWithdrawn || 0,
+          Number(incoming.totalWithdrawn) || 0,
+          ledgerWithdrawals.get(uid) || 0
+        ),
+        recentBets:
+          Array.isArray(incoming.recentBets) && incoming.recentBets.length > 0
+            ? incoming.recentBets
+            : prev?.recentBets || [],
+        updatedAtIso,
+      });
+    };
+
+    // 1) In-memory + local monitor store
+    for (const p of playersMonitorStore.values()) {
+      mergePlayer(p);
+    }
+
+    // 2) Firestore Admin: playerSummaries & users (so ALL registered players appear)
+    try {
+      const adminDb = await getPrimaryAdminDb();
+      if (adminDb) {
+        const [summarySnap, usersSnap] = await Promise.allSettled([
+          adminDb.collection('playerSummaries').limit(500).get(),
+          adminDb.collection('users').limit(500).get(),
+        ]);
+        if (summarySnap.status === 'fulfilled') {
+          for (const docSnap of summarySnap.value.docs) {
+            const d = docSnap.data() as Record<string, unknown>;
+            const uid = String(d.uid || docSnap.id);
+            const bal = Number(d.balance) || 0;
+            const fake = Math.max(0, Math.min(bal, Number(d.fakeBalance) || 0));
+            mergePlayer({
+              uid,
+              displayName: String(d.displayName || 'SwariBet Player'),
+              phoneNumber: String(d.phoneNumber || ''),
+              balance: bal,
+              fakeBalance: fake,
+              realBalance: Math.max(0, Number((d.realBalance ?? bal - fake)) || 0),
+              openBetsCount: Number(d.openBetsCount) || 0,
+              totalBetsCount: Number(d.totalBetsCount) || 0,
+              totalStaked: Number(d.totalStaked) || 0,
+              totalDeposited: Number(d.totalDeposited) || 0,
+              recentBets: Array.isArray(d.recentBets)
+                ? (d.recentBets as PlayerMonitorEntry['recentBets'])
+                : [],
+              updatedAtIso: toIsoSafe(d.updatedAtIso || d.updatedAt) || new Date(0).toISOString(),
+            });
+          }
+        }
+        if (usersSnap.status === 'fulfilled') {
+          for (const docSnap of usersSnap.value.docs) {
+            const d = docSnap.data() as Record<string, unknown>;
+            const uid = String(d.uid || docSnap.id);
+            const bal = Number(d.balance) || 0;
+            const fake = Math.max(0, Math.min(bal, Number(d.fakeBalance) || 0));
+            mergePlayer({
+              uid,
+              displayName: String(d.displayName || 'SwariBet Player'),
+              email: d.email ? String(d.email) : undefined,
+              phoneNumber: String(d.phoneNumber || ''),
+              balance: bal,
+              fakeBalance: fake,
+              realBalance: Math.max(0, Number((bal - fake).toFixed(2))),
+              updatedAtIso: toIsoSafe(d.updatedAt || d.createdAt) || new Date(0).toISOString(),
+            });
+          }
+        }
+      }
+    } catch {
+      // Non-fatal fallback to local stores
+    }
+
+    // 3) Firebase Admin Auth users (best-effort so users without a Firestore doc still appear)
+    try {
+      const adminApp = await getPrimaryAdminApp();
+      if (adminApp) {
+        const { getAuth } = await import('firebase-admin/auth');
+        const listRes = await getAuth(adminApp).listUsers(500);
+        for (const u of listRes.users) {
+          if (isServerAdminEmail(u.email)) continue;
+          const syntheticPhone = u.email?.endsWith('@phone.swaribet.ke')
+            ? u.email.replace('@phone.swaribet.ke', '')
+            : '';
+          mergePlayer({
+            uid: u.uid,
+            displayName: u.displayName || (syntheticPhone ? `Player ${syntheticPhone.slice(-4)}` : 'SwariBet Player'),
+            email: u.email || undefined,
+            phoneNumber: u.phoneNumber || syntheticPhone || '',
+            updatedAtIso:
+              toIsoSafe(u.metadata?.lastSignInTime || u.metadata?.creationTime) ||
+              new Date(0).toISOString(),
+          });
+        }
+      }
+    } catch {
+      // Optional if Auth Admin scope is unavailable
+    }
+
+    // 4) Authoritative server wallet ledger overrides balance/real/fake/totals
+    for (const w of playersWalletStore.values()) {
+      const prev = mergedMap.get(w.uid);
+      if (prev) {
+        mergedMap.set(w.uid, {
+          ...prev,
+          balance: w.balance,
+          realBalance: w.realBalance,
+          fakeBalance: w.fakeBalance,
+          totalDeposited: Math.max(prev.totalDeposited || 0, w.totalDepositedReal || 0, ledgerDeposits.get(w.uid) || 0),
+          totalWithdrawn: Math.max(prev.totalWithdrawn || 0, w.totalWithdrawnReal || 0, ledgerWithdrawals.get(w.uid) || 0),
+          updatedAtIso:
+            w.updatedAtMs > Date.parse(prev.updatedAtIso || '1970-01-01')
+              ? new Date(w.updatedAtMs).toISOString()
+              : prev.updatedAtIso,
+        });
+      } else {
+        mergedMap.set(w.uid, {
+          uid: w.uid,
+          displayName: 'SwariBet Player',
+          phoneNumber: '',
+          balance: w.balance,
+          realBalance: w.realBalance,
+          fakeBalance: w.fakeBalance,
+          openBetsCount: 0,
+          totalBetsCount: 0,
+          totalStaked: 0,
+          totalDeposited: Math.max(w.totalDepositedReal || 0, ledgerDeposits.get(w.uid) || 0),
+          totalWithdrawn: Math.max(w.totalWithdrawnReal || 0, ledgerWithdrawals.get(w.uid) || 0),
+          recentBets: [],
+          updatedAtIso: new Date(w.updatedAtMs || Date.now()).toISOString(),
+        });
+      }
+    }
+
+    const players = Array.from(mergedMap.values())
+      .filter((p) => !isServerAdminEmail(p.email))
+      .sort((a, b) => (b.updatedAtIso || '').localeCompare(a.updatedAtIso || ''));
+
+    res.json({
+      ok: true,
+      count: players.length,
+      totalBalances: Number(players.reduce((acc, p) => acc + p.balance, 0).toFixed(2)),
+      totalRealBalances: Number(players.reduce((acc, p) => acc + (p.realBalance ?? p.balance), 0).toFixed(2)),
+      totalFakeBalances: Number(players.reduce((acc, p) => acc + (p.fakeBalance ?? 0), 0).toFixed(2)),
+      totalDeposited: Number(players.reduce((acc, p) => acc + (p.totalDeposited || 0), 0).toFixed(2)),
+      totalWithdrawn: Number(players.reduce((acc, p) => acc + (p.totalWithdrawn || 0), 0).toFixed(2)),
+      totalOpenBets: players.reduce((acc, p) => acc + p.openBetsCount, 0),
+      players,
+    });
+  });
+
+  app.get('/api/player/wallet', requireFirebaseAuth, (req, res) => {
+    const authUser = (
+      req as express.Request & { authUser: { uid: string } }
+    ).authUser;
+    const rec = playersWalletStore.get(authUser.uid);
+    res.json({
+      ok: true,
+      wallet: rec || null,
+    });
+  });
+
+  app.get('/api/player/wallet/reconcile', requireFirebaseAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const wallet = getOrInitServerWallet(authUser.uid);
+
+    const uniqueLedger = new Map<string, PaymentLedgerEntry>();
+    const pendingLedger = new Map<string, PaymentLedgerEntry>();
+    const recentLedger = new Map<string, PaymentLedgerEntry>();
+    const pendingCutoff = Date.now() - 15 * 60_000;
+    for (const entry of paymentLedger.values()) {
+      if (entry?.uid !== authUser.uid || entry.type !== 'deposit') continue;
+      if (!recentLedger.has(entry.reference)) {
+        recentLedger.set(entry.reference, entry);
+      }
+      if (entry.status === 'completed' && !entry.appliedToFirestore) {
+        uniqueLedger.set(entry.reference, entry);
+      } else if (entry.status === 'pending' && (entry.updatedAt || 0) >= pendingCutoff) {
+        pendingLedger.set(entry.reference, entry);
+      }
+    }
+
+    const recentDeposits = Array.from(recentLedger.values())
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      .slice(0, 25)
+      .map((d) => ({
+        reference: d.reference,
+        provider: d.provider,
+        amount: d.amount,
+        currency: d.currency,
+        countryCode: d.countryCode,
+        phone: d.phone,
+        receiptNumber: d.receiptNumber,
+        status: d.status,
+        resultDesc: d.resultDesc,
+        updatedAt: d.updatedAt,
+      }));
+
+    const unappliedAdjustments = wallet.adminAdjustments.filter((a) => !a.appliedToFirestore);
+    res.json({
+      ok: true,
+      wallet,
+      unappliedDeposits: Array.from(uniqueLedger.values()),
+      pendingDeposits: Array.from(pendingLedger.values()).map((p) => ({
+        reference: p.reference,
+        provider: p.provider,
+        amount: p.amount,
+        currency: p.currency,
+        phone: p.phone,
+        updatedAt: p.updatedAt,
+      })),
+      recentDeposits,
+      unappliedAdjustments,
+    });
+  });
+
+  app.post('/api/player/wallet/mark-reconciled', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const paymentRefs = Array.isArray(req.body?.paymentRefs)
+      ? req.body.paymentRefs.map((s: unknown) => String(s || '').trim()).filter(Boolean)
+      : [];
+    const adjustmentIds = Array.isArray(req.body?.adjustmentIds)
+      ? req.body.adjustmentIds.map((s: unknown) => String(s || '').trim()).filter(Boolean)
+      : [];
+
+    let ledgerChanged = false;
+    for (const ref of paymentRefs) {
+      const entry = paymentLedger.get(ref);
+      if (entry && entry.uid === authUser.uid) {
+        entry.appliedToFirestore = true;
+        entry.creditedOnServer = true;
+        ledgerChanged = true;
+      }
+    }
+    if (ledgerChanged) persistPaymentLedgerSync();
+
+    const wallet = playersWalletStore.get(authUser.uid);
+    if (wallet && adjustmentIds.length > 0) {
+      const idSet = new Set(adjustmentIds);
+      wallet.adminAdjustments = wallet.adminAdjustments.map((adj) =>
+        idSet.has(adj.id) ? { ...adj, appliedToFirestore: true } : adj
+      );
+      playersWalletStore.set(authUser.uid, wallet);
+      persistPlayersWalletSync();
+    }
+
+    res.json({ ok: true, wallet: playersWalletStore.get(authUser.uid) || null });
+  });
+
+  app.post('/api/player/wallet', requireFirebaseAuth, (req, res) => {
+    const authUser = (
+      req as express.Request & { authUser: { uid: string } }
+    ).authUser;
+    const existing = getOrInitServerWallet(authUser.uid);
+
+    const op = req.body?.op as Partial<PlayerWalletLedgerItem> | undefined;
+    const incomingBalanceRaw = Number(req.body?.balance);
+    const incomingFakeRaw = Number(req.body?.fakeBalance);
+    const incomingUpdatedAtMs = Number(req.body?.updatedAtMs) || Date.now();
+    const isDepositOp = Boolean(req.body?.isDeposit);
+    const paymentRef = typeof req.body?.paymentRef === 'string' ? req.body.paymentRef.trim() : undefined;
+
+    if (op && typeof op.id === 'string' && op.id.trim()) {
+      const opId = op.id.trim().slice(0, 80);
+      if (isDepositOp && paymentRef && existing.creditedPaymentRefs.includes(paymentRef)) {
+        if (!existing.appliedOpIds.includes(opId)) {
+          existing.appliedOpIds = [opId, ...existing.appliedOpIds].slice(0, 160);
+          playersWalletStore.set(authUser.uid, existing);
+          persistPlayersWalletSync();
+        }
+        res.json({ ok: true, wallet: existing });
+        return;
+      }
+      if (!existing.appliedOpIds.includes(opId)) {
+        const delta = Number(op.delta) || 0;
+        const kind: 'real' | 'fake' | 'wager' =
+          req.body?.kind === 'fake'
+            ? 'fake'
+            : isDepositOp || req.body?.kind === 'real'
+            ? 'real'
+            : 'wager';
+        const updated = applyServerWalletChange({
+          uid: authUser.uid,
+          delta,
+          kind,
+          label: String(op.label || 'Game Action'),
+          opId,
+          status:
+            op.status === 'synced' || op.status === 'pending' || op.status === 'local'
+              ? op.status
+              : 'pending',
+          isDeposit: isDepositOp,
+          paymentRef,
+        });
+        res.json({ ok: true, wallet: updated });
+        return;
+      } else if (op.status === 'synced') {
+        existing.ledger = existing.ledger.map((x) =>
+          x.id === opId ? { ...x, status: 'synced' } : x
+        );
+        playersWalletStore.set(authUser.uid, existing);
+        persistPlayersWalletSync();
+        res.json({ ok: true, wallet: existing });
+        return;
+      }
+    } else if (
+      Number.isFinite(incomingBalanceRaw) &&
+      incomingBalanceRaw >= 0 &&
+      incomingBalanceRaw <= 50_000_000 &&
+      incomingUpdatedAtMs >= existing.updatedAtMs
+    ) {
+      const nextBal = Number(incomingBalanceRaw.toFixed(2));
+      const nextFake = Number.isFinite(incomingFakeRaw)
+        ? Number(Math.max(0, Math.min(nextBal, incomingFakeRaw)).toFixed(2))
+        : Math.min(nextBal, existing.fakeBalance);
+      const updated = normalizeServerWalletRecord({
+        ...existing,
+        balance: nextBal,
+        fakeBalance: nextFake,
+        updatedAtMs: incomingUpdatedAtMs,
+      });
+      playersWalletStore.set(authUser.uid, updated);
+      persistPlayersWalletSync();
+      syncMonitorFromWallet(authUser.uid, updated);
+      res.json({ ok: true, wallet: updated });
+      return;
+    }
+
+    res.json({ ok: true, wallet: existing });
+  });
+
+  // Admin: Deposit / Deduct Real Money OR Fake Money to any client
+  app.post('/api/admin/players/:uid/credit', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string } }
+    ).authUser;
+    const targetUid = String(req.params.uid || '').trim();
+    if (!targetUid || targetUid.length > 128) {
+      res.status(400).json({ ok: false, error: 'Invalid client UID.' });
+      return;
+    }
+
+    const kind: 'real' | 'fake' = req.body?.kind === 'fake' ? 'fake' : 'real';
+    const action: 'add' | 'deduct' = req.body?.action === 'deduct' ? 'deduct' : 'add';
+    const rawAmount = Number(req.body?.amount);
+    const note = String(req.body?.note || '').trim().slice(0, 120);
+
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0 || rawAmount > 10_000_000) {
+      res.status(400).json({ ok: false, error: 'Enter an amount between 1 and 10,000,000.' });
+      return;
+    }
+
+    const wallet = getOrInitServerWallet(targetUid);
+    if (action === 'deduct') {
+      if (kind === 'real' && wallet.realBalance < rawAmount) {
+        res.status(400).json({
+          ok: false,
+          error: `Client only has KSh ${wallet.realBalance.toLocaleString()} in Real Balance.`,
+        });
+        return;
+      }
+      if (kind === 'fake' && wallet.fakeBalance < rawAmount) {
+        res.status(400).json({
+          ok: false,
+          error: `Client only has KSh ${wallet.fakeBalance.toLocaleString()} in Fake/Promo Balance.`,
+        });
+        return;
+      }
+    }
+
+    const signedDelta = action === 'deduct' ? -Number(rawAmount.toFixed(2)) : Number(rawAmount.toFixed(2));
+    const adjId = `adj_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+    const labelPrefix =
+      kind === 'fake'
+        ? action === 'add'
+          ? 'Admin Fake/Promo Credit'
+          : 'Admin Fake/Promo Deduction'
+        : action === 'add'
+        ? 'Admin Real Money Deposit'
+        : 'Admin Real Money Deduction';
+    const finalNote = note ? `${labelPrefix}: ${note}` : labelPrefix;
+
+    const updated = applyServerWalletChange({
+      uid: targetUid,
+      delta: signedDelta,
+      kind,
+      label: finalNote,
+      opId: adjId,
+      status: 'synced',
+      isDeposit: kind === 'real' && action === 'add',
+      adminAdjustment: {
+        id: adjId,
+        uid: targetUid,
+        kind,
+        delta: signedDelta,
+        note: finalNote,
+        adminEmail: authUser.email || 'admin',
+        createdAtIso: new Date().toISOString(),
+        appliedToFirestore: false,
+      },
+    });
+
+    res.json({
+      ok: true,
+      wallet: updated,
+      adjustment: updated.adminAdjustments[0],
+      message: `${action === 'add' ? 'Credited' : 'Deducted'} KSh ${rawAmount.toLocaleString()} ${
+        kind === 'fake' ? 'Fake/Promo Chips' : 'Real Cash'
+      }. New Real: KSh ${updated.realBalance.toLocaleString()} · Fake: KSh ${updated.fakeBalance.toLocaleString()}.`,
+    });
+  });
+
+  app.get('/api/admin/payouts', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, payouts: adminPayoutsStore.slice(0, 120) });
+  });
+
+  // Admin: Direct Real-Money Payout to Client Real Bank / Mobile Money / Paybill / Till
+  app.post('/api/admin/players/:uid/payout', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string } }
+    ).authUser;
+    const targetUid = String(req.params.uid || '').trim();
+    if (!targetUid) {
+      res.status(400).json({ ok: false, error: 'Missing client UID.' });
+      return;
+    }
+
+    const amount = Number(req.body?.amount);
+    const currency = String(req.body?.currency || 'KES').trim().toUpperCase().slice(0, 8) || 'KES';
+    const countryCode = String(req.body?.countryCode || 'KE').trim().toUpperCase().slice(0, 8) || 'KE';
+    const channelRaw = String(req.body?.channel || 'bank').trim().toLowerCase();
+    const channel: AdminBankPayout['channel'] =
+      channelRaw === 'mobile_money' ||
+      channelRaw === 'paybill' ||
+      channelRaw === 'till' ||
+      channelRaw === 'manual_bank'
+        ? channelRaw
+        : 'bank';
+    const providerRaw = String(req.body?.provider || 'auto').trim().toLowerCase();
+    const recipientName = String(req.body?.recipientName || '').trim().slice(0, 80);
+    const accountNumber = String(req.body?.accountNumber || '').trim().slice(0, 80);
+    const bankCode = String(req.body?.bankCode || '').trim().slice(0, 40);
+    const bankName = String(req.body?.bankName || '').trim().slice(0, 80);
+    const network = String(req.body?.network || '').trim().slice(0, 40);
+    const reason = String(req.body?.reason || 'SwariBet Payout').trim().slice(0, 120);
+    const deductFromRealBalance = req.body?.deductFromRealBalance !== false;
+
+    if (!Number.isFinite(amount) || amount < 10 || amount > 50_000_000) {
+      res.status(400).json({ ok: false, error: 'Amount must be between 10 and 50,000,000.' });
+      return;
+    }
+    if (!recipientName || !accountNumber) {
+      res.status(400).json({
+        ok: false,
+        error: 'Provide recipient full name and Bank Account / Mobile Money / Till number.',
+      });
+      return;
+    }
+
+    const wallet = getOrInitServerWallet(targetUid);
+    if (deductFromRealBalance && wallet.realBalance < amount) {
+      res.status(400).json({
+        ok: false,
+        error: `Insufficient Real Balance (${currency} ${wallet.realBalance.toLocaleString()}). Fake/promo chips (${wallet.fakeBalance.toLocaleString()}) cannot be paid to real banks.`,
+      });
+      return;
+    }
+
+    const reference = `SWBADM${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    let usedProvider = providerRaw;
+    let status: AdminBankPayout['status'] = 'pending';
+    let receiptNumber: string | undefined;
+    let resultMessage = '';
+
+    try {
+      if (channel === 'manual_bank' || providerRaw === 'manual_bank') {
+        usedProvider = 'manual_bank';
+        status = 'completed';
+        receiptNumber = bankCode || `BNK-${Date.now().toString(36).toUpperCase()}`;
+        resultMessage = `Recorded direct bank/manual transfer (${receiptNumber}) of ${currency} ${amount.toLocaleString()} to ${recipientName} (${accountNumber}).`;
+      } else {
+        const cfg = resolvePaymentConfig(
+          'withdraw',
+          providerRaw && providerRaw !== 'auto' ? providerRaw : undefined
+        );
+        usedProvider = cfg.provider;
+        const payoutKey = cfg.secretKey || cfg.apiKey;
+        if (!cfg.withdrawConfigured || !payoutKey) {
+          res.status(503).json({
+            ok: false,
+            error: 'No active automated Payout Gateway is configured. Configure Paystack, SasaPay, Daraja, Custom Gateway, or choose Direct Manual Bank Transfer.',
+          });
+          return;
+        }
+
+        if (cfg.provider === 'paystack') {
+          const recipType =
+            channel === 'bank'
+              ? currency === 'GHS'
+                ? 'ghipss'
+                : currency === 'ZAR'
+                ? 'basa'
+                : currency === 'KES'
+                ? 'kepss'
+                : 'nuban'
+              : 'mobile_money';
+          const effectiveBankCode =
+            bankCode ||
+            (channel === 'mobile_money'
+              ? countryCode === 'KE'
+                ? 'MPESA'
+                : (network || 'MTN').toUpperCase()
+              : '');
+          if (channel === 'bank' && !effectiveBankCode) {
+            res.status(400).json({
+              ok: false,
+              error: 'Enter the Paystack Bank Code (e.g. 011, 058 for Nigeria; bank SWIFT/branch code) for bank transfers.',
+            });
+            return;
+          }
+          const recipRes = await fetch(`${cfg.baseUrl}/transferrecipient`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${cfg.secretKey}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              type: recipType,
+              name: recipientName,
+              account_number: accountNumber,
+              bank_code: effectiveBankCode,
+              currency,
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+          const recipData = (await recipRes.json().catch(() => ({}))) as {
+            status?: boolean;
+            message?: string;
+            data?: { recipient_code?: string };
+          };
+          if (!recipRes.ok || !recipData.status || !recipData.data?.recipient_code) {
+            res.status(recipRes.status >= 400 ? recipRes.status : 502).json({
+              ok: false,
+              error: recipData.message || 'Paystack could not register recipient account.',
+            });
+            return;
+          }
+          const txRes = await fetch(`${cfg.baseUrl}${cfg.withdrawPath || '/transfer'}`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${cfg.secretKey}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              source: 'balance',
+              amount: Math.round(amount * 100),
+              currency,
+              recipient: recipData.data.recipient_code,
+              reference,
+              reason,
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+          const txData = (await txRes.json().catch(() => ({}))) as {
+            status?: boolean;
+            message?: string;
+            data?: { status?: string; transfer_code?: string };
+          };
+          if (!txRes.ok || !txData.status) {
+            res.status(txRes.status >= 400 ? txRes.status : 502).json({
+              ok: false,
+              error: txData.message || 'Paystack bank transfer failed.',
+            });
+            return;
+          }
+          status = String(txData.data?.status).toLowerCase() === 'success' ? 'completed' : 'pending';
+          receiptNumber = txData.data?.transfer_code || reference;
+          resultMessage = txData.message || `Paystack ${channel.toUpperCase()} payout submitted (${receiptNumber}).`;
+        } else {
+          // SasaPay / Daraja / Custom fallback for Kenyan mobile money payouts
+          const resolvedPhone = normalizeInternationalPhone(accountNumber, countryCode, currency);
+          if (!resolvedPhone) {
+            res.status(400).json({
+              ok: false,
+              error: `${cfg.label} requires a valid phone number, or use Paystack / Manual Bank for bank accounts.`,
+            });
+            return;
+          }
+          if (cfg.provider === 'sasapay') {
+            const effectiveMerchantCode =
+              (cfg.defaultMerchantType === 'till'
+                ? cfg.tillCode || cfg.paybillCode
+                : cfg.paybillCode || cfg.tillCode) || cfg.merchantCode;
+            const sasaV1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
+            const tok = await getSasaPayToken(cfg.baseUrl, cfg.apiKey, cfg.secretKey, false);
+            const spRes = await fetch(`${sasaV1Base}${cfg.withdrawPath}`, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({
+                MerchantCode: effectiveMerchantCode,
+                MerchantTransactionReference: reference,
+                Amount: amount.toFixed(2),
+                Currency: 'KES',
+                ReceiverNumber: resolvedPhone.digits,
+                Channel: '63902',
+                Reason: reason,
+                CallBackURL: cfg.callbackUrl,
+              }),
+              signal: AbortSignal.timeout(15000),
+            });
+            const spJson = (await spRes.json().catch(() => ({}))) as {
+              status?: boolean;
+              detail?: string;
+              message?: string;
+              B2CRequestID?: string;
+              ResponseCode?: string;
+            };
+            if (!spRes.ok || spJson.status === false || (spJson.ResponseCode && spJson.ResponseCode !== '0')) {
+              res.status(502).json({
+                ok: false,
+                error: spJson.detail || spJson.message || 'SasaPay admin payout failed.',
+              });
+              return;
+            }
+            receiptNumber = spJson.B2CRequestID || reference;
+            resultMessage = spJson.detail || `SasaPay payout submitted to ${resolvedPhone.e164}.`;
+          } else {
+            res.status(400).json({
+              ok: false,
+              error: `Direct admin bank payouts work best with Paystack, SasaPay, or Manual Bank Receipt.`,
+            });
+            return;
+          }
+        }
+      }
+
+      const mon = playersMonitorStore.get(targetUid);
+      const payoutRec: AdminBankPayout = {
+        id: reference,
+        uid: targetUid,
+        playerName: mon?.displayName || recipientName,
+        amount: Number(amount.toFixed(2)),
+        currency,
+        countryCode,
+        channel,
+        provider: usedProvider,
+        recipientName,
+        accountNumber,
+        ...(bankCode ? { bankCode } : {}),
+        ...(bankName ? { bankName } : {}),
+        status,
+        reference,
+        receiptNumber,
+        note: reason,
+        adminEmail: authUser.email || 'admin',
+        deductedFromRealBalance: deductFromRealBalance,
+        createdAtIso: new Date().toISOString(),
+      };
+      adminPayoutsStore = [payoutRec, ...adminPayoutsStore].slice(0, 500);
+      persistAdminPayoutsSync();
+
+      let updatedWallet = wallet;
+      if (deductFromRealBalance) {
+        updatedWallet = applyServerWalletChange({
+          uid: targetUid,
+          delta: -Number(amount.toFixed(2)),
+          kind: 'real',
+          label: `Bank/Mobile Payout (${channel.toUpperCase()} · ${accountNumber})`,
+          opId: `payout_${reference}`,
+          status: 'synced',
+          isWithdrawal: true,
+          adminAdjustment: {
+            id: `adj_${reference}`,
+            uid: targetUid,
+            kind: 'real',
+            delta: -Number(amount.toFixed(2)),
+            note: `Payout to ${bankName || channel.toUpperCase()} ${accountNumber} (${receiptNumber || reference})`,
+            adminEmail: authUser.email || 'admin',
+            createdAtIso: payoutRec.createdAtIso,
+            appliedToFirestore: false,
+          },
+        });
+      }
+
+      res.json({
+        ok: true,
+        payout: payoutRec,
+        wallet: updatedWallet,
+        message: resultMessage,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Admin bank payout failed.',
+      });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Server-Controlled Casino Config, Crash Sync & Next-Prediction Admin API
+  // -------------------------------------------------------------------------
+  app.get('/api/casino/public-config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, config: casinoEngine.getPublicConfig() });
+  });
+
+  app.get('/api/crash/public-state/:gameId', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const gameId = String(req.params.gameId || 'aviator').trim().slice(0, 60);
+    res.json(casinoEngine.getPublicCrashState(gameId));
+  });
+
+  app.post('/api/crash/verify-round', (req, res) => {
+    const roundKey = String(req.body?.roundKey || '').trim().slice(0, 120);
+    if (!roundKey) {
+      res.status(400).json({ ok: false, error: 'Missing roundKey.' });
+      return;
+    }
+    const crashPoint = casinoEngine.verifyCrashedRound(roundKey);
+    if (crashPoint === null) {
+      res.status(404).json({ ok: false, error: 'Round not finished yet or unknown.' });
+      return;
+    }
+    res.json({ ok: true, roundKey, crashPoint });
+  });
+
+  app.post('/api/casino/outcome', (req, res) => {
+    const gameId = String(req.body?.gameId || '').trim().slice(0, 60);
+    if (!gameId) {
+      res.status(400).json({ ok: false, error: 'Missing casino gameId.' });
+      return;
+    }
+    const betParams =
+      req.body?.betParams && typeof req.body.betParams === 'object' ? req.body.betParams : {};
+    const result = casinoEngine.resolveRoundOutcome(gameId, betParams as Record<string, unknown>);
+    if (!result.ok) {
+      res.status(423).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.get('/api/admin/casino-control', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, snapshot: casinoEngine.getAdminSnapshot() });
+  });
+
+  app.put('/api/admin/casino-control', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const snapshot = casinoEngine.updateSettings(
+      body as Parameters<ServerCasinoControlEngine['updateSettings']>[0]
+    );
+    res.json({ ok: true, snapshot });
+  });
+
+  app.post('/api/admin/casino-control/predict', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const gameId = String(req.body?.gameId || '').trim().slice(0, 60);
+    const clear = Boolean(req.body?.clear);
+    if (!gameId) {
+      res.status(400).json({ ok: false, error: 'Missing gameId.' });
+      return;
+    }
+    if (clear) {
+      casinoEngine.clearForcedPredictions(gameId);
+      res.json({ ok: true, snapshot: casinoEngine.getAdminSnapshot() });
+      return;
+    }
+    const payload =
+      req.body?.payload && typeof req.body.payload === 'object'
+        ? (req.body.payload as Record<string, unknown>)
+        : {};
+    const label = typeof req.body?.label === 'string' ? req.body.label : undefined;
+    const result = casinoEngine.queueForcedPrediction(gameId, payload, label);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json({ ok: true, result, snapshot: casinoEngine.getAdminSnapshot() });
+  });
+
+  // -------------------------------------------------------------------------
+  // Live Support Desk + 3 Specialized Gemini AI Support Agents (.data/support_chats.json)
+  // -------------------------------------------------------------------------
+  type SupportChannel = 'admin' | 'odds' | 'mpesa' | 'casino';
+  interface SupportMessage {
+    id: string;
+    sender: 'user' | 'admin' | 'ai';
+    channel: SupportChannel;
+    agentName?: string;
+    text: string;
+    createdAtIso: string;
+  }
+  interface SupportThread {
+    threadId: string;
+    displayName: string;
+    phoneNumber?: string;
+    unreadForAdmin: boolean;
+    updatedAtIso: string;
+    messages: SupportMessage[];
+  }
+
+  const supportChatsFile = path.join(dataDir, 'support_chats.json');
+  const supportThreadsStore = new Map<string, SupportThread>();
+
+  try {
+    if (fs.existsSync(supportChatsFile)) {
+      const parsed = JSON.parse(fs.readFileSync(supportChatsFile, 'utf8')) as SupportThread[];
+      if (Array.isArray(parsed)) {
+        for (const t of parsed) {
+          if (t?.threadId && Array.isArray(t.messages)) {
+            supportThreadsStore.set(t.threadId, t);
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable cache
+  }
+
+  function persistSupportChatsSync() {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(
+        supportChatsFile,
+        JSON.stringify(Array.from(supportThreadsStore.values()).slice(-500), null, 2)
+      );
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const AI_SUPPORT_AGENTS: Record<
+    Exclude<SupportChannel, 'admin'>,
+    { name: string; systemInstruction: string }
+  > = {
+    odds: {
+      name: 'Leo · Sports & Odds AI',
+      systemInstruction:
+        'You are Leo, a crisp, helpful Kenyan sportsbook specialist on SwariBet. Explain 1X2, Double Chance, BTTS, Over/Under 2.5, accumulator tickets (1 loss fails the multibet; tickets settle strictly after the real final whistle), real start/end kickoff times in EAT, Daily & Mega Jackpots, and ticket codes concisely in plain language.',
+    },
+    mpesa: {
+      name: 'Amani · M-Pesa & Wallet AI',
+      systemInstruction:
+        'You are Amani, the SwariBet M-Pesa and wallet specialist. Help players with instant M-Pesa STK Push deposits (min KES 50), withdrawals (min KES 150), checking pending M-Pesa prompts, referral rewards (KES 10 each for referrer and invited friend), and responsible daily limits. Never mention hidden backend rules or internal taxes; keep responses concise and clear.',
+    },
+    casino: {
+      name: 'Zuri · Casino & Jackpots AI',
+      systemInstruction:
+        'You are Zuri, SwariBet Crash & Casino concierge. Guide players on Aviator, JetX, Spaceman, Mines, Plinko, European & Lightning Roulette, VIP Blackjack, Baccarat, and Video Slots (RTP, min KES 10 stakes, instant cashouts, and fair RNG rounds). Keep replies crisp and friendly.',
+    },
+  };
+
+  async function resolveSupportCaller(req: express.Request): Promise<{
+    threadId: string;
+    displayName: string;
+    phoneNumber?: string;
+  } | null> {
+    const authHeader = req.headers.authorization || '';
+    if (authHeader.startsWith('Bearer ')) {
+      try {
+        const user = await verifyFirebaseIdToken(authHeader.slice(7).trim());
+        return {
+          threadId: `user_${user.uid}`,
+          displayName: String(req.body?.displayName || req.query?.displayName || user.name || 'Player')
+            .trim()
+            .slice(0, 60),
+          phoneNumber: user.phoneNumber || String(req.body?.phoneNumber || req.query?.phoneNumber || '').trim().slice(0, 20) || undefined,
+        };
+      } catch {
+        // Fall through to guest ID if present
+      }
+    }
+    const rawGuest = String(req.body?.sessionId || req.query?.sessionId || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, '');
+    if (rawGuest.length >= 6 && rawGuest.length <= 64) {
+      return {
+        threadId: `guest_${rawGuest}`,
+        displayName: String(req.body?.displayName || req.query?.displayName || 'Guest Visitor')
+          .trim()
+          .slice(0, 60),
+        phoneNumber: undefined,
+      };
+    }
+    return null;
+  }
+
+  // Stateless Gemini AI Support Specialist Proxy (chat history persisted in Firebase Firestore)
+  app.post('/api/support/ai', async (req, res) => {
+    const channelRaw = String(req.body?.channel || '');
+    if (channelRaw !== 'odds' && channelRaw !== 'mpesa' && channelRaw !== 'casino') {
+      res.status(400).json({ ok: false, error: 'Invalid AI specialist channel.' });
+      return;
+    }
+    const text = String(req.body?.text || '').trim().slice(0, 1200);
+    if (!text) {
+      res.status(400).json({ ok: false, error: 'Message cannot be empty.' });
+      return;
+    }
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      res.status(503).json({
+        ok: false,
+        error: 'AI assistant is currently unavailable. Switch to Live Admin Support to message our desk.',
+      });
+      return;
+    }
+
+    const agent = AI_SUPPORT_AGENTS[channelRaw];
+    const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
+    const historyLines = rawHistory
+      .slice(-8)
+      .map((m: Record<string, unknown>) => {
+        const senderLabel = m.sender === 'user' ? 'Player' : agent.name;
+        return `${senderLabel}: ${String(m.text || '').slice(0, 600)}`;
+      })
+      .join('\n');
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: historyLines || text,
+        system_instruction: agent.systemInstruction,
+        store: false,
+      });
+
+      const replyText =
+        interaction.output_text?.trim() || 'How else can I assist you on SwariBet today?';
+      res.json({ ok: true, agentName: agent.name, replyText });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? `AI assistant error: ${err.message}`
+            : 'AI assistant could not respond right now.',
+      });
+    }
+  });
+
+  app.get('/api/support/thread', async (req, res) => {
+    const caller = await resolveSupportCaller(req);
+    if (!caller) {
+      res.status(400).json({ ok: false, error: 'Missing support session identifier.' });
+      return;
+    }
+    const existing = supportThreadsStore.get(caller.threadId) || {
+      threadId: caller.threadId,
+      displayName: caller.displayName,
+      phoneNumber: caller.phoneNumber,
+      unreadForAdmin: false,
+      updatedAtIso: new Date().toISOString(),
+      messages: [],
+    };
+    res.json({ ok: true, thread: existing });
+  });
+
+  app.post('/api/support/message', async (req, res) => {
+    const caller = await resolveSupportCaller(req);
+    if (!caller) {
+      res.status(400).json({ ok: false, error: 'Missing support session identifier.' });
+      return;
+    }
+
+    const channelRaw = String(req.body?.channel || 'admin');
+    const channel: SupportChannel =
+      channelRaw === 'odds' || channelRaw === 'mpesa' || channelRaw === 'casino'
+        ? channelRaw
+        : 'admin';
+    const text = String(req.body?.text || '').trim().slice(0, 1200);
+    if (!text) {
+      res.status(400).json({ ok: false, error: 'Message cannot be empty.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const thread: SupportThread = supportThreadsStore.get(caller.threadId) || {
+      threadId: caller.threadId,
+      displayName: caller.displayName,
+      phoneNumber: caller.phoneNumber,
+      unreadForAdmin: false,
+      updatedAtIso: nowIso,
+      messages: [],
+    };
+
+    if (caller.displayName) thread.displayName = caller.displayName;
+    if (caller.phoneNumber) thread.phoneNumber = caller.phoneNumber;
+
+    const userMsg: SupportMessage = {
+      id: `msg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      sender: 'user',
+      channel,
+      text,
+      createdAtIso: nowIso,
+    };
+    thread.messages = [...thread.messages, userMsg].slice(-80);
+    thread.updatedAtIso = nowIso;
+
+    if (channel === 'admin') {
+      thread.unreadForAdmin = true;
+      supportThreadsStore.set(caller.threadId, thread);
+      persistSupportChatsSync();
+      res.json({ ok: true, thread });
+      return;
+    }
+
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      supportThreadsStore.set(caller.threadId, thread);
+      persistSupportChatsSync();
+      res.status(503).json({
+        ok: false,
+        error: 'AI assistant is currently unavailable. Switch to Live Admin Support to message our desk.',
+        thread,
+      });
+      return;
+    }
+
+    const agent = AI_SUPPORT_AGENTS[channel];
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const historyLines = thread.messages
+        .filter((m) => m.channel === channel)
+        .slice(-8)
+        .map((m) => `${m.sender === 'user' ? 'Player' : agent.name}: ${m.text}`)
+        .join('\n');
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: historyLines || text,
+        system_instruction: agent.systemInstruction,
+        store: false,
+      });
+
+      const replyText =
+        interaction.output_text?.trim() || 'How else can I assist you on SwariBet today?';
+
+      const aiMsg: SupportMessage = {
+        id: `msg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        sender: 'ai',
+        channel,
+        agentName: agent.name,
+        text: replyText,
+        createdAtIso: new Date().toISOString(),
+      };
+      thread.messages = [...thread.messages, aiMsg].slice(-80);
+      thread.updatedAtIso = aiMsg.createdAtIso;
+      supportThreadsStore.set(caller.threadId, thread);
+      persistSupportChatsSync();
+      res.json({ ok: true, thread });
+    } catch (err) {
+      supportThreadsStore.set(caller.threadId, thread);
+      persistSupportChatsSync();
+      res.status(502).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? `AI assistant error: ${err.message}`
+            : 'AI assistant could not respond right now.',
+        thread,
+      });
+    }
+  });
+
+  app.get('/api/admin/support/threads', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
+    const threads = Array.from(supportThreadsStore.values())
+      .filter((t) => t.messages.some((m) => m.channel === 'admin'))
+      .sort((a, b) => b.updatedAtIso.localeCompare(a.updatedAtIso));
+    res.json({ ok: true, threads });
+  });
+
+  app.post('/api/admin/support/reply', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const threadId = String(req.body?.threadId || '').trim();
+    const text = String(req.body?.text || '').trim().slice(0, 1500);
+    if (!threadId || !text) {
+      res.status(400).json({ ok: false, error: 'Thread ID and reply text are required.' });
+      return;
+    }
+    const thread = supportThreadsStore.get(threadId);
+    if (!thread) {
+      res.status(404).json({ ok: false, error: 'Support conversation not found.' });
+      return;
+    }
+    const replyMsg: SupportMessage = {
+      id: `msg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      sender: 'admin',
+      channel: 'admin',
+      agentName: 'Support Desk',
+      text,
+      createdAtIso: new Date().toISOString(),
+    };
+    thread.messages = [...thread.messages, replyMsg].slice(-80);
+    thread.unreadForAdmin = false;
+    thread.updatedAtIso = replyMsg.createdAtIso;
+    supportThreadsStore.set(threadId, thread);
+    persistSupportChatsSync();
+    res.json({ ok: true, thread });
+  });
+
+  function safeHexCompare(a: string, b: string): boolean {
+    const cleanA = a.replace(/^sha256=/i, '').trim().toLowerCase();
+    const cleanB = b.replace(/^sha256=/i, '').trim().toLowerCase();
+    if (!cleanA || cleanA.length !== cleanB.length) return false;
+    try {
+      return crypto.timingSafeEqual(Buffer.from(cleanA, 'utf8'), Buffer.from(cleanB, 'utf8'));
+    } catch {
+      return false;
+    }
+  }
+
+  function formatDarajaTimestamp(d = new Date()): string {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  }
+
+  function buildEffectiveIntegrationStatus() {
+    const payCfg = getPaymentConfig();
+    const sprtCfg = getSportsConfig();
+    return {
+      paymentConfigured: payCfg.depositConfigured,
+      withdrawConfigured: payCfg.withdrawConfigured,
+      webhookConfigured: payCfg.webhookConfigured,
+      paymentBaseUrl: payCfg.baseUrl,
+      activeGateways: payCfg.activeGateways,
+      sportsKeyConfigured: Boolean(sprtCfg.apiKey),
+      sportsBaseUrl: sprtCfg.baseUrl,
+      envSportsFallback: Boolean((process.env.SPORTSCORE_API_KEY || '').trim()),
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Admin API Integrations Routes (4 Independent Payment Gateways & Sports API)
+  // -------------------------------------------------------------------------
+  app.get('/api/admin/firebase/status', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const health = await checkAdminDatabaseAccess();
+      res.json({
+        ok: true,
+        authProjectId: AUTH_FIREBASE_CONFIG.projectId,
+        authDatabaseId: AUTH_FIREBASE_CONFIG.firestoreDatabaseId,
+        ...health,
+      });
+    } catch (err) {
+      res.json({
+        ok: true,
+        authProjectId: AUTH_FIREBASE_CONFIG.projectId,
+        authDatabaseId: AUTH_FIREBASE_CONFIG.firestoreDatabaseId,
+        projectId: AUTH_FIREBASE_CONFIG.projectId,
+        primary: {
+          projectId: AUTH_FIREBASE_CONFIG.projectId,
+          databaseId: AUTH_FIREBASE_CONFIG.firestoreDatabaseId,
+          configured: true,
+          status: 'error',
+          message: err instanceof Error ? err.message.slice(0, 120) : 'Check failed',
+        },
+        secondary: {
+          projectId: FIREBASE_PROJECT_ID,
+          databaseId: FIREBASE_DATABASE_ID,
+          configured: true,
+          status: 'error',
+          message: 'Check failed',
+        },
+      });
+    }
+  });
+
+  // Strictly read-only diagnostic endpoint returning exact gRPC/HTTP error codes & latency
+  app.get('/api/admin/firebase/diagnose', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const report = await diagnoseFirestoreConnections();
+      res.json({
+        ok: true,
+        ...report,
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message.slice(0, 240) : 'Diagnostic probe failed.',
+      });
+    }
+  });
+
+  app.post('/api/admin/firebase/sync', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const [siteRes, intRes, health] = await Promise.all([
+        mirrorAdminDocSet('siteConfig', 'public', siteConfig as unknown as Record<string, unknown>),
+        mirrorAdminDocSet(
+          'adminIntegrations',
+          'config',
+          adminIntegrationsStore as unknown as Record<string, unknown>
+        ),
+        checkAdminDatabaseAccess(),
+      ]);
+      res.json({
+        ok: true,
+        siteConfigMirrored: siteRes.mirroredCount,
+        integrationsMirrored: intRes.mirroredCount,
+        authProjectId: AUTH_FIREBASE_CONFIG.projectId,
+        authDatabaseId: AUTH_FIREBASE_CONFIG.firestoreDatabaseId,
+        ...health,
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message.slice(0, 140) : 'Database sync failed.',
+      });
+    }
+  });
+
+  // Server-only Firebase Service Account JSON management (never sends private key to browsers)
+  app.get('/api/admin/firebase/service-account', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      serviceAccount: getServiceAccountStatus(),
+      secondaryServiceAccount: getSecondaryServiceAccountStatus(),
+    });
+  });
+
+  app.post('/api/admin/firebase/service-account', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const target: 'primary' | 'secondary' =
+        req.body?.target === 'secondary' ? 'secondary' : 'primary';
+      const rawJson = req.body?.serviceAccountJson;
+      const saved = await saveServiceAccountJson(rawJson, target);
+      if (!saved.ok) {
+        res.status(400).json({ ok: false, error: saved.error });
+        return;
+      }
+      const health = await checkAdminDatabaseAccess();
+      res.json({
+        ok: true,
+        ...health,
+        target,
+        serviceAccount: getServiceAccountStatus(),
+        secondaryServiceAccount: getSecondaryServiceAccountStatus(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message.slice(0, 140) : 'Failed to store service-account JSON.',
+      });
+    }
+  });
+
+  app.delete('/api/admin/firebase/service-account', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const target: 'primary' | 'secondary' =
+        req.query.target === 'secondary' || req.body?.target === 'secondary'
+          ? 'secondary'
+          : 'primary';
+      await deleteServiceAccountJson(target);
+      const health = await checkAdminDatabaseAccess();
+      res.json({
+        ok: true,
+        ...health,
+        target,
+        serviceAccount: getServiceAccountStatus(),
+        secondaryServiceAccount: getSecondaryServiceAccountStatus(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message.slice(0, 140) : 'Failed to remove service-account JSON.',
+      });
+    }
+  });
+
+  // Save/inspect all 8 Firebase environment & secret settings securely (server-only private/ folder)
+  app.get('/api/admin/firebase/env', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const pushCfg = await getPushConfig();
+    const env = getStoredFirebaseEnvStatus();
+    res.json({
+      ok: true,
+      env: {
+        ...env,
+        FIREBASE_VAPID_KEY: env.FIREBASE_VAPID_KEY || pushCfg.vapidPublicKey || '',
+        VITE_FIREBASE_VAPID_KEY: env.VITE_FIREBASE_VAPID_KEY || pushCfg.vapidPublicKey || '',
+      },
+      serviceAccount: getServiceAccountStatus(),
+      secondaryServiceAccount: getSecondaryServiceAccountStatus(),
+    });
+  });
+
+  app.post('/api/admin/firebase/env', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const strOrUndef = (k: string): string | undefined =>
+        typeof body[k] === 'string' ? (body[k] as string) : undefined;
+
+      // Save service account JSONs if provided (never echoed back to clients)
+      const saPrimaryRaw = strOrUndef('FIREBASE_SERVICE_ACCOUNT_JSON')?.trim();
+      if (saPrimaryRaw) {
+        const saRes = await saveServiceAccountJson(saPrimaryRaw, 'primary');
+        if (!saRes.ok) {
+          res.status(400).json({ ok: false, error: `FIREBASE_SERVICE_ACCOUNT_JSON: ${saRes.error}` });
+          return;
+        }
+      }
+      const saSecondaryRaw = strOrUndef('FIREBASE_SECONDARY_SERVICE_ACCOUNT_JSON')?.trim();
+      if (saSecondaryRaw) {
+        const saRes = await saveServiceAccountJson(saSecondaryRaw, 'secondary');
+        if (!saRes.ok) {
+          res.status(400).json({
+            ok: false,
+            error: `FIREBASE_SECONDARY_SERVICE_ACCOUNT_JSON: ${saRes.error}`,
+          });
+          return;
+        }
+      }
+
+      // Sync public VAPID key into push config if either key field was provided
+      const incomingViteVapid = strOrUndef('VITE_FIREBASE_VAPID_KEY');
+      const incomingVapid = strOrUndef('FIREBASE_VAPID_KEY');
+      const preferredVapid =
+        incomingVapid && incomingVapid.trim()
+          ? incomingVapid
+          : incomingViteVapid && incomingViteVapid.trim()
+          ? incomingViteVapid
+          : undefined;
+      if (preferredVapid !== undefined) {
+        const pushSaved = await savePushConfig({ vapidPublicKey: preferredVapid });
+        if (!pushSaved.ok) {
+          res.status(400).json({ ok: false, error: `VAPID key error: ${pushSaved.error}` });
+          return;
+        }
+        process.env.FIREBASE_VAPID_KEY = pushSaved.settings.vapidPublicKey;
+        process.env.VITE_FIREBASE_VAPID_KEY = pushSaved.settings.vapidPublicKey;
+      }
+
+      const savedEnv = await saveFirebaseEnvSettings({
+        FIREBASE_PROJECT_ID: strOrUndef('FIREBASE_PROJECT_ID'),
+        FIREBASE_DATABASE_ID: strOrUndef('FIREBASE_DATABASE_ID'),
+        FIREBASE_SECONDARY_PROJECT_ID: strOrUndef('FIREBASE_SECONDARY_PROJECT_ID'),
+        FIREBASE_SECONDARY_DATABASE_ID: strOrUndef('FIREBASE_SECONDARY_DATABASE_ID'),
+        FIREBASE_VAPID_KEY: preferredVapid !== undefined ? process.env.FIREBASE_VAPID_KEY : undefined,
+        VITE_FIREBASE_VAPID_KEY:
+          preferredVapid !== undefined ? process.env.VITE_FIREBASE_VAPID_KEY : undefined,
+      });
+      if (!savedEnv.ok) {
+        res.status(400).json({ ok: false, error: savedEnv.error });
+        return;
+      }
+
+      const health = await checkAdminDatabaseAccess();
+      res.json({
+        ok: true,
+        env: savedEnv.env,
+        ...health,
+        serviceAccount: getServiceAccountStatus(),
+        secondaryServiceAccount: getSecondaryServiceAccountStatus(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message.slice(0, 140) : 'Failed to save Firebase settings.',
+      });
+    }
+  });
+
+  // Admin payment ledger search, callback audit log & live provider verification
+  app.get('/api/admin/payments', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const statusFilter = String(req.query.status || 'all').trim().toLowerCase();
+    const unique = new Map<string, PaymentLedgerEntry>();
+    for (const entry of paymentLedger.values()) {
+      if (entry?.reference && !unique.has(entry.reference)) {
+        unique.set(entry.reference, entry);
+      }
+    }
+    const allEntries = Array.from(unique.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    let pending = 0;
+    let completed = 0;
+    let failed = 0;
+    let completedVolume = 0;
+    for (const e of allEntries) {
+      if (e.status === 'pending') pending += 1;
+      else if (e.status === 'completed') {
+        completed += 1;
+        if (e.type === 'deposit') completedVolume += Number(e.amount || 0);
+      } else if (e.status === 'failed') failed += 1;
+    }
+
+    const filtered = allEntries
+      .filter((e) => (statusFilter === 'all' ? true : e.status === statusFilter))
+      .filter((e) => {
+        if (!q) return true;
+        return (
+          e.reference.toLowerCase().includes(q) ||
+          (e.receiptNumber || '').toLowerCase().includes(q) ||
+          (e.providerRef || '').toLowerCase().includes(q) ||
+          (e.phone || '').toLowerCase().includes(q) ||
+          (e.uid || '').toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 120);
+
+    res.json({
+      ok: true,
+      summary: {
+        total: allEntries.length,
+        pending,
+        completed,
+        failed,
+        completedVolume: Number(completedVolume.toFixed(2)),
+      },
+      payments: filtered,
+    });
+  });
+
+  app.get('/api/admin/payments/callbacks', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, logs: paymentCallbackLogs.slice(0, 100) });
+  });
+
+  app.post('/api/admin/payments/:reference/verify', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ref = String(req.params.reference || '').trim();
+    const entry = paymentLedger.get(ref);
+    if (!entry) {
+      res.status(404).json({ ok: false, error: 'Transaction reference not found.' });
+      return;
+    }
+    if (entry.status !== 'pending') {
+      res.json({
+        ok: true,
+        status: entry.status,
+        receiptNumber: entry.receiptNumber,
+        resultDesc: entry.resultDesc || `Already marked ${entry.status}.`,
+        alreadyFinalized: true,
+      });
+      return;
+    }
+    const cfg = getGatewayRuntimeConfig(entry.provider);
+    if (entry.provider === 'sasapay') {
+      if (!cfg.apiKey || !cfg.secretKey) {
+        res.status(400).json({ ok: false, error: 'SasaPay Client ID / Secret are not configured.' });
+        return;
+      }
+      try {
+        const verified = await querySasaPayTransactionStatus(
+          cfg,
+          entry.providerRef || entry.reference,
+          entry.merchantCode || cfg.paybillCode || cfg.tillCode || cfg.merchantCode
+        );
+        if (verified.status === 'completed') {
+          if (
+            verified.amount !== undefined &&
+            Number.isFinite(verified.amount) &&
+            Math.abs(verified.amount - entry.amount) >= 0.01
+          ) {
+            entry.status = 'failed';
+            entry.resultDesc = 'SasaPay confirmed amount did not match the requested deposit amount.';
+          } else {
+            entry.status = 'completed';
+            entry.receiptNumber = verified.receiptNumber || entry.receiptNumber || entry.providerRef || entry.reference;
+            entry.resultDesc = verified.resultDesc || 'SasaPay payment confirmed via admin verification.';
+          }
+          entry.updatedAt = Date.now();
+          finalizePaymentLedgerEntry(entry);
+        } else if (verified.status === 'failed') {
+          entry.status = 'failed';
+          entry.resultDesc = verified.resultDesc || 'SasaPay payment failed or was cancelled.';
+          entry.updatedAt = Date.now();
+          finalizePaymentLedgerEntry(entry);
+        } else {
+          entry.resultDesc = verified.resultDesc || 'Still pending confirmation from SasaPay.';
+          entry.updatedAt = Date.now();
+          persistPaymentLedgerSync();
+        }
+        res.json({
+          ok: true,
+          status: entry.status,
+          receiptNumber: entry.receiptNumber,
+          resultDesc: entry.resultDesc,
+        });
+        return;
+      } catch (err) {
+        res.status(502).json({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Could not query SasaPay transaction status.',
+        });
+        return;
+      }
+    }
+    res.json({
+      ok: true,
+      status: entry.status,
+      receiptNumber: entry.receiptNumber,
+      resultDesc: entry.resultDesc || 'Automatic server-side verification supports SasaPay transactions.',
+    });
+  });
+
+  app.get('/api/admin/integrations', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const hasLocalKeys =
+      Boolean(adminIntegrationsStore.sports.apiKey) ||
+      Object.values(adminIntegrationsStore.payment.gateways).some(
+        (g) => Boolean(g.apiKey || g.secretKey)
+      );
+    if (!hasLocalKeys) {
+      const remote = await readAdminDoc<Partial<AdminIntegrationsStore>>(
+        'adminIntegrations',
+        'config'
+      ).catch(() => null);
+      if (remote?.payment?.gateways) {
+        const defs = defaultAdminIntegrations();
+        adminIntegrationsStore = {
+          payment: {
+            primaryProvider: remote.payment.primaryProvider || defs.payment.primaryProvider,
+            gateways: {
+              sasapay: sanitizeGatewayConfig('sasapay', remote.payment.gateways.sasapay || {}, defs.payment.gateways.sasapay),
+              paystack: sanitizeGatewayConfig('paystack', remote.payment.gateways.paystack || {}, defs.payment.gateways.paystack),
+              daraja: sanitizeGatewayConfig('daraja', remote.payment.gateways.daraja || {}, defs.payment.gateways.daraja),
+              custom: sanitizeGatewayConfig('custom', remote.payment.gateways.custom || {}, defs.payment.gateways.custom),
+            },
+          },
+          sports: remote.sports
+            ? {
+                provider: remote.sports.provider === 'custom' ? 'custom' : 'sportscore',
+                baseUrl: String(remote.sports.baseUrl || defs.sports.baseUrl),
+                apiKey: String(remote.sports.apiKey || ''),
+                apiKeyHeader: sanitizeHeaderName(remote.sports.apiKeyHeader, 'X-Api-Key'),
+                liveEndpoint: sanitizeApiPath(remote.sports.liveEndpoint, defs.sports.liveEndpoint),
+                fixturesEndpoint: sanitizeApiPath(remote.sports.fixturesEndpoint, defs.sports.fixturesEndpoint),
+              }
+            : adminIntegrationsStore.sports,
+          updatedAtIso: String(remote.updatedAtIso || new Date().toISOString()),
+        };
+        persistAdminIntegrationsSync();
+        clearSasaPayTokenCache();
+      }
+    }
+    res.json({
+      ok: true,
+      integrations: adminIntegrationsStore,
+      effectiveStatus: buildEffectiveIntegrationStatus(),
+    });
+  });
+
+  app.put('/api/admin/integrations', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawPayment = (body.payment || {}) as Record<string, unknown>;
+    const rawSports = (body.sports || {}) as Record<string, unknown>;
+
+    const defs = defaultAdminIntegrations();
+    const rawSportsBaseUrl = String(rawSports.baseUrl || '').trim();
+    const baseSportsCheck = rawSportsBaseUrl
+      ? validateUserProvidedApiBaseUrl(rawSportsBaseUrl)
+      : { ok: true as const, url: defs.sports.baseUrl };
+    if (!baseSportsCheck.ok) {
+      res.status(400).json({ ok: false, error: `Sports API: ${baseSportsCheck.error}` });
+      return;
+    }
+    const nextGateways: PaymentGatewaysMap = {
+      sasapay: adminIntegrationsStore.payment.gateways.sasapay,
+      paystack: adminIntegrationsStore.payment.gateways.paystack,
+      daraja: adminIntegrationsStore.payment.gateways.daraja,
+      custom: adminIntegrationsStore.payment.gateways.custom,
+    };
+
+    const incomingGateways = (rawPayment.gateways || {}) as Partial<
+      Record<PaymentProviderId, Partial<PaymentGatewayConfig>>
+    >;
+
+    for (const pid of ['sasapay', 'paystack', 'daraja', 'custom'] as PaymentProviderId[]) {
+      const incoming = incomingGateways[pid];
+      if (!incoming) continue;
+      if (incoming.baseUrl !== undefined) {
+        const check = validateUserProvidedApiBaseUrl(String(incoming.baseUrl || ''));
+        if (!check.ok) {
+          res.status(400).json({ ok: false, error: `${pid.toUpperCase()} Base URL: ${check.error}` });
+          return;
+        }
+      }
+      if (incoming.callbackUrl !== undefined && String(incoming.callbackUrl || '').trim()) {
+        const cbCheck = validateUserProvidedApiBaseUrl(String(incoming.callbackUrl || ''));
+        if (!cbCheck.ok) {
+          res.status(400).json({ ok: false, error: `${pid.toUpperCase()} Callback URL: ${cbCheck.error}` });
+          return;
+        }
+      }
+      if (incoming.ipnUrl !== undefined && String(incoming.ipnUrl || '').trim()) {
+        const ipnCheck = validateUserProvidedApiBaseUrl(String(incoming.ipnUrl || ''));
+        if (!ipnCheck.ok) {
+          res.status(400).json({ ok: false, error: `${pid.toUpperCase()} IPN URL: ${ipnCheck.error}` });
+          return;
+        }
+      }
+      nextGateways[pid] = sanitizeGatewayConfig(pid, incoming, nextGateways[pid]);
+    }
+
+    const reqPrimary = String(rawPayment.primaryProvider || adminIntegrationsStore.payment.primaryProvider || 'sasapay').toLowerCase();
+    const primaryProvider: PaymentProviderId =
+      reqPrimary === 'paystack' || reqPrimary === 'daraja' || reqPrimary === 'custom'
+        ? reqPrimary
+        : 'sasapay';
+
+    const nextSports: SportsApiIntegrationConfig = rawSports && Object.keys(rawSports).length > 0
+      ? {
+          provider: rawSports.provider === 'custom' ? 'custom' : 'sportscore',
+          baseUrl: baseSportsCheck.url || defs.sports.baseUrl,
+          apiKey:
+            rawSports.apiKey !== undefined
+              ? String(rawSports.apiKey || '').trim().slice(0, 500)
+              : adminIntegrationsStore.sports.apiKey,
+          apiKeyHeader: sanitizeHeaderName(rawSports.apiKeyHeader, 'X-Api-Key'),
+          liveEndpoint: sanitizeApiPath(rawSports.liveEndpoint, '/api/v1/{sport}/live'),
+          fixturesEndpoint: sanitizeApiPath(
+            rawSports.fixturesEndpoint,
+            '/api/v1/fixtures?sport={sport}&date={date}'
+          ),
+        }
+      : adminIntegrationsStore.sports;
+
+    adminIntegrationsStore = {
+      payment: {
+        primaryProvider,
+        gateways: nextGateways,
+      },
+      sports: nextSports,
+      updatedAtIso: new Date().toISOString(),
+    };
+    persistAdminIntegrationsSync();
+    clearSasaPayTokenCache();
+
+    // Clear sportsbook and jackpot caches so updated Sports API config applies immediately
+    for (const k of Array.from(cache.keys())) {
+      if (k.startsWith('sportscore_') || k.startsWith('jackpot_pools_')) {
+        cache.delete(k);
+      }
+    }
+    lastFinishedSyncAt = 0;
+    broadcastRealtimeEvent('paymentConfig', { updatedAtIso: adminIntegrationsStore.updatedAtIso });
+
+    res.json({
+      ok: true,
+      integrations: adminIntegrationsStore,
+      effectiveStatus: buildEffectiveIntegrationStatus(),
+    });
+  });
+
+  app.post('/api/admin/integrations/test-sports', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    const raw = (req.body || {}) as Record<string, unknown>;
+    const current = getSportsConfig();
+    const baseCheck = validateUserProvidedApiBaseUrl(String(raw.baseUrl || current.baseUrl));
+    if (!baseCheck.ok) {
+      res.status(400).json({ ok: false, error: baseCheck.error });
+      return;
+    }
+    const baseUrl = baseCheck.url || current.baseUrl;
+    const apiKey =
+      typeof raw.apiKey === 'string' && raw.apiKey.trim() ? raw.apiKey.trim().slice(0, 500) : current.apiKey;
+    const apiKeyHeader = sanitizeHeaderName(raw.apiKeyHeader, current.apiKeyHeader);
+    const fixturesEndpoint = sanitizeApiPath(raw.fixturesEndpoint, current.fixturesEndpoint);
+    const targetPath = resolveSportsEndpointPath(fixturesEndpoint, 'football', getNairobiDateISO(0));
+
+    try {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (apiKey) {
+        if (apiKeyHeader.toLowerCase() === 'authorization' && !apiKey.toLowerCase().startsWith('bearer ')) {
+          headers[apiKeyHeader] = `Bearer ${apiKey}`;
+        } else {
+          headers[apiKeyHeader] = apiKey;
+        }
+      }
+      const response = await fetch(`${baseUrl}${targetPath}`, {
+        headers,
+        signal: AbortSignal.timeout(9000),
+      });
+      if (!response.ok) {
+        res.status(502).json({
+          ok: false,
+          error: `Sports API returned HTTP ${response.status} from ${baseUrl}.`,
+        });
+        return;
+      }
+      const json = (await response.json()) as
+        | unknown[]
+        | { matches?: unknown[]; response?: unknown[]; data?: unknown[] };
+      const count = Array.isArray(json)
+        ? json.length
+        : Array.isArray(json?.matches)
+        ? json.matches.length
+        : Array.isArray(json?.response)
+        ? json.response.length
+        : Array.isArray(json?.data)
+        ? json.data.length
+        : 0;
+      res.json({
+        ok: true,
+        message: `Connected to ${baseUrl} · ${count} football fixture(s) returned today.`,
+        count,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? `Connection failed: ${err.message}` : 'Sports API test failed.',
+      });
+    }
+  });
+
+  // Cached public outbound IP detection (used for payment provider IP whitelisting such as SasaPay)
+  let cachedOutboundIp: { ip: string; checkedAt: number; source: string } | null = null;
+  const OUTBOUND_IP_TTL_MS = 5 * 60 * 1000;
+  const isValidPublicIpLiteral = (value: string): boolean => {
+    const clean = value.trim();
+    if (!clean || clean.length > 64) return false;
+    // IPv4 check
+    const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(clean);
+    if (ipv4Match) {
+      return ipv4Match.slice(1).every((part) => {
+        const n = Number(part);
+        return Number.isInteger(n) && n >= 0 && n <= 255;
+      });
+    }
+    // IPv6 check (hex groups and colons)
+    if (clean.includes(':') && /^[0-9a-fA-F:]+$/.test(clean)) {
+      return true;
+    }
+    return false;
+  };
+
+  async function detectServerOutboundIp(forceRefresh = false): Promise<{
+    ip: string;
+    source: string;
+    checkedAtIso: string;
+  }> {
+    if (!forceRefresh && cachedOutboundIp && Date.now() - cachedOutboundIp.checkedAt < OUTBOUND_IP_TTL_MS) {
+      return {
+        ip: cachedOutboundIp.ip,
+        source: cachedOutboundIp.source,
+        checkedAtIso: new Date(cachedOutboundIp.checkedAt).toISOString(),
+      };
+    }
+
+    const probes: Array<{ name: string; url: string; parse: (text: string) => string }> = [
+      {
+        name: 'ipify',
+        url: 'https://api.ipify.org?format=json',
+        parse: (t) => String((JSON.parse(t) as { ip?: string })?.ip || '').trim(),
+      },
+      {
+        name: 'checkip',
+        url: 'https://checkip.amazonaws.com/',
+        parse: (t) => t.trim(),
+      },
+      {
+        name: 'ifconfig',
+        url: 'https://ifconfig.me/ip',
+        parse: (t) => t.trim(),
+      },
+    ];
+
+    for (const probe of probes) {
+      try {
+        const r = await fetch(probe.url, {
+          headers: { Accept: 'application/json, text/plain' },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!r.ok) continue;
+        const text = await r.text();
+        const candidate = probe.parse(text);
+        if (isValidPublicIpLiteral(candidate)) {
+          cachedOutboundIp = { ip: candidate, checkedAt: Date.now(), source: probe.name };
+          return {
+            ip: candidate,
+            source: probe.name,
+            checkedAtIso: new Date(cachedOutboundIp.checkedAt).toISOString(),
+          };
+        }
+      } catch {
+        // Try next IP probe
+      }
+    }
+
+    return {
+      ip: cachedOutboundIp?.ip || '',
+      source: cachedOutboundIp?.source || 'unavailable',
+      checkedAtIso: new Date().toISOString(),
+    };
+  }
+
+  app.get('/api/admin/integrations/outbound-ip', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const force = req.query.refresh === '1' || req.query.refresh === 'true';
+    const result = await detectServerOutboundIp(force);
+    res.json({
+      ok: Boolean(result.ip),
+      ip: result.ip,
+      source: result.source,
+      checkedAtIso: result.checkedAtIso,
+      ...(result.ip ? {} : { error: 'Could not detect outbound server IP right now. Retry in a moment.' }),
+    });
+  });
+
+  app.post('/api/admin/integrations/test-payment', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    const raw = (req.body || {}) as Partial<PaymentGatewayConfig>;
+    const providerRaw = String(raw.provider || 'sasapay').toLowerCase();
+    const provider: PaymentProviderId =
+      providerRaw === 'paystack' || providerRaw === 'daraja' || providerRaw === 'custom'
+        ? providerRaw
+        : 'sasapay';
+    const current = getGatewayRuntimeConfig(provider);
+    const merged = sanitizeGatewayConfig(provider, raw, current);
+
+    const baseCheck = validateUserProvidedApiBaseUrl(String(raw.baseUrl || merged.baseUrl));
+    if (!baseCheck.ok) {
+      res.status(400).json({ ok: false, error: baseCheck.error });
+      return;
+    }
+    const baseUrl = provider === 'sasapay' ? merged.baseUrl : baseCheck.url || merged.baseUrl;
+    const apiKey = merged.apiKey;
+    const secretKey = merged.secretKey;
+    const authKey = secretKey || apiKey;
+
+    if (!apiKey && !secretKey) {
+      res.status(400).json({
+        ok: false,
+        error: `Enter ${merged.label} credentials first before testing.`,
+      });
+      return;
+    }
+
+    try {
+      if (provider === 'sasapay') {
+        const effectiveCode =
+          merged.merchantCode || merged.paybillCode || merged.tillCode || '';
+        if (!apiKey || !secretKey || !effectiveCode) {
+          res.status(400).json({
+            ok: false,
+            error: 'Enter SasaPay Client ID, Client Secret, and a Paybill or Till Merchant Code.',
+          });
+          return;
+        }
+        clearSasaPayTokenCache();
+        const primaryAttempt = await requestSasaPayToken(baseUrl, apiKey, secretKey);
+        if (primaryAttempt.ok) {
+          res.json({
+            ok: true,
+            message: `SasaPay (${merged.environment}) authenticated cleanly for Merchant ${effectiveCode}. No customer charge was made.`,
+          });
+          return;
+        }
+
+        // If 401/403 occurs on a standard sasapay.app host, probe the alternate environment automatically
+        const isStandardHost = baseUrl.includes('sasapay.app');
+        if ((primaryAttempt.status === 401 || primaryAttempt.status === 403 || primaryAttempt.status === 400) && isStandardHost) {
+          const altEnv: 'sandbox' | 'production' =
+            merged.environment === 'production' ? 'sandbox' : 'production';
+          const altBase =
+            altEnv === 'production'
+              ? 'https://api.sasapay.app/api/v1'
+              : 'https://sandbox.sasapay.app/api/v1';
+          const altAttempt = await requestSasaPayToken(altBase, apiKey, secretKey);
+          if (altAttempt.ok) {
+            res.json({
+              ok: true,
+              detectedEnvironment: altEnv,
+              detectedBaseUrl: altBase,
+              message: `Keys authenticated in ${altEnv.toUpperCase()} mode! Auto-aligned Environment & Base URL to ${altBase} — click Save All API Settings to store.`,
+            });
+            return;
+          }
+          const egress = await detectServerOutboundIp();
+          const ipHint = egress.ip
+            ? ` Server outbound IP to whitelist: ${egress.ip}.`
+            : ' Check your server outbound IP and ensure it is whitelisted in the SasaPay Developer Portal.';
+          res.status(502).json({
+            ok: false,
+            outboundIp: egress.ip || undefined,
+            error: `SasaPay rejected Client ID/Secret on both Sandbox and Production (${primaryAttempt.errorMessage}). Re-copy the Client ID and Client Secret directly from your SasaPay Developer Portal.${ipHint}`,
+          });
+          return;
+        }
+
+        const fallbackEgress =
+          primaryAttempt.status === 401 || primaryAttempt.status === 403
+            ? await detectServerOutboundIp()
+            : null;
+        res.status(primaryAttempt.status === 503 ? 503 : 502).json({
+          ok: false,
+          ...(fallbackEgress?.ip ? { outboundIp: fallbackEgress.ip } : {}),
+          error: fallbackEgress?.ip
+            ? `${primaryAttempt.errorMessage} Server outbound IP to whitelist: ${fallbackEgress.ip}.`
+            : primaryAttempt.errorMessage,
+        });
+        return;
+      }
+
+      if (provider === 'paystack') {
+        if (!secretKey) {
+          res.status(400).json({ ok: false, error: 'Enter Paystack Secret Key (sk_test_... or sk_live_...).' });
+          return;
+        }
+        const probeRes = await fetch(`${baseUrl}/balance`, {
+          headers: { Authorization: `Bearer ${secretKey}`, Accept: 'application/json' },
+          signal: AbortSignal.timeout(10000),
+        });
+        const probeJson = (await probeRes.json().catch(() => ({}))) as {
+          status?: boolean;
+          message?: string;
+        };
+        if (!probeRes.ok || probeJson.status === false) {
+          res.status(502).json({
+            ok: false,
+            error: probeJson.message || `Paystack authentication failed (HTTP ${probeRes.status}).`,
+          });
+          return;
+        }
+        res.json({
+          ok: true,
+          message: `Paystack (${merged.environment}) authenticated cleanly. Ready for Money In & Money Out.`,
+        });
+        return;
+      }
+
+      if (provider === 'daraja') {
+        if (!apiKey || !secretKey || !merged.shortcode || !merged.passkey) {
+          res.status(400).json({ ok: false, error: 'Enter Daraja Consumer Key, Consumer Secret, Business Shortcode, and Passkey.' });
+          return;
+        }
+        const authRes = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
+          headers: { Authorization: `Basic ${Buffer.from(`${apiKey}:${secretKey}`).toString('base64')}` },
+          signal: AbortSignal.timeout(10000),
+        });
+        const authJson = (await authRes.json().catch(() => ({}))) as { access_token?: string };
+        if (!authRes.ok || !authJson.access_token) {
+          res.status(502).json({ ok: false, error: `Daraja authentication failed (HTTP ${authRes.status}).` });
+          return;
+        }
+        res.json({ ok: true, message: `M-Pesa Daraja (${merged.environment}) authenticated successfully.` });
+        return;
+      }
+
+      const quotePath = merged.quotePath || '/';
+      const response = await fetch(`${baseUrl}${quotePath}`, {
+        headers: { Authorization: `Bearer ${authKey}`, 'X-Api-Key': apiKey, Accept: 'application/json' },
+        signal: AbortSignal.timeout(9000),
+      });
+      if (!response.ok) {
+        const errBody = (await response.json().catch(() => ({}))) as { error?: string; message?: string };
+        res.status(502).json({
+          ok: false,
+          error: errBody.error || errBody.message || `Gateway responded with HTTP ${response.status}.`,
+        });
+        return;
+      }
+      res.json({ ok: true, message: `Connected cleanly to ${merged.label} at ${baseUrl}.` });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Payment gateway test failed.',
+      });
+    }
+  });
+
+  function resolveSasaPayApiV1Base(baseUrl: string): string {
+    const clean = baseUrl.trim().replace(/\/+$/, '');
+    return clean.endsWith('/api/v1') ? clean : `${clean.replace(/\/api\/v1\/?$/, '')}/api/v1`;
+  }
+
+  const sasaPayTokenCache = new Map<string, { token: string; expiresAt: number }>();
+
+  function clearSasaPayTokenCache() {
+    sasaPayTokenCache.clear();
+  }
+
+  function makeSasaPayCacheKey(v1Base: string, clientId: string, clientSecret: string): string {
+    const secretDigest = crypto.createHash('sha256').update(clientSecret).digest('hex').slice(0, 16);
+    return `${v1Base}::${clientId}::${secretDigest}`;
+  }
+
+  async function requestSasaPayToken(
+    baseUrl: string,
+    clientId: string,
+    clientSecret: string
+  ): Promise<{ ok: true; token: string; expiresInSec: number } | { ok: false; status: number; errorMessage: string }> {
+    const cleanId = sanitizeGatewayCredential(clientId);
+    const cleanSecret = sanitizeGatewayCredential(clientSecret);
+    const v1Base = resolveSasaPayApiV1Base(baseUrl);
+    const authUrl = `${v1Base}/auth/token/?grant_type=client_credentials`;
+    const basic = Buffer.from(`${cleanId}:${cleanSecret}`).toString('base64');
+
+    try {
+      const response = await fetch(authUrl, {
+        method: 'GET',
+        headers: { Authorization: `Basic ${basic}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(12000),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        access_token?: string;
+        accessToken?: string;
+        token?: string;
+        expires_in?: number | string;
+        detail?: string;
+        message?: string;
+        errorMessage?: string;
+      };
+      const token = data.access_token || data.accessToken || data.token;
+      if (response.ok && token) {
+        const expSec = Number(data.expires_in);
+        const expiresInSec = Number.isFinite(expSec) && expSec > 120 ? expSec : 3300;
+        sasaPayTokenCache.set(makeSasaPayCacheKey(v1Base, cleanId, cleanSecret), {
+          token,
+          expiresAt: Date.now() + Math.max(60, expiresInSec - 60) * 1000,
+        });
+        return { ok: true, token, expiresInSec };
+      }
+      const msg = data.detail || data.message || data.errorMessage || `HTTP ${response.status}`;
+      if (response.status === 503 || response.status === 502 || response.status === 504) {
+        return {
+          ok: false,
+          status: 503,
+          errorMessage: `SasaPay service unavailable (HTTP ${response.status} at ${v1Base}). Verify Production host, outbound HTTPS connectivity, or confirm C2B activation with SasaPay.`,
+        };
+      }
+      if (response.status === 401 || response.status === 403) {
+        return {
+          ok: false,
+          status: response.status,
+          errorMessage: `SasaPay rejected Client ID/Secret (${msg}). Verify keys match your selected Sandbox/Production mode.`,
+        };
+      }
+      return {
+        ok: false,
+        status: response.status || 502,
+        errorMessage: `SasaPay authentication failed (${msg}).`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 502,
+        errorMessage: err instanceof Error ? `SasaPay network error: ${err.message}` : 'SasaPay authentication timed out.',
+      };
+    }
+  }
+
+  async function getSasaPayToken(
+    baseUrl: string,
+    clientId: string,
+    clientSecret: string,
+    forceRefresh = false
+  ): Promise<string> {
+    const cleanId = sanitizeGatewayCredential(clientId);
+    const cleanSecret = sanitizeGatewayCredential(clientSecret);
+    const v1Base = resolveSasaPayApiV1Base(baseUrl);
+    const key = makeSasaPayCacheKey(v1Base, cleanId, cleanSecret);
+    if (!forceRefresh) {
+      const cached = sasaPayTokenCache.get(key);
+      if (cached && cached.expiresAt > Date.now() + 15_000) {
+        return cached.token;
+      }
+    } else {
+      sasaPayTokenCache.delete(key);
+    }
+    const result = await requestSasaPayToken(v1Base, cleanId, cleanSecret);
+    if (!result.ok) {
+      throw new Error(result.errorMessage);
+    }
+    return result.token;
+  }
+
+  async function getOAuthClientToken(baseUrl: string, clientId: string, clientSecret: string, label: string): Promise<string> {
+    const cleanRoot = baseUrl.replace(/\/api\/v1\/?$/, '');
+    const authUrl = `${cleanRoot}/oauth/v1/generate?grant_type=client_credentials`;
+    const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+    const response = await fetch(authUrl, {
+      method: 'GET',
+      headers: { Authorization: `Basic ${basic}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(12000),
+    });
+    const data = (await response.json().catch(() => ({}))) as { access_token?: string; accessToken?: string; token?: string; detail?: string; errorMessage?: string };
+    const token = data.access_token || data.accessToken || data.token;
+    if (!response.ok || !token) {
+      throw new Error(data.detail || data.errorMessage || `${label} authentication failed (HTTP ${response.status}).`);
+    }
+    return token;
+  }
+
+  // -------------------------------------------------------------------------
+  // Admin Deposit Accounts (All Countries) + Manual Deposit Submissions
+  // -------------------------------------------------------------------------
+  let depositAccountsSyncInFlight: Promise<void> | null = null;
+
+  async function syncDepositAccountsFromFirestore(_force = true): Promise<void> {
+    if (depositAccountsSyncInFlight) return depositAccountsSyncInFlight;
+    depositAccountsSyncInFlight = (async () => {
+      try {
+        const docs = await runFirestoreActiveQuery('depositAccounts', 100);
+        if (!docs) return;
+        const activeDocs: ServerDepositAccount[] = [];
+        for (const d of docs) {
+          const id = typeof d.id === 'string' ? d.id.trim() : '';
+          const providerLabel = typeof d.providerLabel === 'string' ? d.providerLabel.trim() : '';
+          const accountName = typeof d.accountName === 'string' ? d.accountName.trim() : '';
+          const accountNumber = typeof d.accountNumber === 'string' ? d.accountNumber.trim() : '';
+          if (!id || !providerLabel || !accountName || !accountNumber) continue;
+          const mRaw = String(d.methodType || 'mobile_money');
+          const methodType: ServerDepositAccount['methodType'] =
+            mRaw === 'bank' || mRaw === 'paybill' || mRaw === 'till' || mRaw === 'crypto' || mRaw === 'other'
+              ? mRaw
+              : 'mobile_money';
+          activeDocs.push({
+            id,
+            countryCode: String(d.countryCode || 'KE').toUpperCase().slice(0, 8),
+            countryName: String(d.countryName || 'Kenya').slice(0, 80),
+            currency: String(d.currency || 'KES').toUpperCase().slice(0, 10),
+            methodType,
+            providerLabel,
+            accountName,
+            accountNumber,
+            bankOrNetwork: String(d.bankOrNetwork || providerLabel).slice(0, 100),
+            instructions: String(d.instructions || '').slice(0, 600),
+            minAmount: Math.max(1, Number(d.minAmount) || 50),
+            maxAmount: Math.max(50, Number(d.maxAmount) || 250000),
+            active: d.active !== false,
+            createdAtIso: String(d.createdAtIso || new Date().toISOString()),
+            updatedAtIso: String(d.updatedAtIso || new Date().toISOString()),
+          });
+        }
+        const byId = new Map<string, ServerDepositAccount>();
+        for (const inactiveLocal of depositAccountsStore.filter((a) => !a.active)) {
+          byId.set(inactiveLocal.id, inactiveLocal);
+        }
+        for (const remoteAcc of activeDocs) {
+          byId.set(remoteAcc.id, remoteAcc);
+        }
+        const merged = Array.from(byId.values()).sort((a, b) =>
+          (b.updatedAtIso || '').localeCompare(a.updatedAtIso || '')
+        );
+        depositAccountsStore = merged.slice(0, 120);
+        persistDepositAccountsSync();
+      } catch {
+        // Keep local store when offline
+      } finally {
+        depositAccountsSyncInFlight = null;
+      }
+    })();
+    return depositAccountsSyncInFlight;
+  }
+
+  app.get('/api/deposit-accounts', async (req, res) => {
+    await syncDepositAccountsFromFirestore(true).catch(() => {});
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    const requestedCountry = String(req.query.country || '').trim().toUpperCase();
+    const active = depositAccountsStore.filter((acc) => acc.active);
+    const sorted = requestedCountry
+      ? [...active].sort((a, b) => {
+          const aScore = a.countryCode === requestedCountry ? 0 : a.countryCode === 'GLOBAL' ? 1 : 2;
+          const bScore = b.countryCode === requestedCountry ? 0 : b.countryCode === 'GLOBAL' ? 1 : 2;
+          return aScore - bScore;
+        })
+      : active;
+    res.json({ ok: true, accounts: sorted });
+  });
+
+  app.get('/api/admin/deposit-accounts', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    await syncDepositAccountsFromFirestore().catch(() => {});
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.json({
+      ok: true,
+      accounts: depositAccountsStore,
+      requests: manualDepositsStore,
+    });
+  });
+
+  app.post('/api/admin/deposit-accounts', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const countryCode = String(body.countryCode || 'KE').trim().toUpperCase().slice(0, 8) || 'KE';
+    const countryName = String(body.countryName || countryCode).trim().slice(0, 60) || countryCode;
+    const currency = String(body.currency || 'KES').trim().toUpperCase().slice(0, 8) || 'KES';
+    const methodRaw = String(body.methodType || 'mobile_money').trim().toLowerCase();
+    const methodType: ServerDepositAccount['methodType'] =
+      methodRaw === 'bank' || methodRaw === 'paybill' || methodRaw === 'till' || methodRaw === 'crypto' || methodRaw === 'other'
+        ? methodRaw
+        : 'mobile_money';
+    const providerLabel = String(body.providerLabel || '').trim().slice(0, 80);
+    const accountName = String(body.accountName || '').trim().slice(0, 100);
+    const accountNumber = String(body.accountNumber || '').trim().slice(0, 120);
+    const bankOrNetwork = String(body.bankOrNetwork || '').trim().slice(0, 80);
+    const instructions = String(body.instructions || '').trim().slice(0, 400);
+    const minAmount = Math.max(1, Math.round(Number(body.minAmount) || 50));
+    const maxAmount = Math.max(minAmount, Math.min(50_000_000, Math.round(Number(body.maxAmount) || 250000)));
+    const active = body.active !== undefined ? Boolean(body.active) : true;
+
+    if (!providerLabel || !accountName || !accountNumber) {
+      res.status(400).json({
+        ok: false,
+        error: 'Provide Provider Label, Account Holder Name, and Account / Till / Wallet Number.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const account: ServerDepositAccount = {
+      id: `depacc_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+      countryCode,
+      countryName,
+      currency,
+      methodType,
+      providerLabel,
+      accountName,
+      accountNumber,
+      bankOrNetwork: bankOrNetwork || providerLabel,
+      instructions,
+      minAmount,
+      maxAmount,
+      active,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    };
+    depositAccountsStore = [account, ...depositAccountsStore].slice(0, 120);
+    persistDepositAccountsSync();
+    broadcastRealtimeEvent('depositAccounts', { updatedAtIso: nowIso });
+    res.json({ ok: true, account, accounts: depositAccountsStore });
+  });
+
+  app.patch('/api/admin/deposit-accounts/:id', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const idx = depositAccountsStore.findIndex((a) => a.id === id);
+    if (idx === -1) {
+      res.status(404).json({ ok: false, error: 'Deposit account not found.' });
+      return;
+    }
+    const existing = depositAccountsStore[idx];
+    const body = (req.body || {}) as Record<string, unknown>;
+    const updated: ServerDepositAccount = {
+      ...existing,
+      ...(body.active !== undefined ? { active: Boolean(body.active) } : {}),
+      ...(body.providerLabel !== undefined ? { providerLabel: String(body.providerLabel).trim().slice(0, 80) } : {}),
+      ...(body.accountName !== undefined ? { accountName: String(body.accountName).trim().slice(0, 100) } : {}),
+      ...(body.accountNumber !== undefined ? { accountNumber: String(body.accountNumber).trim().slice(0, 120) } : {}),
+      ...(body.instructions !== undefined ? { instructions: String(body.instructions).trim().slice(0, 400) } : {}),
+      ...(body.minAmount !== undefined ? { minAmount: Math.max(1, Math.round(Number(body.minAmount) || existing.minAmount)) } : {}),
+      ...(body.maxAmount !== undefined ? { maxAmount: Math.max(10, Math.round(Number(body.maxAmount) || existing.maxAmount)) } : {}),
+      updatedAtIso: new Date().toISOString(),
+    };
+    depositAccountsStore[idx] = updated;
+    persistDepositAccountsSync();
+    broadcastRealtimeEvent('depositAccounts', { updatedAtIso: updated.updatedAtIso });
+    res.json({ ok: true, account: updated, accounts: depositAccountsStore });
+  });
+
+  app.delete('/api/admin/deposit-accounts/:id', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const before = depositAccountsStore.length;
+    depositAccountsStore = depositAccountsStore.filter((a) => a.id !== id);
+    if (depositAccountsStore.length === before) {
+      res.status(404).json({ ok: false, error: 'Deposit account not found.' });
+      return;
+    }
+    persistDepositAccountsSync();
+    broadcastRealtimeEvent('depositAccounts', { updatedAtIso: new Date().toISOString() });
+    res.json({ ok: true, accounts: depositAccountsStore });
+  });
+
+  app.post('/api/deposits/manual', requireFirebaseAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const accountId = String(body.accountId || '').trim();
+    const amount = Number(body.amount);
+    const referenceCode = String(body.referenceCode || '').trim().slice(0, 80);
+    const senderPhoneOrName = String(body.senderPhoneOrName || '').trim().slice(0, 100);
+    const rawPhone = String(body.phone || senderPhoneOrName || '').trim();
+    let account = depositAccountsStore.find((a) => a.id === accountId && a.active);
+    if (!account) {
+      await syncDepositAccountsFromFirestore(true).catch(() => {});
+      account = depositAccountsStore.find((a) => a.id === accountId && a.active);
+    }
+    if (!account) {
+      res.status(404).json({ ok: false, error: 'Selected deposit account is no longer active.' });
+      return;
+    }
+    if (!Number.isFinite(amount) || amount < account.minAmount || amount > account.maxAmount) {
+      res.status(400).json({
+        ok: false,
+        error: `Amount must be between ${account.currency} ${account.minAmount.toLocaleString()} and ${account.maxAmount.toLocaleString()}.`,
+      });
+      return;
+    }
+    if (!referenceCode || referenceCode.length < 3) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter the payment transaction code / reference you received after sending funds.',
+      });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const requestRecord: ServerManualDepositRequest = {
+      id: `mdep_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+      userId: authUser.uid,
+      userEmail: authUser.email,
+      userPhone: rawPhone.slice(0, 32),
+      accountId: account.id,
+      accountLabel: `${account.providerLabel} (${account.accountNumber})`,
+      countryCode: account.countryCode,
+      currency: account.currency,
+      amount: Number(amount.toFixed(2)),
+      referenceCode,
+      senderPhoneOrName: senderPhoneOrName || rawPhone || 'Player transfer',
+      status: 'pending',
+      creditedToWallet: false,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+    };
+    manualDepositsStore = [requestRecord, ...manualDepositsStore].slice(0, 500);
+    persistManualDepositsSync();
+    res.json({
+      ok: true,
+      request: requestRecord,
+      message: `Deposit reference ${referenceCode} submitted to ${account.providerLabel}. Admin verification credits your wallet immediately upon approval.`,
+    });
+  });
+
+  app.get('/api/deposits/manual/my', requireFirebaseAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const mine = manualDepositsStore.filter((r) => r.userId === authUser.uid).slice(0, 30);
+    res.json({ ok: true, requests: mine });
+  });
+
+  app.post('/api/deposits/manual/mark-credited', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const id = String(req.body?.id || '').trim();
+    const item = manualDepositsStore.find((r) => r.id === id && r.userId === authUser.uid && r.status === 'approved');
+    if (!item) {
+      res.status(404).json({ ok: false, error: 'Approved manual deposit not found.' });
+      return;
+    }
+    item.creditedToWallet = true;
+    item.updatedAtIso = new Date().toISOString();
+    persistManualDepositsSync();
+    res.json({ ok: true, request: item });
+  });
+
+  app.post('/api/admin/manual-deposits/:id/resolve', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const status = req.body?.status === 'approved' ? 'approved' : req.body?.status === 'rejected' ? 'rejected' : null;
+    if (!status) {
+      res.status(400).json({ ok: false, error: 'Status must be approved or rejected.' });
+      return;
+    }
+    const item = manualDepositsStore.find((r) => r.id === id);
+    if (!item) {
+      res.status(404).json({ ok: false, error: 'Manual deposit request not found.' });
+      return;
+    }
+    item.status = status;
+    item.adminNote = String(req.body?.adminNote || '').trim().slice(0, 160);
+    item.updatedAtIso = new Date().toISOString();
+    persistManualDepositsSync();
+    if (status === 'approved' && !item.creditedToWallet && item.userId) {
+      applyServerWalletChange({
+        uid: item.userId,
+        delta: item.amount,
+        kind: 'real',
+        label: `Approved Manual Deposit (${item.referenceCode})`,
+        opId: `mdep_${item.id}`,
+        status: 'synced',
+        isDeposit: true,
+        paymentRef: `mdep_${item.id}`,
+      });
+    }
+    res.json({ ok: true, request: item, requests: manualDepositsStore });
+  });
+
+  function inferSnapCollectionNetwork(phoneDigits: string, countryCode: string, explicit?: string): string {
+    const cleanExp = String(explicit || '').trim().toLowerCase();
+    if (cleanExp === 'mpesa_ke' || cleanExp === 'airtel_ke' || cleanExp === 'mtn_ug' || cleanExp === 'airtel_ug') {
+      return cleanExp;
+    }
+    if (countryCode === 'UG' || phoneDigits.startsWith('256')) {
+      if (/^256(70|74|75|20)/.test(phoneDigits)) return 'airtel_ug';
+      return 'mtn_ug';
+    }
+    if (/^254(73|78|75[0-6]|10)/.test(phoneDigits)) return 'airtel_ke';
+    return 'mpesa_ke';
+  }
+
+  // AI-assisted real API settings lookup for the Custom Payment Gateway tab (powered by Google Search grounding)
+  app.post('/api/admin/integrations/ai-detect', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    const queryText = String(req.body?.query || '').trim().slice(0, 300);
+    if (!queryText) {
+      res.status(400).json({ ok: false, error: 'Enter a payment provider name or official API documentation URL.' });
+      return;
+    }
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({ ok: false, error: 'AI lookup service is not configured on this server yet.' });
+      return;
+    }
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const prompt = [
+        `Research the official REST API documentation for the payment provider or URL: "${queryText}".`,
+        'Return ONLY a single valid JSON object (no markdown fences, no extra prose) with these exact keys:',
+        '{',
+        '  "label": "Official provider display name",',
+        '  "baseUrl": "Official production HTTPS API base URL (must start with https://)",',
+        '  "authType": "Short auth description e.g. Bearer Secret Key, OAuth2 Client Credentials, Basic Auth",',
+        '  "depositPath": "Collection/charge/STK push endpoint path starting with /",',
+        '  "withdrawPath": "Payout/disbursement/B2C endpoint path starting with /",',
+        '  "quotePath": "Balance/fee/status query path starting with / or empty string",',
+        '  "webhookHint": "Signature header and verification method e.g. HMAC-SHA256 header name",',
+        '  "docsUrl": "Official developer documentation HTTPS URL",',
+        '  "notes": "One concise sentence about supported currencies/regions or setup tip"',
+        '}',
+      ].join('\n');
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+
+      const rawText = String(interaction.output_text || '').trim();
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      const parsed = jsonMatch
+        ? (JSON.parse(jsonMatch[0]) as Record<string, unknown>)
+        : {};
+
+      const baseCheck = validateUserProvidedApiBaseUrl(String(parsed.baseUrl || ''));
+      const docsCheck = validateUserProvidedApiBaseUrl(String(parsed.docsUrl || ''));
+
+      const sources: Array<{ title: string; url: string }> = [];
+      const seenUrls = new Set<string>();
+      const steps = (interaction as unknown as { steps?: Array<{ content?: Array<{ annotations?: Array<{ type?: string; url?: string; title?: string }> }> }> }).steps;
+      if (Array.isArray(steps)) {
+        for (const step of steps) {
+          for (const part of step.content || []) {
+            for (const ann of part.annotations || []) {
+              if (ann.type === 'url_citation' && ann.url && !seenUrls.has(ann.url)) {
+                seenUrls.add(ann.url);
+                sources.push({ title: String(ann.title || ann.url).slice(0, 80), url: ann.url });
+              }
+            }
+          }
+        }
+      }
+
+      res.json({
+        ok: true,
+        settings: {
+          label: String(parsed.label || queryText).trim().slice(0, 40),
+          baseUrl: baseCheck.ok ? baseCheck.url : '',
+          authType: String(parsed.authType || 'Bearer API Key').trim().slice(0, 80),
+          depositPath: sanitizeApiPath(parsed.depositPath, '/charges'),
+          withdrawPath: sanitizeApiPath(parsed.withdrawPath, '/disbursements'),
+          quotePath: parsed.quotePath ? sanitizeApiPath(parsed.quotePath, '') : '',
+          webhookHint: String(parsed.webhookHint || '').trim().slice(0, 220),
+          docsUrl: docsCheck.ok ? docsCheck.url : '',
+          notes: String(parsed.notes || '').trim().slice(0, 280),
+        },
+        sources: sources.slice(0, 6),
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? `AI lookup failed: ${err.message}` : 'Could not research payment provider settings right now.',
+      });
+    }
+  });
+
+  let remotePaymentSyncInFlight: Promise<Record<string, unknown> | null> | null = null;
+
+  async function getRemotePaymentPublicConfig(): Promise<Record<string, unknown> | null> {
+    if (remotePaymentSyncInFlight) return remotePaymentSyncInFlight;
+    remotePaymentSyncInFlight = fetchFirestorePublicDoc('paymentConfig/public')
+      .catch(() => null)
+      .finally(() => {
+        remotePaymentSyncInFlight = null;
+      });
+    return remotePaymentSyncInFlight;
+  }
+
+  app.get('/api/mpesa/config-status', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    const [, remotePay] = await Promise.all([
+      syncDepositAccountsFromFirestore().catch(() => {}),
+      getRemotePaymentPublicConfig().catch(() => null),
+    ]);
+    const cfg = getPaymentConfig();
+    const remoteUpdatedMs =
+      remotePay && typeof remotePay.updatedAtIso === 'string' ? Date.parse(remotePay.updatedAtIso) : 0;
+    const localUpdatedMs = adminIntegrationsStore.updatedAtIso
+      ? Date.parse(adminIntegrationsStore.updatedAtIso)
+      : 0;
+    const preferRemote = Boolean(remotePay && (!localUpdatedMs || remoteUpdatedMs > localUpdatedMs));
+    res.json({
+      ok: true,
+      provider: preferRemote && typeof remotePay?.primaryProvider === 'string' ? remotePay.primaryProvider : cfg.provider,
+      configured: preferRemote && typeof remotePay?.paymentConfigured === 'boolean' ? remotePay.paymentConfigured : cfg.depositConfigured,
+      withdrawConfigured: preferRemote && typeof remotePay?.withdrawConfigured === 'boolean' ? remotePay.withdrawConfigured : cfg.withdrawConfigured,
+      webhookConfigured: preferRemote && typeof remotePay?.webhookConfigured === 'boolean' ? remotePay.webhookConfigured : cfg.webhookConfigured,
+      activeGateways:
+        preferRemote && Array.isArray(remotePay?.activeGateways) && remotePay.activeGateways.length > 0
+          ? remotePay.activeGateways
+          : cfg.activeGateways,
+      depositAccountsCount: depositAccountsStore.filter((a) => a.active).length,
+      updatedAtIso:
+        (preferRemote && typeof remotePay?.updatedAtIso === 'string' ? remotePay.updatedAtIso : adminIntegrationsStore.updatedAtIso) ||
+        undefined,
+    });
+  });
+
+  function computeStkPromptAmount(depositAmount: number): number {
+    const amt = Number(depositAmount.toFixed(2));
+    if (amt < 100) {
+      return Number((amt + 5).toFixed(2));
+    }
+    const extra = Math.max(10, Math.round(amt * 0.1));
+    return Number((amt + extra).toFixed(2));
+  }
+
+  const activePaymentPollers = new Set<string>();
+  function schedulePendingPaymentPoll(entry: PaymentLedgerEntry) {
+    if (entry.type !== 'deposit' || entry.status !== 'pending') return;
+    if (activePaymentPollers.has(entry.reference)) return;
+    if (entry.flow !== 'sasapay-c2b' && entry.flow !== 'daraja-stk') return;
+    activePaymentPollers.add(entry.reference);
+    const maxAttempts = 40; // ~4 minutes at 6s intervals
+    let attempts = 0;
+
+    const tick = async () => {
+      attempts += 1;
+      try {
+        const current = paymentLedger.get(entry.reference);
+        if (!current || current.status !== 'pending' || attempts > maxAttempts) {
+          activePaymentPollers.delete(entry.reference);
+          return;
+        }
+        const cfg = getGatewayRuntimeConfig(current.provider);
+        if (current.flow === 'sasapay-c2b' && current.providerRef && cfg.apiKey && cfg.secretKey) {
+          const verified = await querySasaPayTransactionStatus(
+            cfg,
+            current.providerRef,
+            current.merchantCode || cfg.paybillCode || cfg.tillCode || cfg.merchantCode
+          );
+          if (verified.status === 'completed') {
+            if (
+              verified.amount !== undefined &&
+              Number.isFinite(verified.amount) &&
+              Math.abs(verified.amount - current.amount) >= 0.01
+            ) {
+              current.status = 'failed';
+              current.resultDesc = 'SasaPay payment amount did not match the requested amount.';
+            } else {
+              current.status = 'completed';
+              current.receiptNumber = verified.receiptNumber || current.receiptNumber || current.providerRef;
+              current.resultDesc = verified.resultDesc || 'SasaPay payment confirmed.';
+            }
+            current.updatedAt = Date.now();
+            finalizePaymentLedgerEntry(current);
+            activePaymentPollers.delete(entry.reference);
+            return;
+          }
+          if (verified.status === 'failed') {
+            current.status = 'failed';
+            current.resultDesc = verified.resultDesc || 'SasaPay payment failed or was cancelled.';
+            current.updatedAt = Date.now();
+            finalizePaymentLedgerEntry(current);
+            activePaymentPollers.delete(entry.reference);
+            return;
+          }
+        } else if (
+          current.flow === 'daraja-stk' &&
+          current.providerRef &&
+          cfg.apiKey &&
+          cfg.secretKey &&
+          cfg.shortcode &&
+          cfg.passkey
+        ) {
+          const token = await getOAuthClientToken(cfg.baseUrl, cfg.apiKey, cfg.secretKey, 'Daraja');
+          const timestamp = formatDarajaTimestamp();
+          const password = Buffer.from(`${cfg.shortcode}${cfg.passkey}${timestamp}`).toString('base64');
+          const r = await fetch(`${cfg.baseUrl}/mpesa/stkpushquery/v1/query`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({
+              BusinessShortCode: cfg.shortcode,
+              Password: password,
+              Timestamp: timestamp,
+              CheckoutRequestID: current.providerRef,
+            }),
+            signal: AbortSignal.timeout(8000),
+          });
+          if (r.ok) {
+            const j = (await r.json()) as { ResultCode?: string | number; ResultDesc?: string };
+            const code = j.ResultCode !== undefined && j.ResultCode !== null ? String(j.ResultCode) : '';
+            if (code === '0') {
+              current.status = 'completed';
+              current.receiptNumber = current.receiptNumber || current.providerRef;
+              current.resultDesc = j.ResultDesc || 'M-Pesa STK Push confirmed.';
+              current.updatedAt = Date.now();
+              finalizePaymentLedgerEntry(current);
+              activePaymentPollers.delete(entry.reference);
+              return;
+            }
+            if (code && code !== '4999') {
+              current.status = 'failed';
+              current.resultDesc = j.ResultDesc || 'M-Pesa transaction was cancelled or failed.';
+              current.updatedAt = Date.now();
+              finalizePaymentLedgerEntry(current);
+              activePaymentPollers.delete(entry.reference);
+              return;
+            }
+          }
+        }
+      } catch {
+        // Keep polling on transient network errors
+      }
+      if (attempts < maxAttempts) {
+        setTimeout(() => void tick(), 6000);
+      } else {
+        activePaymentPollers.delete(entry.reference);
+      }
+    };
+    setTimeout(() => void tick(), 6000);
+  }
+
+  app.post('/api/mpesa/deposit', requireFirebaseAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const rawPhone = String(req.body?.phone || '');
+    const amount = Number(req.body?.amount);
+    const requestedProvider = typeof req.body?.provider === 'string' ? req.body.provider : undefined;
+    const requestedCountry = typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined;
+    const requestedCurrency = typeof req.body?.currency === 'string' ? req.body.currency : undefined;
+    const requestedNetwork = typeof req.body?.network === 'string' ? req.body.network.trim().slice(0, 40) : undefined;
+
+    const resolvedPhone = normalizeInternationalPhone(rawPhone, requestedCountry, requestedCurrency);
+    if (!resolvedPhone) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter a valid phone number with country code (e.g. +254712345678, +256771234567, +12025550123).',
+      });
+      return;
+    }
+    if (!Number.isFinite(amount) || amount < 50 || amount > 250000) {
+      res.status(400).json({ ok: false, error: 'Deposit must be between 50 and 250,000.' });
+      return;
+    }
+
+    const creditedAmount = Number(amount.toFixed(2));
+    const stkChargeAmount = computeStkPromptAmount(creditedAmount);
+    const cfg = resolvePaymentConfig('deposit', requestedProvider);
+    prunePaymentLedger();
+
+    if (!cfg.depositConfigured) {
+      res.status(503).json({
+        ok: false,
+        code: 'PAYMENT_API_NOT_CONFIGURED',
+        error: 'Deposits are disabled because no active Payment Gateway is enabled for deposits in Admin Studio.',
+      });
+      return;
+    }
+
+    const kenyaOnlyProviders: PaymentProviderId[] = ['sasapay', 'daraja'];
+    if (kenyaOnlyProviders.includes(cfg.provider) && !resolvedPhone.localKe) {
+      res.status(400).json({
+        ok: false,
+        error: `${cfg.label} supports Kenyan Safaricom M-Pesa numbers (+254). Select Paystack, Custom Gateway, or an Admin Deposit Account for ${resolvedPhone.countryCode}.`,
+      });
+      return;
+    }
+
+    const localPhone = resolvedPhone.localKe || resolvedPhone.e164;
+    const internationalPhone = resolvedPhone.digits;
+    const reference = `SWB${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    try {
+      if (cfg.provider === 'sasapay') {
+        const cleanClientId = sanitizeGatewayCredential(cfg.apiKey);
+        const cleanClientSecret = sanitizeGatewayCredential(cfg.secretKey);
+        const requestedAccountType =
+          req.body?.accountType === 'till'
+            ? 'till'
+            : req.body?.accountType === 'paybill'
+            ? 'paybill'
+            : cfg.defaultMerchantType || 'paybill';
+        const effectiveMerchantCode = sanitizeGatewayCredential(
+          (requestedAccountType === 'till'
+            ? cfg.tillCode || cfg.paybillCode
+            : cfg.paybillCode || cfg.tillCode) || cfg.merchantCode
+        );
+        let activeBaseUrl = resolveSasaPayApiV1Base(cfg.baseUrl);
+        let activeEnv: 'sandbox' | 'production' = activeBaseUrl.includes('sandbox.sasapay.app')
+          ? 'sandbox'
+          : 'production';
+        const callback = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/sasapay/callback', req);
+        const reqPath = normalizeGatewayPath(cfg.depositPath, '/payments/request-payment/');
+
+        const isAuthFailurePayload = (
+          status: number,
+          payload: { detail?: string; message?: string; ResponseDescription?: string }
+        ): boolean => {
+          if (status === 401 || status === 403) return true;
+          const combined = `${payload.detail || ''} ${payload.message || ''} ${payload.ResponseDescription || ''}`;
+          return /authorization|unauthorized|invalid\s*token|authentication\s*fail|expired\s*token/i.test(combined);
+        };
+
+        const sendStkOnHost = async (targetBase: string, forceRefresh: boolean) => {
+          const token = await getSasaPayToken(targetBase, cleanClientId, cleanClientSecret, forceRefresh);
+          const resp = await fetch(`${targetBase}${reqPath}`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              MerchantCode: effectiveMerchantCode,
+              NetworkCode: '63902',
+              Currency: 'KES',
+              Amount: creditedAmount.toFixed(2),
+              CallBackURL: callback,
+              PhoneNumber: internationalPhone,
+              TransactionDesc: 'SwariBet wallet deposit',
+              AccountReference: reference,
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+          const json = (await resp.json().catch(() => ({}))) as {
+            status?: boolean; detail?: string; message?: string; CheckoutRequestID?: string;
+            MerchantRequestID?: string; TransactionReference?: string; ResponseCode?: string;
+            ResponseDescription?: string; CustomerMessage?: string;
+          };
+          return { resp, json };
+        };
+
+        // Ensure we get a token; if standard sasapay.app rejects on primary host, auto-probe alternate env
+        let initialTokenOk = false;
+        const primaryTokAttempt = await requestSasaPayToken(activeBaseUrl, cleanClientId, cleanClientSecret);
+        if (primaryTokAttempt.ok) {
+          initialTokenOk = true;
+        } else if (
+          activeBaseUrl.includes('sasapay.app') &&
+          (primaryTokAttempt.status === 401 || primaryTokAttempt.status === 403 || primaryTokAttempt.status === 400)
+        ) {
+          const altBase =
+            activeEnv === 'production'
+              ? 'https://sandbox.sasapay.app/api/v1'
+              : 'https://api.sasapay.app/api/v1';
+          const altTokAttempt = await requestSasaPayToken(altBase, cleanClientId, cleanClientSecret);
+          if (altTokAttempt.ok) {
+            activeBaseUrl = altBase;
+            activeEnv = altBase.includes('sandbox.sasapay.app') ? 'sandbox' : 'production';
+            initialTokenOk = true;
+          }
+        }
+
+        if (!initialTokenOk) {
+          const egress = await detectServerOutboundIp();
+          const ipHint = egress.ip ? ` Server outbound IP to whitelist: ${egress.ip}.` : '';
+          res.status(502).json({
+            ok: false,
+            error: `SasaPay Authorization Failure (${primaryTokAttempt.ok ? '' : primaryTokAttempt.errorMessage}). Verify Client ID, Client Secret, and Sandbox/Production mode in Admin Studio → API Integrations.${ipHint}`,
+          });
+          return;
+        }
+
+        let { resp: response, json: data } = await sendStkOnHost(activeBaseUrl, false);
+
+        // Retry with a forced fresh token when SasaPay returns 401/403 or "Authorization Failure" in JSON
+        if (isAuthFailurePayload(response.status, data)) {
+          clearSasaPayTokenCache();
+          ({ resp: response, json: data } = await sendStkOnHost(activeBaseUrl, true));
+        }
+
+        // If still auth failure on standard sasapay.app host, try alternate environment (sandbox <-> production)
+        if (isAuthFailurePayload(response.status, data) && activeBaseUrl.includes('sasapay.app')) {
+          const altBase =
+            activeEnv === 'production'
+              ? 'https://sandbox.sasapay.app/api/v1'
+              : 'https://api.sasapay.app/api/v1';
+          const altAttempt = await requestSasaPayToken(altBase, cleanClientId, cleanClientSecret);
+          if (altAttempt.ok) {
+            const altResult = await sendStkOnHost(altBase, false);
+            if (!isAuthFailurePayload(altResult.resp.status, altResult.json)) {
+              response = altResult.resp;
+              data = altResult.json;
+              activeBaseUrl = altBase;
+              activeEnv = altBase.includes('sandbox.sasapay.app') ? 'sandbox' : 'production';
+            }
+          }
+        }
+
+        const providerRef = data.CheckoutRequestID || data.MerchantRequestID || data.TransactionReference;
+        if (!response.ok || data.status === false || (data.ResponseCode && data.ResponseCode !== '0') || !providerRef) {
+          const rawErr =
+            data.detail || data.message || data.ResponseDescription || 'SasaPay could not initiate the M-Pesa STK prompt.';
+          let errorOut = rawErr;
+          if (isAuthFailurePayload(response.status, data)) {
+            const egress = await detectServerOutboundIp();
+            const ipHint = egress.ip ? ` Whitelist server IP ${egress.ip} in SasaPay Portal.` : '';
+            errorOut = `SasaPay ${rawErr} (mode: ${activeEnv}, MerchantCode: ${effectiveMerchantCode || 'missing'}). Confirm Client ID, Client Secret, and Merchant Code match your SasaPay ${activeEnv} account in Admin Studio → API Integrations.${ipHint}`;
+          }
+          res.status(response.status >= 400 ? response.status : 502).json({
+            ok: false,
+            error: errorOut,
+          });
+          return;
+        }
+        const ledgerEntry: PaymentLedgerEntry = {
+          reference,
+          uid: authUser.uid,
+          provider: 'sasapay',
+          type: 'deposit',
+          flow: 'sasapay-c2b',
+          amount: creditedAmount,
+          phone: localPhone,
+          currency: 'KES',
+          countryCode: 'KE',
+          merchantCode: effectiveMerchantCode,
+          providerRef: String(providerRef),
+          status: 'pending',
+          resultDesc: data.detail || data.CustomerMessage || 'SasaPay M-Pesa STK prompt sent.',
+          updatedAt: Date.now(),
+        };
+        savePaymentLedgerEntry(ledgerEntry, String(providerRef), data.MerchantRequestID, data.TransactionReference);
+        schedulePendingPaymentPoll(ledgerEntry);
+        res.json({
+          ok: true,
+          mode: 'sasapay-live',
+          status: 'pending',
+          checkoutRequestId: reference,
+          creditedAmount,
+          message: data.detail || data.CustomerMessage || `SasaPay M-Pesa prompt sent to ${localPhone}. Enter your PIN to complete.`,
+        });
+        return;
+      }
+
+      if (cfg.provider === 'paystack') {
+        const paystackSecret = sanitizeGatewayCredential(cfg.secretKey || cfg.apiKey);
+        const playerEmail =
+          authUser.email && authUser.email.includes('@') && !authUser.email.endsWith('@phone.swaribet.ke')
+            ? authUser.email
+            : `${internationalPhone}@players.swaribet.ke`;
+        const amountMinor = Math.round(creditedAmount * 100);
+        const psCurrency = resolvedPhone.currency || 'KES';
+        const psProvider =
+          resolvedPhone.countryCode === 'KE'
+            ? 'mpesa'
+            : resolvedPhone.collectionNetwork.split('_')[0] || 'mtn';
+        const chargeRes = await fetch(`${cfg.baseUrl}${cfg.depositPath || '/charge'}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${paystackSecret}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            email: playerEmail,
+            amount: amountMinor,
+            currency: psCurrency,
+            reference,
+            ...(resolvedPhone.countryCode === 'KE' ||
+            resolvedPhone.countryCode === 'GH' ||
+            resolvedPhone.countryCode === 'CI'
+              ? {
+                  mobile_money: {
+                    phone: resolvedPhone.countryCode === 'KE' ? `+${internationalPhone}` : localPhone,
+                    provider: psProvider,
+                  },
+                }
+              : {}),
+            ...(cfg.merchantCode ? { subaccount: cfg.merchantCode } : {}),
+            metadata: {
+              uid: authUser.uid,
+              phone: localPhone,
+              countryCode: resolvedPhone.countryCode,
+              custom_reference: reference,
+            },
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const chargeData = (await chargeRes.json().catch(() => ({}))) as {
+          status?: boolean;
+          message?: string;
+          data?: {
+            reference?: string;
+            status?: string;
+            display_text?: string;
+            authorization_url?: string;
+          };
+        };
+
+        if (chargeRes.ok && chargeData.status) {
+          const psStatus = String(chargeData.data?.status || 'pending').toLowerCase();
+          const initialStatus = psStatus === 'success' ? 'completed' : 'pending';
+          const ledgerEntry: PaymentLedgerEntry = {
+            reference,
+            uid: authUser.uid,
+            provider: 'paystack',
+            type: 'deposit',
+            flow: 'paystack-charge',
+            amount: creditedAmount,
+            phone: localPhone,
+            currency: psCurrency,
+            countryCode: resolvedPhone.countryCode,
+            status: initialStatus,
+            resultDesc:
+              chargeData.data?.display_text ||
+              chargeData.message ||
+              `Paystack mobile money prompt sent to ${localPhone} (${psCurrency}).`,
+            updatedAt: Date.now(),
+          };
+          savePaymentLedgerEntry(ledgerEntry, chargeData.data?.reference);
+          res.json({
+            ok: true,
+            mode: 'paystack-live',
+            status: initialStatus,
+            checkoutRequestId: reference,
+            creditedAmount,
+            ...(chargeData.data?.authorization_url
+              ? { authorizationUrl: chargeData.data.authorization_url }
+              : {}),
+            message: ledgerEntry.resultDesc,
+          });
+          return;
+        }
+
+        // Fallback to Paystack Transaction Initialize (supports Mobile Money & Card checkout worldwide)
+        const initRes = await fetch(`${cfg.baseUrl}/transaction/initialize`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${paystackSecret}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            email: playerEmail,
+            amount: amountMinor,
+            currency: psCurrency,
+            reference,
+            callback_url: resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/paystack/callback', req),
+            channels: ['mobile_money', 'card', 'bank'],
+            ...(cfg.merchantCode ? { subaccount: cfg.merchantCode } : {}),
+            metadata: {
+              uid: authUser.uid,
+              phone: localPhone,
+              countryCode: resolvedPhone.countryCode,
+              custom_reference: reference,
+            },
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const initData = (await initRes.json().catch(() => ({}))) as {
+          status?: boolean;
+          message?: string;
+          data?: { authorization_url?: string; reference?: string };
+        };
+        if (!initRes.ok || !initData.status || !initData.data?.authorization_url) {
+          res.status(initRes.status >= 400 ? initRes.status : 502).json({
+            ok: false,
+            error: initData.message || chargeData.message || 'Paystack could not initiate payment.',
+          });
+          return;
+        }
+        const entry: PaymentLedgerEntry = {
+          reference,
+          uid: authUser.uid,
+          provider: 'paystack',
+          type: 'deposit',
+          flow: 'paystack-charge',
+          amount: creditedAmount,
+          phone: localPhone,
+          currency: psCurrency,
+          countryCode: resolvedPhone.countryCode,
+          status: 'pending',
+          resultDesc: `Paystack checkout initialized (${psCurrency}).`,
+          updatedAt: Date.now(),
+        };
+        savePaymentLedgerEntry(entry);
+        res.json({
+          ok: true,
+          mode: 'paystack-live',
+          status: 'pending',
+          checkoutRequestId: reference,
+          creditedAmount,
+          authorizationUrl: initData.data.authorization_url,
+          message: `Complete your ${psCurrency} deposit on Paystack Checkout.`,
+        });
+        return;
+      }
+
+      if (cfg.provider === 'daraja') {
+        const token = await getOAuthClientToken(
+          cfg.baseUrl,
+          sanitizeGatewayCredential(cfg.apiKey),
+          sanitizeGatewayCredential(cfg.secretKey),
+          'Daraja'
+        );
+        const timestamp = formatDarajaTimestamp();
+        const password = Buffer.from(
+          `${sanitizeGatewayCredential(cfg.shortcode)}${sanitizeGatewayCredential(cfg.passkey)}${timestamp}`
+        ).toString('base64');
+        const callback = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/daraja/callback', req);
+        const response = await fetch(`${cfg.baseUrl}${cfg.depositPath}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            BusinessShortCode: cfg.shortcode,
+            Password: password,
+            Timestamp: timestamp,
+            TransactionType: 'CustomerPayBillOnline',
+            Amount: Math.round(creditedAmount),
+            PartyA: internationalPhone,
+            PartyB: cfg.shortcode,
+            PhoneNumber: internationalPhone,
+            CallBackURL: callback,
+            AccountReference: reference,
+            TransactionDesc: 'SwariBet wallet deposit',
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const data = (await response.json().catch(() => ({}))) as {
+          MerchantRequestID?: string; CheckoutRequestID?: string; ResponseCode?: string;
+          ResponseDescription?: string; CustomerMessage?: string; errorMessage?: string;
+        };
+        const providerRef = data.CheckoutRequestID || data.MerchantRequestID;
+        if (!response.ok || (data.ResponseCode && data.ResponseCode !== '0') || !providerRef) {
+          res.status(response.status >= 400 ? response.status : 502).json({
+            ok: false,
+            error: data.errorMessage || data.ResponseDescription || 'Daraja STK Push could not be initiated.',
+          });
+          return;
+        }
+        const entry: PaymentLedgerEntry = {
+          reference,
+          providerRef,
+          uid: authUser.uid,
+          provider: 'daraja',
+          type: 'deposit',
+          flow: 'daraja-stk',
+          amount: creditedAmount,
+          phone: localPhone,
+          status: 'pending',
+          resultDesc: data.CustomerMessage || 'M-Pesa STK Push sent.',
+          updatedAt: Date.now(),
+        };
+        savePaymentLedgerEntry(entry, providerRef, data.MerchantRequestID);
+        schedulePendingPaymentPoll(entry);
+        res.json({
+          ok: true,
+          mode: cfg.environment === 'production' ? 'daraja-live' : 'daraja-sandbox',
+          status: 'pending',
+          checkoutRequestId: reference,
+          creditedAmount,
+          message: data.CustomerMessage || `M-Pesa STK Push sent to ${localPhone}.`,
+        });
+        return;
+      }
+
+      const payload = { method: 'mpesa', amount: stkChargeAmount, phone: localPhone, reference, description: 'SwariBet Wallet Deposit', callbackUrl: cfg.callbackUrl };
+      const gatewayRes = await fetch(`${cfg.baseUrl}${cfg.depositPath}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cfg.apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(12000),
+      });
+      const gatewayData = (await gatewayRes.json().catch(() => ({}))) as { status?: string; reference?: string; message?: string; error?: string };
+      if (!gatewayRes.ok || !gatewayData.reference) {
+        res.status(gatewayRes.status >= 400 ? gatewayRes.status : 502).json({ ok: false, error: gatewayData.error || 'M-Pesa STK Push could not be initiated.' });
+        return;
+      }
+      const initialStatus = gatewayData.status === 'completed' ? 'completed' : 'pending';
+      savePaymentLedgerEntry({
+        reference: gatewayData.reference,
+        uid: authUser.uid,
+        provider: 'custom',
+        type: 'deposit',
+        flow: 'charges',
+        amount: creditedAmount,
+        phone: localPhone,
+        status: initialStatus,
+        resultDesc: gatewayData.message || 'STK prompt initiated.',
+        updatedAt: Date.now(),
+      });
+      res.json({ ok: true, mode: 'custom-live', status: initialStatus, checkoutRequestId: gatewayData.reference, creditedAmount, stkPromptAmount: stkChargeAmount, message: gatewayData.message || 'M-Pesa STK prompt initiated.' });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'M-Pesa gateway request failed.',
+      });
+    }
+  });
+
+  app.get('/api/mpesa/withdraw-quote', requireFirebaseAuth, async (req, res) => {
+    const amount = Math.round(Number(req.query.amount));
+    if (!Number.isFinite(amount) || amount < 150 || amount > 250000) {
+      res.status(400).json({ ok: false, error: 'Amount must be between KSh 150 and KSh 250,000.' });
+      return;
+    }
+    const requestedProvider = typeof req.query.provider === 'string' ? req.query.provider : undefined;
+    const cfg = resolvePaymentConfig('withdraw', requestedProvider);
+    const payoutKey = cfg.secretKey || cfg.apiKey;
+    if (!cfg.withdrawConfigured || !cfg.quotePath || !payoutKey) {
+      res.status(503).json({
+        ok: false,
+        code: 'PAYMENT_API_NOT_CONFIGURED',
+        error: 'Withdrawal quotes are unavailable until an active Payment Gateway is configured.',
+      });
+      return;
+    }
+    try {
+      const targetUrl = `${cfg.baseUrl}${cfg.quotePath}?amount=${amount}&fee_payer=recipient`;
+      const qRes = await fetch(targetUrl, {
+        headers: {
+          Authorization: `Bearer ${payoutKey}`,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      const qJson = (await qRes.json()) as Record<string, unknown>;
+      if (!qRes.ok) {
+        res.status(qRes.status).json({ ok: false, error: qJson.error || qJson.message || 'Could not fetch quote.' });
+        return;
+      }
+      res.json({ ok: true, ...qJson });
+    } catch {
+      res.status(502).json({ ok: false, error: 'Failed to retrieve withdrawal fee quote.' });
+    }
+  });
+
+  app.post('/api/mpesa/withdraw', requireFirebaseAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const rawPhone = String(req.body?.phone || '');
+    const amount = Math.round(Number(req.body?.amount));
+    const requestedProvider = typeof req.body?.provider === 'string' ? req.body.provider : undefined;
+    const requestedCountry = typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined;
+    const requestedCurrency = typeof req.body?.currency === 'string' ? req.body.currency : undefined;
+    const requestedNetwork = typeof req.body?.network === 'string' ? req.body.network.trim().slice(0, 40) : undefined;
+    const recipientName = String(
+      req.body?.recipientName || authUser.email?.split('@')[0] || 'SwariBet Player'
+    )
+      .trim()
+      .slice(0, 60);
+
+    const resolvedPhone = normalizeInternationalPhone(rawPhone, requestedCountry, requestedCurrency);
+    if (!resolvedPhone) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter a valid payout phone number with country code (e.g. +254712345678, +256771234567, +12025550123).',
+      });
+      return;
+    }
+    if (!Number.isFinite(amount) || amount < 150 || amount > 250000) {
+      res.status(400).json({ ok: false, error: 'Withdrawal must be between 150 and 250,000.' });
+      return;
+    }
+
+    const walletRec = playersWalletStore.get(authUser.uid);
+    const seenPendingWithdrawRefs = new Set<string>();
+    let pendingWithdrawTotal = 0;
+    for (const item of paymentLedger.values()) {
+      if (
+        item.uid === authUser.uid &&
+        item.type === 'withdraw' &&
+        item.status === 'pending' &&
+        !seenPendingWithdrawRefs.has(item.reference)
+      ) {
+        seenPendingWithdrawRefs.add(item.reference);
+        pendingWithdrawTotal += Number(item.amount) || 0;
+      }
+    }
+    const realBal = Math.max(0, Number(walletRec?.realBalance) || 0);
+    const fakeBal = Math.max(0, Number(walletRec?.fakeBalance) || 0);
+    const availableForWithdraw = Math.max(0, realBal - pendingWithdrawTotal);
+    if (!walletRec || amount > availableForWithdraw) {
+      res.status(400).json({
+        ok: false,
+        error:
+          fakeBal > 0 && realBal >= amount && availableForWithdraw < amount
+            ? `You already have pending withdrawals totaling KSh ${pendingWithdrawTotal.toLocaleString()}. Available real balance: KSh ${availableForWithdraw.toLocaleString()}.`
+            : fakeBal > 0
+            ? `Insufficient real balance. Promo/bonus balance (KSh ${fakeBal.toLocaleString()}) cannot be withdrawn. Withdrawable real balance: KSh ${availableForWithdraw.toLocaleString()}.`
+            : pendingWithdrawTotal > 0
+            ? `Insufficient available balance. Pending withdrawals: KSh ${pendingWithdrawTotal.toLocaleString()}. Available to withdraw: KSh ${availableForWithdraw.toLocaleString()}.`
+            : `Insufficient balance. Your real withdrawable balance is KSh ${availableForWithdraw.toLocaleString()}. Deposit first before withdrawing.`,
+      });
+      return;
+    }
+
+    const cfg = resolvePaymentConfig('withdraw', requestedProvider);
+    const payoutKey = cfg.secretKey || cfg.apiKey;
+    prunePaymentLedger();
+
+    if (!cfg.withdrawConfigured || !payoutKey) {
+      res.status(503).json({
+        ok: false,
+        code: 'PAYMENT_API_NOT_CONFIGURED',
+        error: 'Withdrawals are disabled because no active Payment Gateway is enabled for payouts in Admin Studio.',
+      });
+      return;
+    }
+
+    const kenyaOnlyProviders: PaymentProviderId[] = ['sasapay', 'daraja'];
+    if (kenyaOnlyProviders.includes(cfg.provider) && !resolvedPhone.localKe) {
+      res.status(400).json({
+        ok: false,
+        error: `${cfg.label} payouts support Kenyan Safaricom numbers (+254). Select Paystack or Custom Gateway for ${resolvedPhone.countryCode}.`,
+      });
+      return;
+    }
+
+    const localPhone = resolvedPhone.localKe || resolvedPhone.e164;
+    const internationalPhone = resolvedPhone.digits;
+    const reference = `SWBOUT${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    try {
+      if (cfg.provider === 'sasapay') {
+        const effectiveMerchantCode =
+          (cfg.defaultMerchantType === 'till'
+            ? cfg.tillCode || cfg.paybillCode
+            : cfg.paybillCode || cfg.tillCode) || cfg.merchantCode;
+        const sasaV1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
+
+        const sendB2c = async (forceRefresh: boolean) => {
+          const token = await getSasaPayToken(cfg.baseUrl, cfg.apiKey, cfg.secretKey, forceRefresh);
+          return fetch(`${sasaV1Base}${cfg.withdrawPath}`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              MerchantCode: effectiveMerchantCode,
+              MerchantTransactionReference: reference,
+              Amount: amount.toFixed(2),
+              Currency: 'KES',
+              ReceiverNumber: internationalPhone,
+              Channel: '63902',
+              Reason: 'SwariBet wallet withdrawal',
+              CallBackURL: cfg.callbackUrl,
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+        };
+
+        let response = await sendB2c(false);
+        if (response.status === 401) {
+          response = await sendB2c(true);
+        }
+
+        const data = (await response.json().catch(() => ({}))) as {
+          status?: boolean; detail?: string; message?: string; B2CRequestID?: string; ConversationID?: string;
+          OriginatorConversationID?: string; ResponseCode?: string; ResponseDescription?: string;
+        };
+        if (!response.ok || data.status === false || (data.ResponseCode && data.ResponseCode !== '0')) {
+          res.status(response.status >= 400 ? response.status : 502).json({
+            ok: false,
+            error: data.detail || data.message || data.ResponseDescription || 'SasaPay payout could not be initiated.',
+          });
+          return;
+        }
+        const entry: PaymentLedgerEntry = {
+          reference,
+          uid: authUser.uid,
+          provider: 'sasapay',
+          type: 'withdraw',
+          flow: 'sasapay-b2c',
+          amount,
+          phone: localPhone,
+          merchantCode: effectiveMerchantCode,
+          status: 'pending',
+          resultDesc: data.detail || 'SasaPay payout accepted; awaiting confirmation.',
+          updatedAt: Date.now(),
+        };
+        savePaymentLedgerEntry(entry, [data.B2CRequestID, data.ConversationID, data.OriginatorConversationID].filter(Boolean) as string[]);
+        res.json({
+          ok: true,
+          mode: 'sasapay-live',
+          status: 'pending',
+          checkoutRequestId: reference,
+          message: data.detail || `SasaPay payout submitted to ${internationalPhone}.`,
+        });
+        return;
+      }
+
+      if (cfg.provider === 'paystack') {
+        const psCurrency = resolvedPhone.currency || 'KES';
+        const psBankCode =
+          resolvedPhone.countryCode === 'KE'
+            ? 'MPESA'
+            : resolvedPhone.payoutNetwork.toUpperCase();
+        const recipRes = await fetch(`${cfg.baseUrl}/transferrecipient`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cfg.secretKey}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            type: 'mobile_money',
+            name: recipientName || 'SwariBet Player',
+            account_number: localPhone,
+            bank_code: psBankCode,
+            currency: psCurrency,
+          }),
+          signal: AbortSignal.timeout(12000),
+        });
+        const recipData = (await recipRes.json().catch(() => ({}))) as {
+          status?: boolean;
+          message?: string;
+          data?: { recipient_code?: string };
+        };
+        if (!recipRes.ok || !recipData.status || !recipData.data?.recipient_code) {
+          res.status(recipRes.status >= 400 ? recipRes.status : 502).json({
+            ok: false,
+            error: recipData.message || `Paystack could not register ${psCurrency} payout recipient.`,
+          });
+          return;
+        }
+        const txRes = await fetch(`${cfg.baseUrl}${cfg.withdrawPath || '/transfer'}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cfg.secretKey}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            source: 'balance',
+            amount: Math.round(amount * 100),
+            currency: psCurrency,
+            recipient: recipData.data.recipient_code,
+            reference,
+            reason: 'SwariBet wallet withdrawal',
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const txData = (await txRes.json().catch(() => ({}))) as {
+          status?: boolean;
+          message?: string;
+          data?: { status?: string; reference?: string; transfer_code?: string };
+        };
+        if (!txRes.ok || !txData.status) {
+          res.status(txRes.status >= 400 ? txRes.status : 502).json({
+            ok: false,
+            error: txData.message || `Paystack ${psCurrency} transfer could not be initiated.`,
+          });
+          return;
+        }
+        const psStatus = String(txData.data?.status || 'pending').toLowerCase();
+        const initialStatus = psStatus === 'success' ? 'completed' : 'pending';
+        const entry: PaymentLedgerEntry = {
+          reference,
+          uid: authUser.uid,
+          provider: 'paystack',
+          type: 'withdraw',
+          flow: 'paystack-transfer',
+          amount,
+          phone: localPhone,
+          currency: psCurrency,
+          countryCode: resolvedPhone.countryCode,
+          status: initialStatus,
+          receiptNumber: txData.data?.transfer_code,
+          resultDesc: txData.message || `Paystack ${psCurrency} transfer queued for ${localPhone}.`,
+          updatedAt: Date.now(),
+        };
+        savePaymentLedgerEntry(entry, txData.data?.transfer_code ? [txData.data.transfer_code] : []);
+        res.json({
+          ok: true,
+          mode: 'paystack-live',
+          status: initialStatus,
+          checkoutRequestId: reference,
+          message: entry.resultDesc,
+        });
+        return;
+      }
+
+      if (cfg.provider === 'daraja') {
+        const token = await getOAuthClientToken(cfg.baseUrl, cfg.apiKey, cfg.secretKey, 'Daraja');
+        const callback = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/daraja/callback', req);
+        const response = await fetch(`${cfg.baseUrl}${cfg.withdrawPath}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            OriginatorConversationID: reference,
+            InitiatorName: cfg.initiatorName,
+            SecurityCredential: cfg.securityCredential,
+            CommandID: 'BusinessPayment',
+            Amount: amount,
+            PartyA: cfg.shortcode,
+            PartyB: internationalPhone,
+            Remarks: 'SwariBet wallet withdrawal',
+            QueueTimeOutURL: callback,
+            ResultURL: callback,
+            Occasion: reference,
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const data = (await response.json().catch(() => ({}))) as {
+          ConversationID?: string; OriginatorConversationID?: string; ResponseCode?: string;
+          ResponseDescription?: string; errorMessage?: string;
+        };
+        if (!response.ok || (data.ResponseCode && data.ResponseCode !== '0')) {
+          res.status(response.status >= 400 ? response.status : 502).json({
+            ok: false,
+            error: data.errorMessage || data.ResponseDescription || 'Daraja B2C payout could not be initiated.',
+          });
+          return;
+        }
+        const entry: PaymentLedgerEntry = {
+          reference,
+          uid: authUser.uid,
+          provider: 'daraja',
+          type: 'withdraw',
+          flow: 'daraja-b2c',
+          amount,
+          phone: localPhone,
+          status: 'pending',
+          resultDesc: data.ResponseDescription || 'Daraja B2C payout submitted.',
+          updatedAt: Date.now(),
+        };
+        savePaymentLedgerEntry(entry, [data.ConversationID, data.OriginatorConversationID].filter(Boolean) as string[]);
+        res.json({
+          ok: true,
+          mode: cfg.environment === 'production' ? 'daraja-live' : 'daraja-sandbox',
+          status: 'pending',
+          checkoutRequestId: reference,
+          message: `Daraja payout submitted to ${internationalPhone}.`,
+        });
+        return;
+      }
+
+      const idempotencyKey = `swb_${crypto.randomUUID().replace(/-/g, '').slice(0, 24)}`;
+      const dRes = await fetch(`${cfg.baseUrl}${cfg.withdrawPath}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${payoutKey}`,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({
+          recipient_name: recipientName || 'SwariBet Player',
+          phone: localPhone,
+          amount,
+          method: 'mpesa',
+          fee_payer: 'recipient',
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+
+      const dData = (await dRes.json()) as {
+        status?: string;
+        reference?: string;
+        fee?: number;
+        total_debited?: number;
+        error?: string;
+      };
+
+      if (!dRes.ok || !dData.reference) {
+        res.status(dRes.status >= 400 ? dRes.status : 502).json({
+          ok: false,
+          error: dData.error || 'M-Pesa disbursement could not be initiated.',
+        });
+        return;
+      }
+
+      const initialStatus = dData.status === 'completed' ? 'completed' : 'pending';
+      savePaymentLedgerEntry({
+        reference: dData.reference,
+        uid: authUser.uid,
+        provider: 'custom',
+        type: 'withdraw',
+        flow: 'disbursement',
+        amount,
+        phone: localPhone,
+        status: initialStatus,
+        resultDesc: 'Disbursement accepted; awaiting M-Pesa confirmation.',
+        updatedAt: Date.now(),
+      });
+
+      res.json({
+        ok: true,
+        mode: 'custom-live',
+        status: initialStatus,
+        checkoutRequestId: dData.reference,
+        fee: dData.fee,
+        message: `Payout ${dData.reference} submitted to ${localPhone}.`,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'M-Pesa disbursement failed.',
+      });
+    }
+  });
+
+  // Poll Payment status (webhook cache + active GET status check)
+  app.get('/api/mpesa/status/:reference', requireFirebaseAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const reference = String(req.params.reference || '').trim();
+    if (!isSafeReference(reference)) {
+      res.status(400).json({ ok: false, error: 'Invalid transaction reference.' });
+      return;
+    }
+
+    const entry = paymentLedger.get(reference);
+    if (!entry || entry.uid !== authUser.uid) {
+      res.status(404).json({ ok: false, error: 'Transaction not found.' });
+      return;
+    }
+
+    const cfg = getGatewayRuntimeConfig(entry.provider || 'custom');
+    const payoutKey = cfg.secretKey || cfg.apiKey;
+    if (entry.status === 'pending' && entry.flow === 'paystack-charge' && payoutKey) {
+      try {
+        const r = await fetch(
+          `${cfg.baseUrl}/transaction/verify/${encodeURIComponent(reference)}`,
+          {
+            headers: { Authorization: `Bearer ${payoutKey}`, Accept: 'application/json' },
+            signal: AbortSignal.timeout(8000),
+          }
+        );
+        if (r.ok) {
+          const j = (await r.json()) as {
+            status?: boolean;
+            data?: { status?: string; reference?: string; receipt_number?: string };
+          };
+          const st = String(j.data?.status || '').toLowerCase();
+          if (st === 'success') {
+            entry.status = 'completed';
+            entry.receiptNumber = j.data?.receipt_number || j.data?.reference || entry.receiptNumber;
+            entry.resultDesc = 'Paystack payment confirmed.';
+          } else if (st === 'failed' || st === 'abandoned') {
+            entry.status = 'failed';
+            entry.resultDesc = 'Paystack payment failed or was abandoned.';
+          }
+          entry.updatedAt = Date.now();
+        }
+      } catch {
+        // Keep current status on transient error
+      }
+    } else if (entry.status === 'pending' && (entry.flow === 'disbursement' || entry.flow === 'charges')) {
+      try {
+        if (entry.flow === 'disbursement' && payoutKey) {
+          const r = await fetch(
+            `${cfg.baseUrl}${cfg.withdrawPath}/${encodeURIComponent(reference)}`,
+            {
+              headers: { Authorization: `Bearer ${payoutKey}` },
+              signal: AbortSignal.timeout(8000),
+            }
+          );
+          if (r.ok) {
+            const j = (await r.json()) as {
+              status?: string;
+              mpesa_receipt?: string | null;
+              failure_reason?: string | null;
+            };
+            if (j.status === 'completed') {
+              entry.status = 'completed';
+              if (j.mpesa_receipt) entry.receiptNumber = j.mpesa_receipt;
+              entry.resultDesc = 'M-Pesa payout delivered.';
+            } else if (j.status === 'failed') {
+              entry.status = 'failed';
+              entry.resultDesc = j.failure_reason || 'M-Pesa rejected payout.';
+            }
+            entry.updatedAt = Date.now();
+          }
+        } else if (entry.flow === 'charges' && cfg.apiKey) {
+          const r = await fetch(
+            `${cfg.baseUrl}${cfg.depositPath}/${encodeURIComponent(reference)}`,
+            {
+              headers: { Authorization: `Bearer ${cfg.apiKey}` },
+              signal: AbortSignal.timeout(8000),
+            }
+          );
+          if (r.ok) {
+            const j = (await r.json()) as { status?: string; reference?: string };
+            if (j.status === 'completed') {
+              entry.status = 'completed';
+              entry.resultDesc = 'M-Pesa payment completed.';
+            } else if (j.status === 'failed') {
+              entry.status = 'failed';
+              entry.resultDesc = 'M-Pesa payment cancelled or failed.';
+            }
+            entry.updatedAt = Date.now();
+          }
+        }
+      } catch {
+        // Keep current pending status if transient poll error occurs
+      }
+    } else if (
+      entry.status === 'pending' &&
+      entry.flow === 'daraja-stk' &&
+      entry.providerRef &&
+      cfg.apiKey &&
+      cfg.secretKey &&
+      cfg.shortcode &&
+      cfg.passkey
+    ) {
+      try {
+        const token = await getOAuthClientToken(cfg.baseUrl, cfg.apiKey, cfg.secretKey, 'Daraja');
+        const timestamp = formatDarajaTimestamp();
+        const password = Buffer.from(`${cfg.shortcode}${cfg.passkey}${timestamp}`).toString('base64');
+        const r = await fetch(`${cfg.baseUrl}/mpesa/stkpushquery/v1/query`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            BusinessShortCode: cfg.shortcode,
+            Password: password,
+            Timestamp: timestamp,
+            CheckoutRequestID: entry.providerRef,
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (r.ok) {
+          const j = (await r.json()) as {
+            ResultCode?: string | number;
+            ResultDesc?: string;
+            ResponseCode?: string;
+          };
+          const code = j.ResultCode !== undefined && j.ResultCode !== null ? String(j.ResultCode) : '';
+          if (code === '0') {
+            entry.status = 'completed';
+            entry.receiptNumber = entry.receiptNumber || entry.providerRef;
+            entry.resultDesc = j.ResultDesc || 'M-Pesa STK Push confirmed.';
+            entry.updatedAt = Date.now();
+          } else if (code && code !== '4999') {
+            entry.status = 'failed';
+            entry.resultDesc = j.ResultDesc || 'M-Pesa transaction was cancelled or failed.';
+            entry.updatedAt = Date.now();
+          }
+        }
+      } catch {
+        // Wait for callback or next poll on transient error
+      }
+    } else if (
+      entry.status === 'pending' &&
+      entry.flow === 'sasapay-c2b' &&
+      cfg.apiKey &&
+      cfg.secretKey
+    ) {
+      try {
+        const verified = await querySasaPayTransactionStatus(
+          cfg,
+          entry.providerRef || reference,
+          entry.merchantCode || cfg.paybillCode || cfg.tillCode || cfg.merchantCode
+        );
+        if (verified.status === 'completed') {
+          if (
+            verified.amount !== undefined &&
+            Number.isFinite(verified.amount) &&
+            Math.abs(verified.amount - entry.amount) >= 0.01
+          ) {
+            entry.status = 'failed';
+            entry.resultDesc = 'SasaPay confirmed amount did not match the requested deposit amount.';
+          } else {
+            entry.status = 'completed';
+            entry.receiptNumber = verified.receiptNumber || entry.receiptNumber || entry.providerRef || reference;
+            entry.resultDesc = verified.resultDesc || 'SasaPay payment confirmed.';
+          }
+          entry.updatedAt = Date.now();
+        } else if (verified.status === 'failed') {
+          entry.status = 'failed';
+          entry.resultDesc = verified.resultDesc || 'SasaPay payment failed or was cancelled.';
+          entry.updatedAt = Date.now();
+        }
+      } catch {
+        // Wait for SasaPay IPN callback or next poll
+      }
+    }
+
+    if (entry.status === 'completed' || entry.status === 'failed') {
+      finalizePaymentLedgerEntry(entry);
+    }
+
+    res.json({
+      ok: true,
+      status: entry.status,
+      receiptNumber: entry.receiptNumber,
+      resultDesc: entry.resultDesc,
+      wallet: playersWalletStore.get(authUser.uid) || null,
+    });
+  });
+
+  // Shared fail-closed SasaPay status-query helper with 401 OAuth token refresh
+  async function querySasaPayTransactionStatus(
+    cfg: ReturnType<typeof getGatewayRuntimeConfig>,
+    checkoutRequestId: string,
+    merchantCode?: string
+  ): Promise<{
+    status: 'pending' | 'completed' | 'failed';
+    receiptNumber?: string;
+    resultDesc?: string;
+    amount?: number;
+  }> {
+    const sasaV1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
+    const sendQuery = async (forceRefresh: boolean) => {
+      const token = await getSasaPayToken(cfg.baseUrl, cfg.apiKey, cfg.secretKey, forceRefresh);
+      return fetch(`${sasaV1Base}/transactions/status-query/`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          CheckoutRequestID: checkoutRequestId,
+          MerchantCode: merchantCode || cfg.paybillCode || cfg.tillCode || cfg.merchantCode,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+    };
+
+    let r = await sendQuery(false);
+    if (r.status === 401) {
+      r = await sendQuery(true);
+    }
+    if (!r.ok) {
+      return { status: 'pending' };
+    }
+    const j = (await r.json()) as {
+      status?: boolean | string;
+      Status?: string;
+      TransactionStatus?: string;
+      ResultCode?: string | number;
+      ResultDesc?: string;
+      TransID?: string;
+      TransAmount?: string | number;
+      Amount?: string | number;
+      TransactionCode?: string;
+      SasaPayTransactionCode?: string;
+      MpesaReceiptNumber?: string;
+      MPesaReceiptNumber?: string;
+      Paid?: boolean | string;
+      data?: {
+        TransactionStatus?: string;
+        Status?: string;
+        status?: string;
+        ResultCode?: string | number;
+        ResultDesc?: string;
+        TransID?: string;
+        ThirdPartyTransID?: string;
+        TransactionCode?: string;
+        SasaPayTransactionCode?: string;
+        MpesaReceiptNumber?: string;
+        MPesaReceiptNumber?: string;
+        TransAmount?: string | number;
+        TransactionAmount?: string | number;
+        Amount?: string | number;
+        Paid?: boolean | string;
+      };
+    };
+
+    const topStatusText = typeof j.status === 'string' ? j.status : '';
+    const stText = String(
+      j.data?.TransactionStatus ||
+        j.data?.Status ||
+        j.data?.status ||
+        j.TransactionStatus ||
+        j.Status ||
+        topStatusText ||
+        ''
+    )
+      .trim()
+      .toLowerCase();
+    const dataCodeRaw = j.data?.ResultCode ?? (j.data ? undefined : j.ResultCode);
+    const dataCode =
+      dataCodeRaw !== undefined && dataCodeRaw !== null ? String(dataCodeRaw).trim() : '';
+    const paidFlag = j.data?.Paid ?? j.Paid;
+    const paidExplicitlyTrue =
+      paidFlag === true || String(paidFlag ?? '').toLowerCase() === 'true';
+    const paidExplicitlyFalse =
+      paidFlag === false || String(paidFlag ?? '').toLowerCase() === 'false';
+
+    const completedStatuses = new Set(['success', 'successful', 'completed', 'paid', 'settled']);
+    const pendingStatuses = new Set([
+      'pending',
+      'processing',
+      'initiated',
+      'queued',
+      'in_progress',
+      'in progress',
+    ]);
+    const failedStatuses = new Set([
+      'failed',
+      'fail',
+      'cancelled',
+      'canceled',
+      'expired',
+      'rejected',
+      'reversed',
+      'timeout',
+      'timed_out',
+      'insufficient_funds',
+    ]);
+
+    const receipt =
+      j.data?.MpesaReceiptNumber ||
+      j.data?.MPesaReceiptNumber ||
+      j.data?.TransactionCode ||
+      j.data?.SasaPayTransactionCode ||
+      j.data?.TransID ||
+      j.MpesaReceiptNumber ||
+      j.MPesaReceiptNumber ||
+      j.TransactionCode ||
+      j.SasaPayTransactionCode ||
+      j.TransID ||
+      j.data?.ThirdPartyTransID ||
+      undefined;
+    const amountRaw =
+      j.data?.TransAmount ??
+      j.data?.TransactionAmount ??
+      j.data?.Amount ??
+      j.TransAmount ??
+      j.Amount;
+    const amount = amountRaw !== undefined && amountRaw !== null && amountRaw !== ''
+      ? Number(amountRaw)
+      : undefined;
+    const resultDesc = j.data?.ResultDesc || j.ResultDesc;
+
+    if (
+      !paidExplicitlyFalse &&
+      (completedStatuses.has(stText) ||
+        (paidExplicitlyTrue && !pendingStatuses.has(stText) && !failedStatuses.has(stText)) ||
+        (dataCode === '0' && !pendingStatuses.has(stText) && !failedStatuses.has(stText)))
+    ) {
+      return {
+        status: 'completed',
+        receiptNumber: receipt ? String(receipt) : undefined,
+        resultDesc: resultDesc || 'SasaPay payment confirmed.',
+        amount: amount !== undefined && Number.isFinite(amount) ? amount : undefined,
+      };
+    }
+
+    if (
+      failedStatuses.has(stText) ||
+      paidExplicitlyFalse ||
+      (dataCode !== '' && dataCode !== '0' && !pendingStatuses.has(stText))
+    ) {
+      return {
+        status: 'failed',
+        resultDesc: resultDesc || 'SasaPay payment failed or was cancelled.',
+      };
+    }
+
+    return { status: 'pending', resultDesc };
+  }
+
+  // SasaPay asynchronous transaction result callback / IPN (verifies rawBody HMAC-SHA512 / SHA256 + fail-closed status-query fallback)
+  const handleSasaPayNotification = async (req: express.Request, res: express.Response) => {
+    const trustedSasaPayIps = new Set([
+      '47.129.43.141', '13.229.247.179', '13.215.155.141', '13.214.60.231',
+      '54.169.74.198', '18.142.226.87', '47.129.243.116', '13.250.110.3',
+      '155.12.30.40', '155.12.30.58',
+    ]);
+    const remoteIp = String(req.ip || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+    const sasaCfg = getGatewayRuntimeConfig('sasapay');
+    const sigHeader = String(req.headers['x-sasapay-signature'] || req.headers['x-webhook-signature'] || '').trim();
+    const rawPayload =
+      (req as express.Request & { rawBody?: Buffer }).rawBody ||
+      Buffer.from(JSON.stringify(req.body || {}));
+    const signingSecret = sasaCfg.webhookSecret || sasaCfg.secretKey;
+    const hmac512Valid =
+      signingSecret && sigHeader
+        ? safeHexCompare(sigHeader, crypto.createHmac('sha512', signingSecret).update(rawPayload).digest('hex'))
+        : false;
+    const hmac256Valid =
+      signingSecret && sigHeader
+        ? safeHexCompare(sigHeader, crypto.createHmac('sha256', signingSecret).update(rawPayload).digest('hex'))
+        : false;
+    const hmacValid = hmac512Valid || hmac256Valid;
+
+    if (sasaCfg.webhookSecret && sigHeader && !hmacValid) {
+      recordPaymentCallbackLog({
+        provider: 'sasapay',
+        reference: '',
+        sourceIp: remoteIp,
+        hmacValid: false,
+        outcome: 'rejected',
+        statusCode: 401,
+        note: 'Invalid X-SasaPay-Signature HMAC header.',
+      });
+      res.status(401).json({ ok: false, error: 'Invalid SasaPay HMAC signature.' });
+      return;
+    }
+
+    const rawBodyObj = (req.body || {}) as Record<string, unknown>;
+    const nestedData =
+      rawBodyObj.data && typeof rawBodyObj.data === 'object'
+        ? (rawBodyObj.data as Record<string, unknown>)
+        : {};
+    // Merge only non-empty top-level keys so blank/null fields never overwrite valid nested data.* fields
+    const body: Record<string, unknown> = { ...nestedData };
+    for (const [k, v] of Object.entries(rawBodyObj)) {
+      if (k !== 'data' && v !== undefined && v !== null && v !== '') {
+        body[k] = v;
+      }
+    }
+
+    const candidates = [
+      body.MerchantRequestID,
+      body.MerchantTransactionReference,
+      body.OriginatorConversationID,
+      body.CheckoutRequestID,
+      body.ConversationID,
+      body.InvoiceNumber,
+      body.BillRefNumber,
+      body.AccountReference,
+      nestedData.MerchantRequestID,
+      nestedData.CheckoutRequestID,
+      nestedData.AccountReference,
+    ]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean);
+    const primaryRef = candidates[0] || '';
+    const entry = candidates.map((key) => paymentLedger.get(key)).find(Boolean);
+
+    const trustedSource = trustedSasaPayIps.has(remoteIp) || hmacValid;
+    if (!trustedSource) {
+      // Fail-closed: if the callback arrives behind a proxy or from a new SasaPay IP without HMAC,
+      // verify the transaction directly with SasaPay's status-query API before crediting anything.
+      if (!entry || entry.provider !== 'sasapay' || entry.status !== 'pending' || !sasaCfg.apiKey || !sasaCfg.secretKey) {
+        recordPaymentCallbackLog({
+          provider: 'sasapay',
+          reference: primaryRef,
+          sourceIp: remoteIp,
+          hmacValid,
+          outcome: 'rejected',
+          statusCode: 401,
+          note: entry ? `Untrusted source for ${entry.status} tx` : 'Untrusted source & unknown reference',
+        });
+        res.status(401).json({ ok: false, error: 'Untrusted SasaPay callback source.' });
+        return;
+      }
+      try {
+        const verified = await querySasaPayTransactionStatus(
+          sasaCfg,
+          entry.providerRef || entry.reference,
+          entry.merchantCode || sasaCfg.paybillCode || sasaCfg.tillCode || sasaCfg.merchantCode
+        );
+        if (verified.status === 'completed') {
+          if (
+            verified.amount !== undefined &&
+            Number.isFinite(verified.amount) &&
+            Math.abs(verified.amount - entry.amount) >= 0.01
+          ) {
+            entry.status = 'failed';
+            entry.resultDesc = 'SasaPay callback amount did not match the requested amount.';
+            recordPaymentCallbackLog({
+              provider: 'sasapay',
+              reference: entry.reference,
+              sourceIp: remoteIp,
+              hmacValid,
+              outcome: 'failed',
+              statusCode: 200,
+              amount: verified.amount,
+              note: 'Status-query amount mismatch.',
+            });
+          } else {
+            entry.status = 'completed';
+            entry.receiptNumber = verified.receiptNumber || entry.receiptNumber || entry.providerRef || entry.reference;
+            entry.resultDesc = verified.resultDesc || 'SasaPay confirmed the transaction.';
+            recordPaymentCallbackLog({
+              provider: 'sasapay',
+              reference: entry.reference,
+              sourceIp: remoteIp,
+              hmacValid,
+              outcome: 'completed',
+              statusCode: 200,
+              amount: verified.amount ?? entry.amount,
+              note: `Verified via status-query API (${entry.receiptNumber}).`,
+            });
+          }
+          entry.updatedAt = Date.now();
+          finalizePaymentLedgerEntry(entry);
+          res.json({ ok: true, received: true, verifiedViaApi: true });
+          return;
+        }
+        if (verified.status === 'failed') {
+          entry.status = 'failed';
+          entry.resultDesc = verified.resultDesc || 'SasaPay transaction failed.';
+          entry.updatedAt = Date.now();
+          finalizePaymentLedgerEntry(entry);
+          recordPaymentCallbackLog({
+            provider: 'sasapay',
+            reference: entry.reference,
+            sourceIp: remoteIp,
+            hmacValid,
+            outcome: 'failed',
+            statusCode: 200,
+            note: entry.resultDesc,
+          });
+          res.json({ ok: true, received: true, verifiedViaApi: true });
+          return;
+        }
+      } catch {
+        // Fall through to 401 so we never credit unverified requests
+      }
+      recordPaymentCallbackLog({
+        provider: 'sasapay',
+        reference: entry.reference,
+        sourceIp: remoteIp,
+        hmacValid,
+        outcome: 'rejected',
+        statusCode: 401,
+        note: 'Unverified callback source; API status-query did not finalize.',
+      });
+      res.status(401).json({ ok: false, error: 'Untrusted SasaPay callback source.' });
+      return;
+    }
+
+    const allowedMerchantCodes = new Set(
+      [sasaCfg.merchantCode, sasaCfg.paybillCode, sasaCfg.tillCode]
+        .map((c) => String(c || '').trim())
+        .filter(Boolean)
+    );
+    if (!entry || entry.provider !== 'sasapay') {
+      recordPaymentCallbackLog({
+        provider: 'sasapay',
+        reference: primaryRef,
+        sourceIp: remoteIp,
+        hmacValid,
+        outcome: 'unknown',
+        statusCode: 404,
+        note: 'Callback reference not found in ledger.',
+      });
+      res.status(404).json({ ok: false, error: 'Payment reference not found.' });
+      return;
+    }
+    if (entry.status !== 'pending') {
+      recordPaymentCallbackLog({
+        provider: 'sasapay',
+        reference: entry.reference,
+        sourceIp: remoteIp,
+        hmacValid,
+        outcome: 'duplicate',
+        statusCode: 200,
+        note: `Duplicate ignored; already ${entry.status}.`,
+      });
+      res.json({ ok: true, received: true, duplicate: true });
+      return;
+    }
+    const resultCode = String(body.ResultCode ?? body.ResponseCode ?? '').trim();
+    const statusText = String(body.TransactionStatus ?? body.Status ?? body.status ?? '')
+      .trim()
+      .toLowerCase();
+    const isDeposit = entry.type === 'deposit';
+    const amount = parsePaymentAmount(
+      body.TransAmount ?? body.TransactionAmount ?? body.NetAmount ?? body.Amount
+    );
+    const amountMatches = Number.isFinite(amount) && Math.abs(amount - entry.amount) < 0.01;
+    const merchantCode = String(body.MerchantCode || body.BusinessShortCode || '').trim();
+    const merchantMatches =
+      !merchantCode ||
+      (entry.merchantCode ? merchantCode === entry.merchantCode : true) ||
+      allowedMerchantCodes.size === 0 ||
+      allowedMerchantCodes.has(merchantCode);
+    const isIpn =
+      !resultCode &&
+      Boolean(body.TransID || body.ThirdPartyTransID || body.TransactionCode || body.SasaPayTransactionCode) &&
+      String(body.TransactionType || 'C2B').toUpperCase().includes('C2B');
+    const paidFlag = body.Paid;
+    const paidExplicitlyTrue = paidFlag === true || String(paidFlag ?? '').toLowerCase() === 'true';
+    const paidExplicitlyFalse =
+      paidFlag === false || String(paidFlag ?? '').toLowerCase() === 'false';
+    const completedStatusWords = new Set(['success', 'successful', 'completed', 'paid', 'settled']);
+    const failedStatusWords = new Set([
+      'failed',
+      'fail',
+      'cancelled',
+      'canceled',
+      'expired',
+      'rejected',
+      'reversed',
+      'timeout',
+      'timed_out',
+    ]);
+    const succeeded =
+      (resultCode === '0' || isIpn || completedStatusWords.has(statusText) || paidExplicitlyTrue) &&
+      amountMatches &&
+      merchantMatches &&
+      !failedStatusWords.has(statusText) &&
+      (isIpn || !isDeposit || !paidExplicitlyFalse);
+    if (succeeded) {
+      entry.status = 'completed';
+      entry.receiptNumber =
+        String(
+          body.MpesaReceiptNumber ||
+            body.MPesaReceiptNumber ||
+            body.TransactionCode ||
+            body.SasaPayTransactionCode ||
+            body.TransID ||
+            ''
+        ) || undefined;
+      entry.resultDesc = 'SasaPay confirmed the transaction.';
+      recordPaymentCallbackLog({
+        provider: 'sasapay',
+        reference: entry.reference,
+        sourceIp: remoteIp,
+        hmacValid,
+        outcome: 'completed',
+        statusCode: 200,
+        amount,
+        note: `Confirmed receipt ${entry.receiptNumber || entry.providerRef || entry.reference}.`,
+      });
+    } else if (
+      (resultCode && resultCode !== '0') ||
+      failedStatusWords.has(statusText) ||
+      paidExplicitlyFalse ||
+      !merchantMatches
+    ) {
+      entry.status = 'failed';
+      entry.resultDesc = !merchantMatches
+        ? 'SasaPay merchant code did not match.'
+        : String(body.ResultDesc || body.ResponseDescription || 'SasaPay transaction failed or was cancelled.');
+      recordPaymentCallbackLog({
+        provider: 'sasapay',
+        reference: entry.reference,
+        sourceIp: remoteIp,
+        hmacValid,
+        outcome: 'failed',
+        statusCode: 200,
+        amount: Number.isFinite(amount) ? amount : undefined,
+        note: entry.resultDesc,
+      });
+    } else if (!amountMatches) {
+      entry.status = 'failed';
+      entry.resultDesc = 'SasaPay callback amount did not match the requested amount.';
+      recordPaymentCallbackLog({
+        provider: 'sasapay',
+        reference: entry.reference,
+        sourceIp: remoteIp,
+        hmacValid,
+        outcome: 'failed',
+        statusCode: 200,
+        amount: Number.isFinite(amount) ? amount : undefined,
+        note: `Expected ${entry.amount}, received ${Number.isFinite(amount) ? amount : 'invalid'}.`,
+      });
+    } else {
+      recordPaymentCallbackLog({
+        provider: 'sasapay',
+        reference: entry.reference,
+        sourceIp: remoteIp,
+        hmacValid,
+        outcome: 'pending',
+        statusCode: 200,
+        note: `Non-final callback received (code=${resultCode || 'none'}, status=${statusText || 'none'}).`,
+      });
+    }
+    entry.updatedAt = Date.now();
+    finalizePaymentLedgerEntry(entry);
+    res.json({ ok: true, received: true });
+  };
+  app.get('/api/sasapay/callback', (_req, res) => {
+    res.json({ ok: true, endpoint: 'sasapay-callback', status: 'ready' });
+  });
+  app.get('/api/sasapay/ipn', (_req, res) => {
+    res.json({ ok: true, endpoint: 'sasapay-ipn', status: 'ready' });
+  });
+  app.post('/api/sasapay/callback', handleSasaPayNotification);
+  app.post('/api/sasapay/ipn', handleSasaPayNotification);
+
+  // Safaricom Daraja STK / B2C callback handler
+  app.get('/api/daraja/callback', (_req, res) => {
+    res.json({ ok: true, endpoint: 'daraja-callback', status: 'ready' });
+  });
+  app.post('/api/daraja/callback', (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const stk = (body.Body as Record<string, unknown> | undefined)?.stkCallback as Record<string, unknown> | undefined;
+    const b2c = body.Result as Record<string, unknown> | undefined;
+    const candidates = [
+      stk?.CheckoutRequestID,
+      stk?.MerchantRequestID,
+      b2c?.OriginatorConversationID,
+      b2c?.ConversationID,
+    ].map((v) => String(v || '').trim()).filter(Boolean);
+    const entry = candidates.map((key) => paymentLedger.get(key)).find(Boolean);
+    if (!entry || entry.provider !== 'daraja') {
+      res.status(404).json({ ok: false, error: 'Daraja transaction reference not found.' });
+      return;
+    }
+    if (entry.status !== 'pending') {
+      res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+      return;
+    }
+    const resultCode = Number(stk?.ResultCode ?? b2c?.ResultCode ?? -1);
+    if (resultCode === 0) {
+      entry.status = 'completed';
+      const metaItems = ((stk?.CallbackMetadata as Record<string, unknown> | undefined)?.Item as Array<Record<string, unknown>> | undefined) || [];
+      const receiptItem = metaItems.find((i) => i.Name === 'MpesaReceiptNumber');
+      entry.receiptNumber = String(receiptItem?.Value || b2c?.TransactionID || '') || undefined;
+      entry.resultDesc = 'M-Pesa confirmed via Daraja.';
+    } else {
+      entry.status = 'failed';
+      entry.resultDesc = String(stk?.ResultDesc || b2c?.ResultDesc || 'Daraja transaction cancelled or failed.');
+    }
+    entry.updatedAt = Date.now();
+    finalizePaymentLedgerEntry(entry);
+    res.json({ ResultCode: 0, ResultDesc: 'Accepted' });
+  });
+
+  // Custom Gateway webhook callback
+  app.get('/api/custom/callback', (_req, res) => {
+    res.json({ ok: true, endpoint: 'custom-callback', status: 'ready' });
+  });
+  app.post('/api/custom/callback', (req, res) => {
+    const cCfg = getGatewayRuntimeConfig('custom');
+    const sigHeader = String(req.headers['x-webhook-signature'] || req.headers['x-signature'] || '');
+    const rawPayload =
+      (req as express.Request & { rawBody?: Buffer }).rawBody ||
+      Buffer.from(JSON.stringify(req.body || {}));
+    if (cCfg.webhookSecret) {
+      const expected = crypto.createHmac('sha256', cCfg.webhookSecret).update(rawPayload).digest('hex');
+      if (!safeHexCompare(sigHeader, expected)) {
+        res.status(401).json({ ok: false, error: 'Invalid webhook signature.' });
+        return;
+      }
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const ref = String(body.reference || body.checkoutRequestId || '').trim();
+    const entry = ref ? paymentLedger.get(ref) : undefined;
+    if (!entry || entry.provider !== 'custom') {
+      res.status(404).json({ ok: false, error: 'Reference not found.' });
+      return;
+    }
+    const st = String(body.status || '').toLowerCase();
+    if (st === 'completed' || st === 'success') {
+      entry.status = 'completed';
+      entry.receiptNumber = String(body.mpesa_receipt || body.receiptNumber || '') || undefined;
+      entry.resultDesc = 'Payment confirmed.';
+    } else if (st === 'failed' || st === 'cancelled') {
+      entry.status = 'failed';
+      entry.resultDesc = String(body.failure_reason || body.message || 'Transaction failed.');
+    }
+    entry.updatedAt = Date.now();
+    finalizePaymentLedgerEntry(entry);
+    res.json({ ok: true, received: true });
+  });
+
+  // Paystack Webhook & Callback handler (verifies HMAC-SHA512 x-paystack-signature against rawBody)
+  app.get('/api/paystack/webhook', (_req, res) => {
+    res.json({ ok: true, endpoint: 'paystack-webhook', status: 'ready' });
+  });
+  app.post('/api/paystack/webhook', (req, res) => {
+    const psCfg = getGatewayRuntimeConfig('paystack');
+    const sigHeader = String(req.headers['x-paystack-signature'] || '');
+    const secret = psCfg.secretKey || psCfg.webhookSecret;
+    const rawPayload =
+      (req as express.Request & { rawBody?: Buffer }).rawBody ||
+      Buffer.from(JSON.stringify(req.body || {}));
+    if (secret) {
+      const expected = crypto
+        .createHmac('sha512', secret)
+        .update(rawPayload)
+        .digest('hex');
+      if (!safeHexCompare(sigHeader, expected)) {
+        res.status(401).json({ ok: false, error: 'Invalid Paystack signature.' });
+        return;
+      }
+    }
+    const body = (req.body || {}) as {
+      event?: string;
+      data?: { reference?: string; transfer_code?: string; amount?: number; status?: string };
+    };
+    const ev = String(body.event || '').toLowerCase();
+    const candidates = [body.data?.reference, body.data?.transfer_code]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean);
+    const entry = candidates.map((k) => paymentLedger.get(k)).find(Boolean);
+    if (entry && entry.provider === 'paystack' && entry.status === 'pending') {
+      if (ev === 'charge.success' || ev === 'transfer.success') {
+        entry.status = 'completed';
+        entry.resultDesc = 'Paystack confirmed transaction.';
+      } else if (ev === 'transfer.failed' || ev === 'transfer.reversed' || ev === 'charge.failed') {
+        entry.status = 'failed';
+        entry.resultDesc = 'Paystack transaction failed or reversed.';
+      }
+      entry.updatedAt = Date.now();
+      finalizePaymentLedgerEntry(entry);
+    }
+    res.json({ ok: true, received: true });
+  });
+
+  app.all('/api/paystack/callback', async (req, res) => {
+    const ref = String(req.query.reference || req.query.trxref || req.body?.reference || '').trim().slice(0, 120);
+    const entry = ref ? paymentLedger.get(ref) : undefined;
+    if (entry && entry.provider === 'paystack' && entry.status === 'pending') {
+      const psCfg = getGatewayRuntimeConfig('paystack');
+      const secret = psCfg.secretKey || psCfg.apiKey;
+      if (secret) {
+        try {
+          const verifyRes = await fetch(
+            `${psCfg.baseUrl}/transaction/verify/${encodeURIComponent(ref)}`,
+            { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(8000) }
+          );
+          if (verifyRes.ok) {
+            const j = (await verifyRes.json()) as {
+              status?: boolean;
+              data?: { status?: string; reference?: string; amount?: number; id?: number | string };
+            };
+            if (j.data?.status === 'success') {
+              const paidMajor = typeof j.data.amount === 'number' ? Number((j.data.amount / 100).toFixed(2)) : entry.amount;
+              if (Math.abs(paidMajor - entry.amount) < 0.01) {
+                entry.status = 'completed';
+                entry.receiptNumber = String(j.data.reference || j.data.id || ref);
+                entry.resultDesc = 'Paystack verified transaction.';
+                entry.updatedAt = Date.now();
+                finalizePaymentLedgerEntry(entry);
+              }
+            }
+          }
+        } catch {
+          // Will verify again via /api/paystack/verify/:reference on client redirect
+        }
+      }
+    }
+    if (req.method === 'GET') {
+      const safeParam = ref ? `&reference=${encodeURIComponent(ref)}` : '';
+      res.redirect(`/?wallet=verified${safeParam}`);
+      return;
+    }
+    res.json({ ok: true, received: true });
+  });
+
+  // Direct auth-gated Paystack verification endpoint (works even if server ledger restarted during checkout)
+  app.get('/api/paystack/verify/:reference', requireFirebaseAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const ref = String(req.params.reference || '').trim().slice(0, 120);
+    if (!ref || !/^[a-zA-Z0-9._-]+$/.test(ref)) {
+      res.status(400).json({ ok: false, error: 'Invalid payment reference.' });
+      return;
+    }
+    const existing = paymentLedger.get(ref);
+    if (existing && existing.uid !== authUser.uid) {
+      res.status(403).json({ ok: false, error: 'Payment reference does not belong to this account.' });
+      return;
+    }
+    if (existing && existing.status === 'completed') {
+      finalizePaymentLedgerEntry(existing);
+      res.json({
+        ok: true,
+        status: 'completed',
+        reference: existing.reference,
+        receiptNumber: existing.receiptNumber || existing.reference,
+        amount: existing.amount,
+        currency: existing.currency || 'KES',
+        wallet: playersWalletStore.get(authUser.uid) || null,
+      });
+      return;
+    }
+
+    const psCfg = getGatewayRuntimeConfig('paystack');
+    const secret = psCfg.secretKey || psCfg.apiKey;
+    if (!secret) {
+      res.status(503).json({ ok: false, error: 'Paystack verification is not configured.' });
+      return;
+    }
+    try {
+      const verifyRes = await fetch(
+        `${psCfg.baseUrl}/transaction/verify/${encodeURIComponent(ref)}`,
+        { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(10000) }
+      );
+      const j = (await verifyRes.json().catch(() => ({}))) as {
+        status?: boolean;
+        message?: string;
+        data?: {
+          status?: string;
+          reference?: string;
+          id?: number | string;
+          amount?: number;
+          currency?: string;
+          gateway_response?: string;
+          metadata?: { uid?: string; phone?: string; countryCode?: string; custom_reference?: string };
+        };
+      };
+      if (!verifyRes.ok || !j.status || !j.data) {
+        res.status(404).json({ ok: false, status: 'pending', error: j.message || 'Transaction not verified yet.' });
+        return;
+      }
+      const metaUid = String(j.data.metadata?.uid || '').trim();
+      if (!existing && metaUid !== authUser.uid) {
+        res.status(403).json({ ok: false, error: 'This payment is not linked to your SwariBet account.' });
+        return;
+      }
+      const psStatus = String(j.data.status || '').toLowerCase();
+      const paidMajor = typeof j.data.amount === 'number' && Number.isFinite(j.data.amount)
+        ? Number((j.data.amount / 100).toFixed(2))
+        : existing?.amount || 0;
+      const currency = String(j.data.currency || existing?.currency || 'KES').toUpperCase();
+
+      if (psStatus === 'success' && paidMajor > 0) {
+        const entry: PaymentLedgerEntry = existing || {
+          reference: ref,
+          uid: authUser.uid,
+          provider: 'paystack',
+          type: 'deposit',
+          flow: 'paystack-charge',
+          amount: paidMajor,
+          phone: String(j.data.metadata?.phone || ''),
+          currency,
+          countryCode: String(j.data.metadata?.countryCode || 'KE'),
+          status: 'pending',
+          resultDesc: 'Paystack verified transaction.',
+          updatedAt: Date.now(),
+        };
+        if (Math.abs(paidMajor - entry.amount) >= 0.01) {
+          res.status(400).json({ ok: false, status: 'failed', error: 'Paid amount did not match deposit request.' });
+          return;
+        }
+        entry.status = 'completed';
+        entry.receiptNumber = String(j.data.reference || j.data.id || ref);
+        entry.resultDesc = j.data.gateway_response || 'Paystack payment verified and credited.';
+        entry.updatedAt = Date.now();
+        finalizePaymentLedgerEntry(entry);
+        res.json({
+          ok: true,
+          status: 'completed',
+          reference: entry.reference,
+          receiptNumber: entry.receiptNumber,
+          amount: entry.amount,
+          currency: entry.currency || currency,
+          wallet: playersWalletStore.get(authUser.uid) || null,
+        });
+        return;
+      }
+      if (psStatus === 'failed' || psStatus === 'abandoned' || psStatus === 'reversed') {
+        if (existing) {
+          existing.status = 'failed';
+          existing.resultDesc = j.data.gateway_response || `Paystack payment ${psStatus}.`;
+          existing.updatedAt = Date.now();
+          finalizePaymentLedgerEntry(existing);
+        }
+        res.json({
+          ok: true,
+          status: 'failed',
+          resultDesc: j.data.gateway_response || `Paystack payment ${psStatus}.`,
+        });
+        return;
+      }
+      res.json({ ok: true, status: 'pending', resultDesc: j.data.gateway_response || 'Awaiting Paystack confirmation.' });
+    } catch {
+      res.status(502).json({ ok: false, status: 'pending', error: 'Could not reach Paystack to verify right now.' });
+    }
+  });
+
+  app.get('/api/sportsbook/matches', async (req, res) => {
+    try {
+      const sportFilter = String(req.query.sport || 'all').toLowerCase().slice(0, 32);
+      const { matches: all, footballProvider } = await getLiveSportsbookMatches();
+      const filtered =
+        sportFilter === 'all' ? all : all.filter((m) => m.sport === sportFilter);
+      res.json({
+        ok: true,
+        updatedAt: new Date().toISOString(),
+        source: 'live-api',
+        footballProvider,
+        count: filtered.length,
+        matches: filtered,
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to load live sportsbook feed' });
+    }
+  });
+
+  app.get('/api/sportsbook/football/hub', async (_req, res) => {
+    try {
+      const feed = await getLiveSportsbookMatches();
+      const footballOpen = feed.matches.filter((m) => m.sport === 'football');
+      const hubCacheKey = 'sportscore_football_hub_html_v1';
+      let parsedHub = cache.get(hubCacheKey)?.data as
+        | ReturnType<typeof parseFootballHubHtml>
+        | undefined;
+
+      if (!parsedHub || (cache.get(hubCacheKey)?.expiresAt || 0) <= Date.now()) {
+        const html = await fetchSportScoreHtml('/football/');
+        if (html) {
+          parsedHub = parseFootballHubHtml(html);
+          cache.set(hubCacheKey, { expiresAt: Date.now() + 10 * 60_000, data: parsedHub });
+        }
+      }
+
+      const safeHub = parsedHub || { topCompetitions: [], topLeagues: [], topScorers: [] };
+      res.json({
+        ok: true,
+        topCompetitions: safeHub.topCompetitions,
+        topLeagues: safeHub.topLeagues,
+        topScorers: safeHub.topScorers,
+        recentResults: feed.finishedMatches || [],
+        counts: {
+          live: footballOpen.filter((m) => m.isLive).length,
+          scheduled: footballOpen.filter((m) => !m.isLive).length,
+          finished: (feed.finishedMatches || []).length,
+        },
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to load SportScore football hub' });
+    }
+  });
+
+  const COMP_PATH_RE = /^\/football\/competition\/[a-z0-9\-_]+\/[a-z0-9\-_]+\/[a-z0-9]+\/?$/i;
+  app.get('/api/sportsbook/standings', async (req, res) => {
+    const rawPath = String(req.query.path || '').trim();
+    if (!COMP_PATH_RE.test(rawPath)) {
+      res.status(400).json({ ok: false, error: 'Invalid competition path.' });
+      return;
+    }
+    const cacheKey = `sportscore_standings_${rawPath}`;
+    const hit = cache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      res.json(hit.data);
+      return;
+    }
+    try {
+      const html = await fetchSportScoreHtml(rawPath);
+      if (!html) {
+        res.status(502).json({ ok: false, error: 'Competition standings unavailable.' });
+        return;
+      }
+      const parsed = parseCompetitionStandingsHtml(html, rawPath);
+      const payload = { ok: true, path: rawPath, ...parsed };
+      cache.set(cacheKey, { expiresAt: Date.now() + 15 * 60_000, data: payload });
+      res.json(payload);
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to load standings.' });
+    }
+  });
+
+  const MATCH_PATH_RE = /^\/football\/match\/[a-z0-9\-_]+\/[a-z0-9]+\/?$/i;
+  app.get('/api/sportsbook/match-details', async (req, res) => {
+    const rawPath = String(req.query.path || '').trim();
+    if (!MATCH_PATH_RE.test(rawPath)) {
+      res.status(400).json({ ok: false, error: 'Invalid match path.' });
+      return;
+    }
+    const cacheKey = `sportscore_match_details_${rawPath}`;
+    const hit = cache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      res.json(hit.data);
+      return;
+    }
+    try {
+      const html = await fetchSportScoreHtml(rawPath);
+      if (!html) {
+        res.status(502).json({ ok: false, error: 'Match details unavailable.' });
+        return;
+      }
+      const payload = parseFootballMatchDetailsHtml(html, rawPath);
+      cache.set(cacheKey, { expiresAt: Date.now() + 2 * 60_000, data: payload });
+      res.json(payload);
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to load match details.' });
+    }
+  });
+
+  // Dynamic Web App Manifest so Admin Name & App Logo update installed PWAs
+  app.get('/manifest.webmanifest', async (req, res) => {
+    const origin = resolveOriginUrl(req);
+    const siteName = siteConfig.siteName || 'SwariBet';
+    const customAppIcon = siteConfig.appLogoUrl || siteConfig.logoUrl || '';
+    const iconVersion = siteConfig.updatedAtIso
+      ? Date.parse(siteConfig.updatedAtIso) || Date.now()
+      : Date.now();
+    const icons = customAppIcon
+      ? [
+          {
+            src: appendAssetVersion(absolutizeAssetUrl(origin, customAppIcon), iconVersion),
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: appendAssetVersion(absolutizeAssetUrl(origin, customAppIcon), iconVersion),
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: appendAssetVersion(absolutizeAssetUrl(origin, customAppIcon), iconVersion),
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ]
+      : [];
+
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    await syncSiteConfigFromFirestore().catch(() => {});
+    const syncedName = siteConfig.siteName || 'SwariBet';
+    const syncedAppIcon = siteConfig.appLogoUrl || siteConfig.logoUrl || '';
+    const syncedVersion = siteConfig.updatedAtIso
+      ? Date.parse(siteConfig.updatedAtIso) || iconVersion
+      : iconVersion;
+    const syncedIcons = syncedAppIcon
+      ? [
+          {
+            src: appendAssetVersion(absolutizeAssetUrl(origin, syncedAppIcon), syncedVersion),
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: appendAssetVersion(absolutizeAssetUrl(origin, syncedAppIcon), syncedVersion),
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: appendAssetVersion(absolutizeAssetUrl(origin, syncedAppIcon), syncedVersion),
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ]
+      : icons;
+    res.json({
+      id: '/',
+      name: `${syncedName} — Sports Betting & Casino`,
+      short_name: syncedName.slice(0, 16) || 'SwariBet',
+      description: `${syncedName} — Kenya's fast sportsbook, live in-play betting, Mega Jackpots, and Aviator crash casino with instant M-Pesa payouts.`,
+      theme_color: '#0B111B',
+      background_color: '#0B111B',
+      display: 'standalone',
+      start_url: '/',
+      scope: '/',
+      icons: syncedIcons,
+    });
+  });
+
+  // Serve root Firebase Cloud Messaging service worker with explicit scope & no-store headers
+  app.get('/firebase-messaging-sw.js', (_req, res) => {
+    const swPath = path.resolve(__dirname, 'public', 'firebase-messaging-sw.js');
+    if (!fs.existsSync(swPath)) {
+      res.status(404).type('text/plain').send('Service worker not found');
+      return;
+    }
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.setHeader('Cache-Control', 'no-store, max-age=0, must-revalidate');
+    res.sendFile(swPath);
+  });
+
+  // Always serve generated/studio raster images & public assets across dev/prod and reverse proxies
+  app.use('/src/assets/images', express.static(path.resolve(__dirname, 'src/assets/images')));
+  app.use(express.static(path.resolve(__dirname, 'public'), { index: false }));
+
+  function escapeHtmlAttr(input: string): string {
+    return input
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function resolveOriginUrl(req: express.Request): string {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+      .split(',')[0]
+      .trim();
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000')
+      .split(',')[0]
+      .trim();
+    return `${proto}://${host}`;
+  }
+
+  function resolveHostLabel(req: express.Request): string {
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'swaribet.shop')
+      .split(',')[0]
+      .trim();
+    return host || 'swaribet.shop';
+  }
+
+  function absolutizeAssetUrl(origin: string, maybeRel: string): string {
+    if (!maybeRel) return `${origin}/src/assets/images/game_aviator_plane_1797438525048.jpg`;
+    if (/^https?:\/\//i.test(maybeRel)) return maybeRel;
+    return `${origin}${maybeRel.startsWith('/') ? '' : '/'}${maybeRel}`;
+  }
+
+  function appendAssetVersion(url: string, version: string | number): string {
+    const clean = String(url || '').trim();
+    if (!clean || clean.startsWith('data:') || clean.startsWith('blob:')) return clean;
+    const ver = String(version || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!ver) return clean;
+    try {
+      const parsed = new URL(clean);
+      parsed.searchParams.set('v', ver);
+      return parsed.toString();
+    } catch {
+      return `${clean}${clean.includes('?') ? '&' : '?'}v=${encodeURIComponent(ver)}`;
+    }
+  }
+
+  function cleanSvgText(input: string, maxLen = 80): string {
+    const asciiSafe = String(input || '')
+      .replace(/[\u{10000}-\u{10FFFF}]/gu, '')
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, maxLen);
+    return escapeHtmlAttr(asciiSafe);
+  }
+
+  function wrapSvgLines(input: string, maxChars = 34, maxLines = 2): string[] {
+    const clean = String(input || '')
+      .replace(/[\u{10000}-\u{10FFFF}]/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean) return [];
+    const words = clean.split(' ');
+    const lines: string[] = [];
+    let current = '';
+    for (const w of words) {
+      const candidate = current ? `${current} ${w}` : w;
+      if (candidate.length <= maxChars) {
+        current = candidate;
+      } else {
+        if (current) lines.push(current);
+        current = w.slice(0, maxChars);
+        if (lines.length >= maxLines) break;
+      }
+    }
+    if (current && lines.length < maxLines) {
+      lines.push(current);
+    }
+    return lines.slice(0, maxLines).map((l) => escapeHtmlAttr(l));
+  }
+
+  function isSafeRemoteImageUrl(rawUrl: string): boolean {
+    try {
+      const u = new URL(rawUrl);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+      const host = u.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host.endsWith('.local') ||
+        /^10\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^169\.254\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+      ) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function loadOgImageBuffer(sourceUrl: string): Promise<Buffer | null> {
+    const clean = String(sourceUrl || '').trim();
+    if (!clean) return null;
+    const cached = ogAssetCache.get(clean);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.buffer;
+    }
+    let result: Buffer | null = null;
+    try {
+      let rawBuf: Buffer | null = null;
+      if (clean.startsWith('data:image/')) {
+        const commaIdx = clean.indexOf(',');
+        if (commaIdx > 0) {
+          const header = clean.slice(0, commaIdx);
+          const payload = clean.slice(commaIdx + 1);
+          rawBuf = header.includes(';base64')
+            ? Buffer.from(payload, 'base64')
+            : Buffer.from(decodeURIComponent(payload), 'utf8');
+        }
+      } else if (clean.startsWith('/') && !clean.includes('..')) {
+        const rel = clean.replace(/^\/+/, '');
+        const candidates = [
+          path.resolve(__dirname, rel),
+          path.resolve(__dirname, 'dist', rel),
+          path.resolve(__dirname, 'public', rel),
+        ];
+        for (const candidate of candidates) {
+          if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+            rawBuf = fs.readFileSync(candidate);
+            break;
+          }
+        }
+      } else if (isSafeRemoteImageUrl(clean)) {
+        const res = await fetch(clean, {
+          cache: 'no-store',
+          headers: { Accept: 'image/*' },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (res.ok) {
+          const contentLen = Number(res.headers.get('content-length') || 0);
+          if (!contentLen || contentLen <= 5 * 1024 * 1024) {
+            const ab = await res.arrayBuffer();
+            if (ab.byteLength > 0 && ab.byteLength <= 5 * 1024 * 1024) {
+              rawBuf = Buffer.from(ab);
+            }
+          }
+        }
+      }
+      if (rawBuf) {
+        result = await sharp(rawBuf).rotate().png().toBuffer();
+      }
+    } catch {
+      result = null;
+    }
+    if (ogAssetCache.size > 60) {
+      const oldestKey = ogAssetCache.keys().next().value;
+      if (oldestKey) ogAssetCache.delete(oldestKey);
+    }
+    ogAssetCache.set(clean, { expiresAt: Date.now() + 30_000, buffer: result });
+    return result;
+  }
+
+  async function loadRoundedBrandBadge(): Promise<Buffer | null> {
+    const iconCandidate = siteConfig.appLogoUrl || siteConfig.faviconUrl || siteConfig.logoUrl || '';
+    if (!iconCandidate) return null;
+    const buf = await loadOgImageBuffer(iconCandidate);
+    if (!buf) return null;
+    try {
+      const mask = Buffer.from(
+        `<svg width="56" height="56"><rect x="0" y="0" width="56" height="56" rx="13" ry="13" fill="#ffffff"/></svg>`
+      );
+      return await sharp(buf)
+        .resize(56, 56, { fit: 'cover', position: 'centre' })
+        .composite([{ input: mask, blend: 'dest-in' }])
+        .png()
+        .toBuffer();
+    } catch {
+      return null;
+    }
+  }
+
+  function resolveCasinoGameForShare(slugOrId: string) {
+    const clean = slugOrId.toLowerCase().trim();
+    if (!clean) return null;
+    return (
+      CASINO_GAMES.find(
+        (g) => g.slug.toLowerCase() === clean || g.id.toLowerCase() === clean || g.playPath.toLowerCase().endsWith(`/${clean}`)
+      ) || null
+    );
+  }
+
+  function buildWatermarkOverlaySvg(params: {
+    siteName: string;
+    hostLabel: string;
+    badgeLabel: string;
+    hasBrandLogo: boolean;
+    accentColor?: string;
+  }): string {
+    const safeBrand = cleanSvgText(params.siteName || 'SwariBet', 24) || 'SwariBet';
+    const safeHost = cleanSvgText(params.hostLabel || 'swaribet.shop', 42) || 'swaribet.shop';
+    const safeBadge = cleanSvgText(params.badgeLabel || 'SPORTS & CASINO', 28);
+    const accent = params.accentColor || '#10B981';
+    const wmText = `${safeBrand.toUpperCase()}  •  ${safeHost}`;
+    const pillWidth = Math.min(440, 130 + Math.max(safeBrand.length, safeHost.length) * 11);
+    const textOffsetX = params.hasBrandLogo ? 124 : 114;
+
+    return `
+      <g opacity="0.085" transform="rotate(-20 600 315)">
+        <text x="-80" y="130" fill="#FFFFFF" font-size="34" font-weight="800" font-family="DejaVu Sans, Arial, sans-serif" letter-spacing="4">${wmText}    ${wmText}</text>
+        <text x="80" y="320" fill="#FFFFFF" font-size="34" font-weight="800" font-family="DejaVu Sans, Arial, sans-serif" letter-spacing="4">${wmText}    ${wmText}</text>
+        <text x="-40" y="510" fill="#FFFFFF" font-size="34" font-weight="800" font-family="DejaVu Sans, Arial, sans-serif" letter-spacing="4">${wmText}    ${wmText}</text>
+      </g>
+      <rect x="40" y="32" width="${pillWidth}" height="76" rx="18" fill="#070D17" fill-opacity="0.82" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5" />
+      ${
+        params.hasBrandLogo
+          ? `<rect x="52" y="42" width="56" height="56" rx="13" fill="#0F172A" />`
+          : `<rect x="52" y="42" width="50" height="56" rx="13" fill="${accent}" /><text x="77" y="80" text-anchor="middle" fill="#06120E" font-size="30" font-weight="900" font-family="DejaVu Sans, Arial, sans-serif">${safeBrand.charAt(0).toUpperCase()}</text>`
+      }
+      <text x="${textOffsetX}" y="66" fill="#FFFFFF" font-size="25" font-weight="800" font-family="DejaVu Sans, Arial, sans-serif">${safeBrand}</text>
+      <circle cx="${textOffsetX + 6}" cy="87" r="4.5" fill="${accent}" />
+      <text x="${textOffsetX + 18}" y="92" fill="#CBD5E1" font-size="16" font-weight="600" font-family="DejaVu Sans Mono, DejaVu Sans, Arial, sans-serif">${safeHost}</text>
+      <rect x="860" y="40" width="300" height="44" rx="22" fill="${accent}" fill-opacity="0.92" />
+      <text x="1010" y="68" text-anchor="middle" fill="#04130D" font-size="17" font-weight="900" font-family="DejaVu Sans, Arial, sans-serif" letter-spacing="1.2">${safeBadge}</text>
+      <rect x="850" y="566" width="310" height="36" rx="10" fill="#070D17" fill-opacity="0.78" stroke="#FFFFFF" stroke-opacity="0.18" />
+      <text x="1005" y="590" text-anchor="middle" fill="#E2E8F0" font-size="16" font-weight="700" font-family="DejaVu Sans Mono, DejaVu Sans, Arial, sans-serif">https://${safeHost}</text>
+    `;
+  }
+
+  async function renderPhotoBannerOg(params: {
+    bgImageUrl: string;
+    siteName: string;
+    hostLabel: string;
+    badgeLabel: string;
+    title: string;
+    subtitle: string;
+    ctaLabel?: string;
+    accentColor?: string;
+    centerLogoBackdrop?: boolean;
+  }): Promise<Buffer> {
+    const [bgBuf, badgeLogoBuf] = await Promise.all([
+      loadOgImageBuffer(params.bgImageUrl),
+      loadRoundedBrandBadge(),
+    ]);
+    const accent = params.accentColor || '#10B981';
+    const titleLines = wrapSvgLines(params.title, 34, 2);
+    const subLines = wrapSvgLines(params.subtitle, 58, 2);
+    const titleSvg = titleLines
+      .map(
+        (line, i) =>
+          `<text x="46" y="${438 + i * 54}" fill="#FFFFFF" font-size="44" font-weight="900" font-family="DejaVu Sans, Arial, sans-serif">${line}</text>`
+      )
+      .join('');
+    const subStartY = titleLines.length > 1 ? 536 : 494;
+    const subSvg = subLines
+      .map(
+        (line, i) =>
+          `<text x="46" y="${subStartY + i * 28}" fill="#E2E8F0" font-size="22" font-weight="500" font-family="DejaVu Sans, Arial, sans-serif">${line}</text>`
+      )
+      .join('');
+    const ctaText = cleanSvgText(params.ctaLabel || 'Open & Play Now', 24);
+    const watermark = buildWatermarkOverlaySvg({
+      siteName: params.siteName,
+      hostLabel: params.hostLabel,
+      badgeLabel: params.badgeLabel,
+      hasBrandLogo: Boolean(badgeLogoBuf),
+      accentColor: accent,
+    });
+
+    const overlaySvg = Buffer.from(`
+      <svg width="1200" height="630" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="scrim" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#060B14" stop-opacity="0.38" />
+            <stop offset="48%" stop-color="#060B14" stop-opacity="0.22" />
+            <stop offset="78%" stop-color="#060B14" stop-opacity="0.82" />
+            <stop offset="100%" stop-color="#060B14" stop-opacity="0.96" />
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="1200" height="630" fill="url(#scrim)" />
+        ${
+          params.centerLogoBackdrop
+            ? `<rect x="820" y="160" width="300" height="300" rx="44" fill="#0F172A" fill-opacity="0.85" stroke="${accent}" stroke-opacity="0.5" stroke-width="2" />`
+            : ''
+        }
+        ${titleSvg}
+        ${subSvg}
+        <rect x="46" y="560" width="250" height="44" rx="12" fill="${accent}" />
+        <text x="171" y="588" text-anchor="middle" fill="#04130D" font-size="18" font-weight="900" font-family="DejaVu Sans, Arial, sans-serif">${ctaText}</text>
+        ${watermark}
+      </svg>
+    `);
+
+    type SharpCompositeLayer = Parameters<ReturnType<typeof sharp>['composite']>[0][number];
+    const layers: SharpCompositeLayer[] = [];
+    let base: ReturnType<typeof sharp>;
+
+    if (bgBuf && !params.centerLogoBackdrop) {
+      base = sharp(bgBuf).resize(1200, 630, { fit: 'cover', position: 'centre' });
+    } else {
+      base = sharp({
+        create: {
+          width: 1200,
+          height: 630,
+          channels: 3,
+          background: { r: 10, g: 16, b: 27 },
+        },
+      });
+    }
+
+    layers.push({ input: overlaySvg, top: 0, left: 0 });
+    if (params.centerLogoBackdrop && bgBuf) {
+      const showcase = await sharp(bgBuf)
+        .resize(240, 240, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+        .png()
+        .toBuffer();
+      layers.push({ input: showcase, top: 190, left: 850 });
+    }
+    if (badgeLogoBuf) {
+      layers.push({ input: badgeLogoBuf, top: 42, left: 52 });
+    }
+
+    return await base.composite(layers).jpeg({ quality: 86, mozjpeg: true }).toBuffer();
+  }
+
+  async function renderSlipOg(params: {
+    siteName: string;
+    hostLabel: string;
+    slip: SharedSlipRecord;
+  }): Promise<Buffer> {
+    const badgeLogoBuf = await loadRoundedBrandBadge();
+    const totalOdds = params.slip.selections.reduce((acc, s) => acc * (s.odds || 1), 1);
+    const potentialWin = Math.round(params.slip.stake * totalOdds);
+    const watermark = buildWatermarkOverlaySvg({
+      siteName: params.siteName,
+      hostLabel: params.hostLabel,
+      badgeLabel: `SLIP • ${params.slip.code}`,
+      hasBrandLogo: Boolean(badgeLogoBuf),
+      accentColor: '#10B981',
+    });
+
+    const visibleLegs = params.slip.selections.slice(0, 4);
+    const legRowsSvg = visibleLegs
+      .map((leg, idx) => {
+        const y = 148 + idx * 82;
+        const matchText = cleanSvgText(leg.matchLabel, 42);
+        const pickText = cleanSvgText(`${leg.marketLabel} • ${leg.pickLabel}`, 44);
+        const oddsText = Number(leg.odds || 1).toFixed(2);
+        return `
+          <rect x="44" y="${y}" width="720" height="70" rx="14" fill="#131D2E" stroke="#1E293B" stroke-width="1.5" />
+          <text x="66" y="${y + 29}" fill="#FFFFFF" font-size="20" font-weight="800" font-family="DejaVu Sans, Arial, sans-serif">${matchText}</text>
+          <text x="66" y="${y + 54}" fill="#94A3B8" font-size="16" font-weight="600" font-family="DejaVu Sans, Arial, sans-serif">${pickText}</text>
+          <rect x="646" y="${y + 15}" width="98" height="40" rx="10" fill="#10B981" fill-opacity="0.18" stroke="#10B981" stroke-opacity="0.6" />
+          <text x="695" y="${y + 42}" text-anchor="middle" fill="#34D399" font-size="20" font-weight="900" font-family="DejaVu Sans Mono, Arial, sans-serif">${oddsText}</text>
+        `;
+      })
+      .join('');
+
+    const extraCount = Math.max(0, params.slip.selections.length - 4);
+    const svg = Buffer.from(`
+      <svg width="1200" height="630" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="glow" cx="85%" cy="35%" r="60%">
+            <stop offset="0%" stop-color="#10B981" stop-opacity="0.22" />
+            <stop offset="100%" stop-color="#0B111B" stop-opacity="0" />
+          </radialGradient>
+        </defs>
+        <rect x="0" y="0" width="1200" height="630" fill="#0B111B" />
+        <rect x="0" y="0" width="1200" height="630" fill="url(#glow)" />
+        ${legRowsSvg}
+        ${
+          extraCount > 0
+            ? `<text x="52" y="505" fill="#94A3B8" font-size="18" font-weight="700" font-family="DejaVu Sans, Arial, sans-serif">+ ${extraCount} more selection${extraCount === 1 ? '' : 's'} inside this bet slip</text>`
+            : ''
+        }
+        <rect x="794" y="148" width="366" height="328" rx="22" fill="#111A29" stroke="#10B981" stroke-opacity="0.45" stroke-width="2" />
+        <text x="826" y="198" fill="#94A3B8" font-size="17" font-weight="700" font-family="DejaVu Sans, Arial, sans-serif">MULTI-BET SUMMARY (${params.slip.selections.length} LEGS)</text>
+        <text x="826" y="256" fill="#34D399" font-size="52" font-weight="900" font-family="DejaVu Sans Mono, Arial, sans-serif">${totalOdds.toFixed(2)}x</text>
+        <text x="826" y="290" fill="#CBD5E1" font-size="16" font-weight="600" font-family="DejaVu Sans, Arial, sans-serif">Total Combined Odds</text>
+        <line x1="826" y1="316" x2="1128" y2="316" stroke="#1E293B" stroke-width="2" />
+        <text x="826" y="354" fill="#94A3B8" font-size="17" font-weight="600" font-family="DejaVu Sans, Arial, sans-serif">Stake: <tspan fill="#FFFFFF" font-weight="800">KES ${params.slip.stake.toLocaleString()}</tspan></text>
+        <text x="826" y="392" fill="#94A3B8" font-size="17" font-weight="600" font-family="DejaVu Sans, Arial, sans-serif">Est. Win: <tspan fill="#FBBF24" font-weight="900">KES ${potentialWin.toLocaleString()}</tspan></text>
+        <rect x="826" y="416" width="302" height="44" rx="12" fill="#10B981" />
+        <text x="977" y="444" text-anchor="middle" fill="#04130D" font-size="18" font-weight="900" font-family="DejaVu Sans, Arial, sans-serif">Tap Link to Load &amp; Place Bet</text>
+        ${watermark}
+      </svg>
+    `);
+
+    type SharpCompositeLayer = Parameters<ReturnType<typeof sharp>['composite']>[0][number];
+    const layers: SharpCompositeLayer[] = [{ input: svg, top: 0, left: 0 }];
+    if (badgeLogoBuf) {
+      layers.push({ input: badgeLogoBuf, top: 42, left: 52 });
+    }
+    return await sharp({
+      create: { width: 1200, height: 630, channels: 3, background: { r: 11, g: 17, b: 27 } },
+    })
+      .composite(layers)
+      .jpeg({ quality: 86, mozjpeg: true })
+      .toBuffer();
+  }
+
+  async function renderMatchOg(params: {
+    siteName: string;
+    hostLabel: string;
+    match: any;
+  }): Promise<Buffer> {
+    const badgeLogoBuf = await loadRoundedBrandBadge();
+    const m = params.match;
+    const isLive = Boolean(m?.isLive);
+    const home = cleanSvgText(m?.homeTeam || 'Home Team', 26);
+    const away = cleanSvgText(m?.awayTeam || 'Away Team', 26);
+    const league = cleanSvgText(`${m?.country ? `${m.country} • ` : ''}${m?.league || 'Matchday'}`, 48);
+    const statusLabel = cleanSvgText(
+      isLive ? `LIVE ${m?.liveMinute || ''} • SCORE ${m?.homeScore ?? 0}:${m?.awayScore ?? 0}` : `KICKOFF ${m?.startTimeLabel || m?.kickoff || 'TODAY'}`,
+      36
+    );
+    const odds1x2: Array<{ shortLabel?: string; odds?: number }> = Array.isArray(m?.markets?.['1X2'])
+      ? m.markets['1X2']
+      : [];
+    const o1 = odds1x2[0]?.odds ? Number(odds1x2[0].odds).toFixed(2) : '2.10';
+    const ox = odds1x2[1]?.odds ? Number(odds1x2[1].odds).toFixed(2) : '3.30';
+    const o2 = odds1x2[2]?.odds ? Number(odds1x2[2].odds).toFixed(2) : '3.40';
+    const watermark = buildWatermarkOverlaySvg({
+      siteName: params.siteName,
+      hostLabel: params.hostLabel,
+      badgeLabel: isLive ? 'LIVE IN-PLAY' : 'MATCH ODDS',
+      hasBrandLogo: Boolean(badgeLogoBuf),
+      accentColor: isLive ? '#EF4444' : '#10B981',
+    });
+
+    const svg = Buffer.from(`
+      <svg width="1200" height="630" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <radialGradient id="pitch" cx="50%" cy="45%" r="65%">
+            <stop offset="0%" stop-color="#10B981" stop-opacity="0.18" />
+            <stop offset="100%" stop-color="#0B111B" stop-opacity="0" />
+          </radialGradient>
+        </defs>
+        <rect x="0" y="0" width="1200" height="630" fill="#0B111B" />
+        <rect x="0" y="0" width="1200" height="630" fill="url(#pitch)" />
+        <rect x="44" y="142" width="1112" height="390" rx="26" fill="#111A2A" stroke="#1E293B" stroke-width="2" />
+        <text x="600" y="192" text-anchor="middle" fill="#94A3B8" font-size="20" font-weight="700" font-family="DejaVu Sans, Arial, sans-serif">${league}</text>
+        <rect x="430" y="212" width="340" height="36" rx="18" fill="${isLive ? '#EF4444' : '#10B981'}" fill-opacity="0.18" />
+        <text x="600" y="236" text-anchor="middle" fill="${isLive ? '#FCA5A5' : '#6EE7B7'}" font-size="16" font-weight="800" font-family="DejaVu Sans, Arial, sans-serif">${statusLabel}</text>
+        <text x="340" y="328" text-anchor="middle" fill="#FFFFFF" font-size="38" font-weight="900" font-family="DejaVu Sans, Arial, sans-serif">${home}</text>
+        <text x="600" y="330" text-anchor="middle" fill="${isLive ? '#FBBF24' : '#64748B'}" font-size="36" font-weight="900" font-family="DejaVu Sans Mono, Arial, sans-serif">${isLive ? `${m?.homeScore ?? 0} : ${m?.awayScore ?? 0}` : 'VS'}</text>
+        <text x="860" y="328" text-anchor="middle" fill="#FFFFFF" font-size="38" font-weight="900" font-family="DejaVu Sans, Arial, sans-serif">${away}</text>
+        <rect x="140" y="402" width="280" height="84" rx="16" fill="#172336" stroke="#334155" />
+        <text x="280" y="434" text-anchor="middle" fill="#94A3B8" font-size="16" font-weight="700" font-family="DejaVu Sans, Arial, sans-serif">HOME (1)</text>
+        <text x="280" y="470" text-anchor="middle" fill="#34D399" font-size="30" font-weight="900" font-family="DejaVu Sans Mono, Arial, sans-serif">${o1}</text>
+        <rect x="460" y="402" width="280" height="84" rx="16" fill="#172336" stroke="#334155" />
+        <text x="600" y="434" text-anchor="middle" fill="#94A3B8" font-size="16" font-weight="700" font-family="DejaVu Sans, Arial, sans-serif">DRAW (X)</text>
+        <text x="600" y="470" text-anchor="middle" fill="#34D399" font-size="30" font-weight="900" font-family="DejaVu Sans Mono, Arial, sans-serif">${ox}</text>
+        <rect x="780" y="402" width="280" height="84" rx="16" fill="#172336" stroke="#334155" />
+        <text x="920" y="434" text-anchor="middle" fill="#94A3B8" font-size="16" font-weight="700" font-family="DejaVu Sans, Arial, sans-serif">AWAY (2)</text>
+        <text x="920" y="470" text-anchor="middle" fill="#34D399" font-size="30" font-weight="900" font-family="DejaVu Sans Mono, Arial, sans-serif">${o2}</text>
+        ${watermark}
+      </svg>
+    `);
+
+    type SharpCompositeLayer = Parameters<ReturnType<typeof sharp>['composite']>[0][number];
+    const layers: SharpCompositeLayer[] = [{ input: svg, top: 0, left: 0 }];
+    if (badgeLogoBuf) {
+      layers.push({ input: badgeLogoBuf, top: 42, left: 52 });
+    }
+    return await sharp({
+      create: { width: 1200, height: 630, channels: 3, background: { r: 11, g: 17, b: 27 } },
+    })
+      .composite(layers)
+      .jpeg({ quality: 86, mozjpeg: true })
+      .toBuffer();
+  }
+
+  function pickHomeHeroVisual(): { url: string; centerLogoBackdrop: boolean } {
+    const activeSlideImg = siteConfig.slides.find(
+      (s) => s.active && s.imageUrl && inferMediaType(s.imageUrl, s.mediaType) === 'image'
+    )?.imageUrl;
+    if (activeSlideImg) return { url: activeSlideImg, centerLogoBackdrop: false };
+    const activeAdvertImg = siteConfig.adverts.find(
+      (a) => a.active && a.imageUrl && inferMediaType(a.imageUrl, a.mediaType) === 'image'
+    )?.imageUrl;
+    if (activeAdvertImg) return { url: activeAdvertImg, centerLogoBackdrop: false };
+    if (siteConfig.megaJackpotBgUrl && siteConfig.megaJackpotBgType !== 'video') {
+      return { url: siteConfig.megaJackpotBgUrl, centerLogoBackdrop: false };
+    }
+    if (siteConfig.appLogoUrl || siteConfig.logoUrl) {
+      return {
+        url: siteConfig.appLogoUrl || siteConfig.logoUrl,
+        centerLogoBackdrop: true,
+      };
+    }
+    return {
+      url: '/src/assets/images/game_aviator_plane_1797438525048.jpg',
+      centerLogoBackdrop: false,
+    };
+  }
+
+  app.get('/api/og-image.jpg', async (req, res) => {
+    await syncSiteConfigFromFirestore().catch(() => {});
+    const hostLabel = resolveHostLabel(req);
+    const siteName = siteConfig.siteName || 'SwariBet';
+    const posterId = typeof req.query.poster === 'string' ? req.query.poster.trim() : '';
+    const slipCode = typeof req.query.slip === 'string' ? req.query.slip.trim().toUpperCase() : '';
+    const matchId = typeof req.query.match === 'string' ? req.query.match.trim() : '';
+    const gameSlug = typeof req.query.game === 'string' ? req.query.game.trim() : '';
+    const refCode = typeof req.query.ref === 'string' ? req.query.ref.trim().toUpperCase() : '';
+    const kind = typeof req.query.kind === 'string' ? req.query.kind.trim().toLowerCase() : 'home';
+
+    try {
+      let jpegBuffer: Buffer | null = null;
+
+      if (posterId) {
+        const slide = siteConfig.slides.find((s) => s.id === posterId);
+        const advert = siteConfig.adverts.find((a) => a.id === posterId);
+        const flash = siteConfig.flashAdverts.find((f) => f.id === posterId);
+        const found = slide || advert || flash;
+        if (found) {
+          const isImg = found.imageUrl && inferMediaType(found.imageUrl, found.mediaType) === 'image';
+          const fallbackHero = pickHomeHeroVisual();
+          jpegBuffer = await renderPhotoBannerOg({
+            bgImageUrl: isImg ? found.imageUrl : fallbackHero.url,
+            centerLogoBackdrop: !isImg && fallbackHero.centerLogoBackdrop,
+            siteName,
+            hostLabel,
+            badgeLabel:
+              ('badge' in found && found.badge) ||
+              ('kicker' in found && found.kicker) ||
+              'PROMO POSTER',
+            title: found.title,
+            subtitle:
+              ('subtitle' in found && found.subtitle) ||
+              ('message' in found && found.message) ||
+              `Tap to claim on ${siteName}`,
+            ctaLabel: found.ctaLabel || 'Open Promo',
+            accentColor: '#F59E0B',
+          });
+        }
+      }
+
+      if (!jpegBuffer && slipCode) {
+        let slip = sharedSlips.get(slipCode);
+        if (!slip && /^SW[A-Z0-9]{4,8}$/.test(slipCode)) {
+          const remoteSlip = await fetchFirestorePublicDoc(`sharedSlips/${slipCode}`).catch(() => null);
+          if (remoteSlip && Array.isArray(remoteSlip.selections)) {
+            slip = {
+              code: slipCode,
+              stake: Number(remoteSlip.stake) || 100,
+              selections: remoteSlip.selections as SharedSlipRecord['selections'],
+              createdAt: Date.now(),
+            };
+            sharedSlips.set(slipCode, slip);
+          }
+        }
+        if (slip && slip.selections.length > 0) {
+          jpegBuffer = await renderSlipOg({ siteName, hostLabel, slip });
+        }
+      }
+
+      if (!jpegBuffer && matchId) {
+        let cached = cache.get('sportscore_all_matches_v3') as CachedEntry<{ matches: any[] }> | undefined;
+        if (!cached?.data?.matches?.length) {
+          await getLiveSportsbookMatches().catch(() => {});
+          cached = cache.get('sportscore_all_matches_v3') as CachedEntry<{ matches: any[] }> | undefined;
+        }
+        const foundMatch = cached?.data?.matches?.find((m) => m.id === matchId);
+        if (foundMatch) {
+          jpegBuffer = await renderMatchOg({ siteName, hostLabel, match: foundMatch });
+        }
+      }
+
+      if (!jpegBuffer && gameSlug) {
+        const game = resolveCasinoGameForShare(gameSlug);
+        const gameImg =
+          (game && siteConfig.casinoGameImages?.[game.id]) ||
+          siteConfig.casinoGameImages?.[gameSlug] ||
+          game?.imageUrl ||
+          '/src/assets/images/game_aviator_plane_1797438525048.jpg';
+        jpegBuffer = await renderPhotoBannerOg({
+          bgImageUrl: gameImg,
+          siteName,
+          hostLabel,
+          badgeLabel: game ? `${game.provider.toUpperCase()} • ${game.rtp}` : 'CASINO GAME',
+          title: game ? `${game.title} — Instant Play` : `${gameSlug.replace(/-/g, ' ').toUpperCase()}`,
+          subtitle: game?.tagline || `Play live multipliers & instant payouts on ${siteName}`,
+          ctaLabel: `Play ${game?.title || 'Now'}`,
+          accentColor: '#10B981',
+        });
+      }
+
+      if (!jpegBuffer && kind === 'jackpot') {
+        const jpBg =
+          (siteConfig.megaJackpotBgType === 'image' && siteConfig.megaJackpotBgUrl) ||
+          '/src/assets/images/casino_wolf_gold_1797534809009.jpg';
+        jpegBuffer = await renderPhotoBannerOg({
+          bgImageUrl: jpBg,
+          siteName,
+          hostLabel,
+          badgeLabel: 'MEGA JACKPOT',
+          title: `Win Up to KES ${Number(siteConfig.megaJackpotPrize || 50_000_000).toLocaleString('en-KE')}`,
+          subtitle: `Predict 13 Mega Jackpot or 9 Daily Jackpot games with instant M-Pesa payouts`,
+          ctaLabel: 'Play Jackpot',
+          accentColor: '#F59E0B',
+        });
+      }
+
+      if (!jpegBuffer && refCode) {
+        const hero = pickHomeHeroVisual();
+        jpegBuffer = await renderPhotoBannerOg({
+          bgImageUrl: hero.url,
+          centerLogoBackdrop: hero.centerLogoBackdrop,
+          siteName,
+          hostLabel,
+          badgeLabel: `INVITE • ${refCode}`,
+          title: `Claim KES 10 Referral Bonus`,
+          subtitle: `Join ${siteName} today with invite code ${refCode} and get instant KES 10 each`,
+          ctaLabel: 'Claim KES 10 Bonus',
+          accentColor: '#10B981',
+        });
+      }
+
+      if (!jpegBuffer) {
+        const hero = pickHomeHeroVisual();
+        const isLive = kind === 'live';
+        const isVirtuals = kind === 'virtuals';
+        const isCasino = kind === 'casino';
+        const bgUrl =
+          isVirtuals && siteConfig.virtualsBgType !== 'video' && siteConfig.virtualsBgUrl
+            ? siteConfig.virtualsBgUrl
+            : isCasino && siteConfig.casinoBgType !== 'video' && siteConfig.casinoBgUrl
+              ? siteConfig.casinoBgUrl
+              : hero.url;
+        jpegBuffer = await renderPhotoBannerOg({
+          bgImageUrl: bgUrl,
+          centerLogoBackdrop: bgUrl === hero.url && hero.centerLogoBackdrop,
+          siteName,
+          hostLabel,
+          badgeLabel: isLive
+            ? 'LIVE IN-PLAY ODDS'
+            : isVirtuals
+              ? '24/7 VIRTUALS'
+              : isCasino
+                ? 'CRASH & CASINO'
+                : 'SPORTS & CASINO',
+          title: `${siteName} — Sports, Live Odds & Aviator`,
+          subtitle: `Fast M-PESA & global deposits, instant payouts, Mega Jackpots and live in-play betting`,
+          ctaLabel: `Open ${hostLabel}`,
+          accentColor: '#10B981',
+        });
+      }
+
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.status(200).send(jpegBuffer);
+    } catch {
+      const fallback = await sharp({
+        create: { width: 1200, height: 630, channels: 3, background: { r: 11, g: 17, b: 27 } },
+      })
+        .jpeg({ quality: 80 })
+        .toBuffer();
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.status(200).send(fallback);
+    }
+  });
+
+  async function injectDynamicMetaTags(html: string, req: express.Request): Promise<string> {
+    await syncSiteConfigFromFirestore(true).catch(() => {});
+    const origin = resolveOriginUrl(req);
+    const hostLabel = resolveHostLabel(req);
+    const siteName = siteConfig.siteName || 'SwariBet';
+    const customFavicon = siteConfig.faviconUrl || siteConfig.appLogoUrl || siteConfig.logoUrl || '';
+    const customAppleIcon = siteConfig.appLogoUrl || siteConfig.faviconUrl || siteConfig.logoUrl || '';
+    const ogVersion = siteConfig.updatedAtIso ? Date.parse(siteConfig.updatedAtIso) || Date.now() : Date.now();
+
+    let title = `${siteName} — Sports Betting Games, Live Odds & Aviator`;
+    let description = `Play sports betting games, live football odds, Mega Jackpots, and Aviator crash casino on ${siteName} (Swari Bet). Fast deposits and instant M-Pesa payouts.`;
+    let ogParams = `kind=home`;
+
+    const posterId = typeof req.query.poster === 'string' ? req.query.poster.trim() : '';
+    const slipCode =
+      typeof req.query.slip === 'string' ? req.query.slip.trim().toUpperCase() : '';
+    const refCode =
+      typeof req.query.ref === 'string' ? req.query.ref.trim().toUpperCase() : '';
+    const reqPath = req.path || '/';
+
+    if (posterId) {
+      const slide = siteConfig.slides.find((s) => s.id === posterId);
+      const advert = siteConfig.adverts.find((a) => a.id === posterId);
+      const flash = siteConfig.flashAdverts.find((f) => f.id === posterId);
+      const found = slide || advert || flash;
+      if (found) {
+        title = `${found.title} — ${siteName}`;
+        description =
+          ('subtitle' in found && found.subtitle) ||
+          ('message' in found && found.message) ||
+          description;
+      }
+      ogParams = `poster=${encodeURIComponent(posterId)}`;
+    } else if (slipCode) {
+      let slip = sharedSlips.get(slipCode);
+      if (!slip && /^SW[A-Z0-9]{4,8}$/.test(slipCode)) {
+        const remoteSlip = await fetchFirestorePublicDoc(`sharedSlips/${slipCode}`).catch(() => null);
+        if (remoteSlip && Array.isArray(remoteSlip.selections)) {
+          const loadedSlip: SharedSlipRecord = {
+            code: slipCode,
+            stake: Number(remoteSlip.stake) || 100,
+            selections: remoteSlip.selections as SharedSlipRecord['selections'],
+            createdAt: Date.now(),
+          };
+          slip = loadedSlip;
+          sharedSlips.set(slipCode, loadedSlip);
+        }
+      }
+      if (slip && slip.selections.length > 0) {
+        const totalOdds = slip.selections.reduce((acc, s) => acc * (s.odds || 1), 1).toFixed(2);
+        const legPreview = slip.selections
+          .slice(0, 2)
+          .map((s) => `${s.matchLabel} (${s.pickLabel})`)
+          .join(' · ');
+        title = `${siteName} Shared Bet Slip ${slip.code} — ${slip.selections.length} Games @ ${totalOdds}x`;
+        description = `Stake KES ${slip.stake.toLocaleString()} · Tap to load and place: ${legPreview}`;
+      }
+      ogParams = `slip=${encodeURIComponent(slipCode)}`;
+    } else if (refCode) {
+      title = `Claim KES 10 Bonus on ${siteName} (${hostLabel})`;
+      description = `Join ${siteName} using invite code ${refCode} and earn KES 10 bonus each!`;
+      ogParams = `ref=${encodeURIComponent(refCode)}`;
+    } else if (reqPath.startsWith('/match/')) {
+      const matchId = decodeURIComponent(reqPath.slice('/match/'.length)).trim();
+      try {
+        let cached = cache.get('sportscore_all_matches_v3') as
+          | CachedEntry<{ matches: any[] }>
+          | undefined;
+        if (!cached?.data?.matches?.length) {
+          await getLiveSportsbookMatches().catch(() => {});
+          cached = cache.get('sportscore_all_matches_v3') as
+            | CachedEntry<{ matches: any[] }>
+            | undefined;
+        }
+        const foundMatch = cached?.data?.matches?.find((m) => m.id === matchId);
+        if (foundMatch) {
+          title = `${foundMatch.homeTeam} vs ${foundMatch.awayTeam} — ${foundMatch.league} | ${siteName}`;
+          description = `${foundMatch.isLive ? `LIVE ${foundMatch.liveMinute || ''}` : `Kickoff ${foundMatch.startTimeLabel || foundMatch.kickoff}`} · 1X2 & +${foundMatch.marketCount} markets on ${siteName}`;
+        }
+      } catch {
+        // Ignore match cache miss
+      }
+      ogParams = `match=${encodeURIComponent(matchId)}`;
+    } else if (reqPath === '/aviator' || reqPath.startsWith('/casino/play/')) {
+      const slug = reqPath === '/aviator' ? 'aviator' : reqPath.split('/').filter(Boolean).pop() || 'aviator';
+      const game = resolveCasinoGameForShare(slug);
+      const pretty = game?.title || slug.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      title = `${pretty} — Play Instant Games on ${siteName}`;
+      description = game?.tagline || `Play ${pretty} on ${siteName} with instant payouts and live multipliers.`;
+      ogParams = `game=${encodeURIComponent(slug)}`;
+    } else if (reqPath === '/jackpot' || reqPath === '/jackpots') {
+      title = `${siteName} Mega Jackpot — Win Up to KES ${Number(siteConfig.megaJackpotPrize || 50_000_000).toLocaleString('en-KE')}`;
+      description = `Predict all 13 weekend fixtures for KES ${Number(siteConfig.megaJackpotStake || 99).toLocaleString('en-KE')} or 9 Daily Jackpot games for KES ${Number(siteConfig.dailyJackpotStake || 50).toLocaleString('en-KE')} on ${siteName}.`;
+      ogParams = `kind=jackpot`;
+    } else if (reqPath === '/live') {
+      title = `${siteName} Live Betting — Real-Time In-Play Odds`;
+      description = `Bet live on Football, Basketball, Tennis & Cricket with real-time odds on ${siteName}.`;
+      ogParams = `kind=live`;
+    } else if (reqPath === '/virtual' || reqPath === '/virtuals') {
+      title = `${siteName} Virtual Sports — Instant 24/7 Leagues`;
+      description = `Play 24/7 Virtual Football & League matches with instant results on ${siteName}.`;
+      ogParams = `kind=virtuals`;
+    } else if (reqPath === '/casino') {
+      title = `${siteName} Betting Games & Casino — Aviator, Crash, Slots & Tables`;
+      description = `Play top online betting games including Aviator, JetX, Spaceman, Fruit Slots, Roulette & Blackjack on ${siteName} with instant M-Pesa payouts.`;
+      ogParams = `kind=casino`;
+    }
+
+    const absImage = `${origin}/api/og-image.jpg?${ogParams}&v=${ogVersion}`;
+    const cleanPath = reqPath.startsWith('/') ? reqPath : `/${reqPath}`;
+    const absCanonical = `${origin}${cleanPath}`;
+    const absUrl = `${origin}${req.originalUrl || '/'}`;
+    const isAdminRoute = cleanPath === '/admin' || cleanPath.startsWith('/admin/');
+    const robotsValue = isAdminRoute
+      ? 'noindex, nofollow'
+      : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
+    const safeTitle = escapeHtmlAttr(title);
+    const safeDesc = escapeHtmlAttr(description);
+    const safeImg = escapeHtmlAttr(absImage);
+    const safeSiteName = escapeHtmlAttr(siteName);
+    const safeCanonical = escapeHtmlAttr(absCanonical);
+    const safeUrl = escapeHtmlAttr(absUrl);
+    const safeOrgLogo = escapeHtmlAttr(
+      siteConfig.logoUrl
+        ? appendAssetVersion(absolutizeAssetUrl(origin, siteConfig.logoUrl), ogVersion)
+        : `${origin}/api/og-image.jpg?kind=home&v=${ogVersion}`
+    );
+
+    const dynamicJsonLd = JSON.stringify({
+      '@context': 'https://schema.org',
+      '@graph': [
+        {
+          '@type': 'WebSite',
+          '@id': `${origin}/#website`,
+          url: `${origin}/`,
+          name: siteName,
+          alternateName: ['Swari', 'Swari Bet', `${siteName} Kenya`, hostLabel],
+          description,
+          inLanguage: 'en',
+          potentialAction: {
+            '@type': 'SearchAction',
+            target: `${origin}/?q={search_term_string}`,
+            'query-input': 'required name=search_term_string',
+          },
+        },
+        {
+          '@type': 'Organization',
+          '@id': `${origin}/#organization`,
+          name: siteName,
+          alternateName: ['Swari', 'Swari Bet'],
+          url: `${origin}/`,
+          logo: safeOrgLogo.replace(/&amp;/g, '&').replace(/&quot;/g, '"'),
+          description,
+        },
+        {
+          '@type': 'WebApplication',
+          '@id': `${origin}/#webapp`,
+          name: siteName,
+          alternateName: ['Swari', 'Swari Bet'],
+          url: absCanonical,
+          applicationCategory: 'SportsApplication',
+          operatingSystem: 'All',
+          browserRequirements: 'Requires JavaScript',
+          description,
+          offers: {
+            '@type': 'Offer',
+            price: '0',
+            priceCurrency: 'KES',
+          },
+        },
+        {
+          '@type': 'FAQPage',
+          mainEntity: [
+            {
+              '@type': 'Question',
+              name: `What betting games are available on ${siteName} (Swari Bet)?`,
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: `${siteName} offers live football, basketball, tennis, and cricket betting, Daily and Mega Jackpots, virtual sports leagues, Aviator, JetX, Spaceman crash games, slots, roulette, and blackjack.`,
+              },
+            },
+            {
+              '@type': 'Question',
+              name: `How do I deposit and withdraw on ${siteName}?`,
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: `Sign in to ${siteName} and open your Wallet to deposit or withdraw via M-Pesa (SasaPay / Daraja) or Paystack. Deposits credit automatically once confirmed, and withdrawals pay strictly from your real balance.`,
+              },
+            },
+            {
+              '@type': 'Question',
+              name: `Can I play Aviator and Mega Jackpots on ${siteName}?`,
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: `Yes. ${siteName} features Aviator and instant crash games, slots, roulette, blackjack, Daily Jackpots, and Mega Jackpots alongside live sports betting.`,
+              },
+            },
+          ],
+        },
+      ],
+    }).replace(/</g, '\\u003c');
+
+    let out = html
+      .replace(
+        /<meta\s+name="apple-mobile-web-app-title"\s+content="[^"]*"\s*\/>/i,
+        `<meta name="apple-mobile-web-app-title" content="${safeSiteName}" />`
+      )
+      .replace(
+        /<meta\s+name="application-name"\s+content="[^"]*"\s*\/>/i,
+        `<meta name="application-name" content="${safeSiteName}" />`
+      )
+      .replace(
+        /<meta\s+name="robots"\s+content="[^"]*"\s*\/>/i,
+        `<meta name="robots" content="${robotsValue}" />`
+      )
+      .replace(
+        /<meta\s+name="googlebot"\s+content="[^"]*"\s*\/>/i,
+        `<meta name="googlebot" content="${robotsValue}" />`
+      )
+      .replace(
+        /<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/i,
+        `<link rel="canonical" href="${safeCanonical}" />`
+      )
+      .replace(
+        /<link\s+rel="manifest"\s+href="\/manifest\.webmanifest[^"]*"\s*\/>/i,
+        `<link rel="manifest" href="/manifest.webmanifest?v=${ogVersion}" />`
+      )
+      .replace(
+        /<script\s+id="swaribet-jsonld"\s+type="application\/ld\+json">[\s\S]*?<\/script>/i,
+        `<script id="swaribet-jsonld" type="application/ld+json">${dynamicJsonLd}</script>`
+      );
+
+    if (customFavicon) {
+      const safeFavicon = escapeHtmlAttr(
+        appendAssetVersion(absolutizeAssetUrl(origin, customFavicon), ogVersion)
+      );
+      out = out.replace(
+        /<\/head>/i,
+        `<link rel="icon" href="${safeFavicon}" /><link rel="shortcut icon" href="${safeFavicon}" /></head>`
+      );
+    }
+    if (customAppleIcon) {
+      const safeAppleIcon = escapeHtmlAttr(
+        appendAssetVersion(absolutizeAssetUrl(origin, customAppleIcon), ogVersion)
+      );
+      out = out.replace(
+        /<\/head>/i,
+        `<link rel="apple-touch-icon" href="${safeAppleIcon}" /></head>`
+      );
+    }
+
+    return out
+      .replace(/<title>[^<]*<\/title>/i, `<title>${safeTitle}</title>`)
+      .replace(
+        /<meta\s+name="description"\s+content="[^"]*"\s*\/>/i,
+        `<meta name="description" content="${safeDesc}" />`
+      )
+      .replace(
+        /<meta\s+property="og:site_name"\s+content="[^"]*"\s*\/>/i,
+        `<meta property="og:site_name" content="${safeSiteName}" />`
+      )
+      .replace(
+        /<meta\s+property="og:title"\s+content="[^"]*"\s*\/>/i,
+        `<meta property="og:title" content="${safeTitle}" />`
+      )
+      .replace(
+        /<meta\s+property="og:description"\s+content="[^"]*"\s*\/>/i,
+        `<meta property="og:description" content="${safeDesc}" />`
+      )
+      .replace(
+        /<meta\s+property="og:url"\s+content="[^"]*"\s*\/>/i,
+        `<meta property="og:url" content="${safeUrl}" />`
+      )
+      .replace(
+        /<meta\s+property="og:image"\s+content="[^"]*"\s*\/>/i,
+        `<meta property="og:image" content="${safeImg}" />`
+      )
+      .replace(
+        /<meta\s+property="og:image:secure_url"\s+content="[^"]*"\s*\/>/i,
+        `<meta property="og:image:secure_url" content="${safeImg}" />`
+      )
+      .replace(
+        /<meta\s+property="og:image:alt"\s+content="[^"]*"\s*\/>/i,
+        `<meta property="og:image:alt" content="${safeTitle}" />`
+      )
+      .replace(
+        /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/>/i,
+        `<meta name="twitter:title" content="${safeTitle}" />`
+      )
+      .replace(
+        /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/>/i,
+        `<meta name="twitter:description" content="${safeDesc}" />`
+      )
+      .replace(
+        /<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/>/i,
+        `<meta name="twitter:image" content="${safeImg}" />`
+      );
+  }
+
+  // Dynamic robots.txt for search engine crawlers (Googlebot, Bingbot, etc.)
+  app.get('/robots.txt', (req, res) => {
+    const origin = resolveOriginUrl(req);
+    res
+      .status(200)
+      .set({
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=3600',
+      })
+      .send(
+        [
+          'User-agent: *',
+          'Allow: /',
+          'Allow: /api/og-image.jpg',
+          'Disallow: /api/',
+          'Disallow: /admin',
+          'Disallow: /admin/',
+          '',
+          `Sitemap: ${origin}/sitemap.xml`,
+          '',
+        ].join('\n')
+      );
+  });
+
+  // Dynamic sitemap.xml with core hubs, casino games, and live sportsbook fixtures
+  app.get('/sitemap.xml', (req, res) => {
+    const origin = resolveOriginUrl(req);
+    const today = new Date().toISOString().slice(0, 10);
+    const escapeXml = (s: string) =>
+      s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+
+    const urls: Array<{ loc: string; changefreq: string; priority: string }> = [
+      { loc: `${origin}/`, changefreq: 'hourly', priority: '1.0' },
+      { loc: `${origin}/live`, changefreq: 'always', priority: '0.95' },
+      { loc: `${origin}/jackpots`, changefreq: 'daily', priority: '0.9' },
+      { loc: `${origin}/casino`, changefreq: 'daily', priority: '0.9' },
+      { loc: `${origin}/aviator`, changefreq: 'daily', priority: '0.9' },
+      { loc: `${origin}/virtuals`, changefreq: 'hourly', priority: '0.85' },
+    ];
+
+    const seenLoc = new Set(urls.map((u) => u.loc));
+    for (const game of CASINO_GAMES) {
+      const loc = `${origin}/casino/play/${encodeURIComponent(game.slug || game.id)}`;
+      if (!seenLoc.has(loc)) {
+        seenLoc.add(loc);
+        urls.push({ loc, changefreq: 'weekly', priority: '0.75' });
+      }
+    }
+
+    const cachedMatches = cache.get('sportscore_all_matches_v3') as
+      | CachedEntry<{ matches: Array<{ id?: string }> }>
+      | undefined;
+    for (const m of (cachedMatches?.data?.matches || []).slice(0, 80)) {
+      if (!m.id) continue;
+      const loc = `${origin}/match/${encodeURIComponent(m.id)}`;
+      if (!seenLoc.has(loc)) {
+        seenLoc.add(loc);
+        urls.push({ loc, changefreq: 'hourly', priority: '0.7' });
+      }
+    }
+
+    const body = urls
+      .map(
+        (u) =>
+          `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
+      )
+      .join('\n');
+
+    res
+      .status(200)
+      .set({
+        'Content-Type': 'application/xml; charset=utf-8',
+        'Cache-Control': 'public, max-age=1800',
+      })
+      .send(
+        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`
+      );
+  });
+
+  app.all('/api/*', (_req, res) => {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.status(404).json({ ok: false, error: 'Service endpoint is currently unavailable.' });
+  });
+
+  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status =
+      typeof (err as { status?: number })?.status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    if (!res.headersSent) {
+      res.status(status).json({
+        ok: false,
+        error: err instanceof Error ? err.message.slice(0, 140) : 'Internal server error.',
+      });
+    }
+  });
+
+  process.on('unhandledRejection', (reason) => {
+    console.warn('SwariBet unhandledRejection:', reason instanceof Error ? reason.message : String(reason));
+  });
+  process.on('uncaughtException', (err) => {
+    console.warn('SwariBet uncaughtException:', err instanceof Error ? err.message : String(err));
+  });
+
+  const httpServer = http.createServer(app);
+
+  if (process.env.NODE_ENV === 'production') {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(
+      express.static(distPath, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html') || filePath.endsWith('sw.js') || filePath.endsWith('registerSW.js') || filePath.endsWith('.webmanifest')) {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          }
+        },
+      })
+    );
+    app.get('*', async (req, res) => {
+      res.set({
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+        Pragma: 'no-cache',
+        Expires: '0',
+      });
+      try {
+        const rawHtml = fs.readFileSync(path.join(distPath, 'index.html'), 'utf8');
+        const injected = await injectDynamicMetaTags(rawHtml, req);
+        res.status(200).end(injected);
+      } catch {
+        res.sendFile(path.join(distPath, 'index.html'));
+      }
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: { server: httpServer },
+      },
+      appType: 'custom',
+    });
+    app.use(vite.middlewares);
+    app.get('*', async (req, res, next) => {
+      const url = req.originalUrl;
+      if (url.startsWith('/api/')) {
+        next();
+        return;
+      }
+      try {
+        const templatePath = path.resolve(__dirname, 'index.html');
+        let template = fs.readFileSync(templatePath, 'utf8');
+        template = await vite.transformIndexHtml(url, template);
+        const injected = await injectDynamicMetaTags(template, req);
+        res
+          .status(200)
+          .set({
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+            Pragma: 'no-cache',
+            Expires: '0',
+          })
+          .end(injected);
+      } catch (e) {
+        vite.ssrFixStacktrace(e as Error);
+        next(e);
+      }
+    });
+  }
+
+  const port = Number(process.env.PORT || 3000);
+  httpServer.listen(port, '0.0.0.0', () => {
+    console.log(`SwariBet server running on http://0.0.0.0:${port}`);
+    // Pre-warm sportsbook feed, Firestore siteConfig & Firebase signing certs immediately
+    void syncSiteConfigFromFirestore(true).catch(() => {});
+    void getLiveSportsbookMatches().catch(() => {});
+    void getGooglePublicCerts().catch(() => {});
+    const refreshTimer = setInterval(() => {
+      void triggerSportsbookRefresh().catch(() => {});
+    }, 85_000);
+    refreshTimer.unref?.();
+
+    let lastBroadcastPayIso = '';
+    const realtimeWatcherTimer = setInterval(() => {
+      if (realtimeSseClients.size === 0) return;
+      void syncSiteConfigFromFirestore(true).catch(() => {});
+      void getRemotePaymentPublicConfig()
+        .then((remotePay) => {
+          const iso = typeof remotePay?.updatedAtIso === 'string' ? remotePay.updatedAtIso : '';
+          if (iso && iso !== lastBroadcastPayIso) {
+            if (lastBroadcastPayIso !== '') {
+              broadcastRealtimeEvent('paymentConfig', { updatedAtIso: iso });
+            }
+            lastBroadcastPayIso = iso;
+          }
+        })
+        .catch(() => {});
+    }, 15_000);
+    realtimeWatcherTimer.unref?.();
+  });
+}
+
+startServer();

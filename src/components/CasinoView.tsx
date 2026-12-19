@@ -1,0 +1,311 @@
+import React, { useMemo, useState } from 'react';
+import { Gamepad2, Play, Search, ShieldCheck, Sparkles, Wallet } from 'lucide-react';
+import { CASINO_GAMES, CASINO_PROVIDERS } from '../data/sportsbookData';
+import { CasinoCategory, CasinoGame } from '../types/sportsbook';
+import { CasinoGamePlayView } from './CasinoGamePlayView';
+import { CrashGameArena } from './CrashGameArena';
+import { CasinoGameArtwork } from './games/CasinoGameArtwork';
+
+const CATEGORIES: { id: 'all' | CasinoCategory; label: string }[] = [
+  { id: 'all', label: 'All games' },
+  { id: 'crash', label: 'Crash games' },
+  { id: 'instant', label: 'Instant arcade' },
+  { id: 'slots', label: 'Video slots' },
+  { id: 'table', label: 'Table & live' },
+  { id: 'virtuals', label: 'Virtuals' },
+];
+
+const CATEGORY_LABEL: Record<CasinoCategory, string> = {
+  crash: 'Crash',
+  instant: 'Instant',
+  slots: 'Slot',
+  table: 'Table',
+  virtuals: 'Virtual',
+};
+
+interface CasinoViewProps {
+  onLogin: () => void;
+  onSelectGame?: (game: CasinoGame) => void;
+  phoneNumber?: string;
+  displayName?: string;
+  userEmail?: string;
+  balance?: number;
+  isLoggedIn?: boolean;
+  heroBgUrl?: string;
+  heroBgType?: 'image' | 'video';
+  casinoGameImages?: Record<string, string>;
+  onWalletDelta?: (delta: number, label: string) => boolean;
+  onOpenWallet?: () => void;
+  onSavePhone?: (phone: string) => Promise<{ ok: boolean; error?: string }>;
+}
+
+export const CasinoView: React.FC<CasinoViewProps> = ({
+  onLogin,
+  onSelectGame,
+  balance = 0,
+  isLoggedIn = false,
+  heroBgUrl,
+  heroBgType,
+  casinoGameImages,
+  onWalletDelta,
+  onOpenWallet,
+}) => {
+  const [category, setCategory] = useState<'all' | CasinoCategory>('all');
+  const [provider, setProvider] = useState<string>('All Studios');
+  const [query, setQuery] = useState<string>('');
+  const [activeLocalGame, setActiveLocalGame] = useState<CasinoGame | null>(null);
+
+  const filteredGames = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return CASINO_GAMES.filter((game) => {
+      if (category !== 'all' && game.category !== category) return false;
+      if (provider !== 'All Studios' && game.provider !== provider) return false;
+      if (!q) return true;
+      return `${game.title} ${game.provider} ${game.category} ${game.tagline}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [category, provider, query]);
+
+  const handleWalletDelta = (delta: number, label: string) => {
+    if (!onWalletDelta) {
+      onLogin();
+      return false;
+    }
+    return onWalletDelta(delta, label);
+  };
+
+  const launchGame = (game: CasinoGame) => {
+    if (onSelectGame) {
+      onSelectGame(game);
+      return;
+    }
+    setActiveLocalGame(game);
+  };
+
+  if (activeLocalGame) {
+    if (activeLocalGame.engine === 'crash') {
+      return (
+        <CrashGameArena
+          game={activeLocalGame}
+          customImageUrl={casinoGameImages?.[activeLocalGame.id]}
+          balance={balance}
+          isLoggedIn={isLoggedIn}
+          onWalletDelta={handleWalletDelta}
+          onSelectGame={(peer) => setActiveLocalGame(peer)}
+          onBackToCasino={() => setActiveLocalGame(null)}
+          onOpenWallet={onOpenWallet || onLogin}
+        />
+      );
+    }
+    return (
+      <CasinoGamePlayView
+        game={activeLocalGame}
+        customImageUrl={casinoGameImages?.[activeLocalGame.id]}
+        balance={balance}
+        isLoggedIn={isLoggedIn}
+        onWalletDelta={handleWalletDelta}
+        onBackToCasino={() => setActiveLocalGame(null)}
+        onOpenWallet={onOpenWallet || onLogin}
+        onLogin={onLogin}
+      />
+    );
+  }
+
+  const isBgVideo =
+    heroBgType === 'video' ||
+    Boolean(
+      heroBgUrl &&
+        (heroBgUrl.includes('/adaptive_video') || /\.(mp4|webm|mov|m3u8)(\?|$)/i.test(heroBgUrl))
+    );
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* Hero Banner */}
+      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F2A24] via-[#101E33] to-[#0B111B] border border-emerald-900/50 p-6 sm:p-8 min-h-[190px] flex items-center">
+        {heroBgUrl ? (
+          <>
+            {isBgVideo ? (
+              <video
+                src={heroBgUrl}
+                autoPlay
+                muted
+                loop
+                playsInline
+                className="absolute inset-0 w-full h-full object-cover object-center opacity-90"
+              />
+            ) : (
+              <img
+                src={heroBgUrl}
+                alt="SwariBet Native Casino"
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover object-center opacity-90"
+              />
+            )}
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-r from-[#070B12]/90 via-[#070B12]/65 to-[#070B12]/35 pointer-events-none"
+            />
+          </>
+        ) : (
+          <div className="absolute -right-12 -top-20 w-72 h-72 rounded-full bg-emerald-500/15 blur-3xl pointer-events-none" />
+        )}
+
+        <div className="relative z-10 w-full flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+          <div className="max-w-2xl">
+            <div className="flex items-center gap-2 text-emerald-300 text-xs font-bold uppercase tracking-widest drop-shadow-sm">
+              <Sparkles className="w-4 h-4" /> SwariBet Native Casino
+            </div>
+            <h1 className="text-2xl sm:text-4xl font-black text-white mt-2 tracking-tight drop-shadow">
+              Aviator, Slots, Mines, Roulette &amp; Live Tables.
+            </h1>
+            <p className="text-sm text-slate-200 mt-2 drop-shadow-sm">
+              All {CASINO_GAMES.length} casino games run natively inside SwariBet and settle directly in Kenyan Shillings (KSh) against your M-Pesa wallet.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            {isLoggedIn && (
+              <div className="rounded-xl bg-black/60 backdrop-blur-md border border-white/15 px-4 py-2.5 shadow-lg">
+                <div className="text-[10px] uppercase tracking-wider text-slate-300">
+                  Real KES Wallet
+                </div>
+                <div
+                  className={`font-mono text-base font-black tabular-nums ${
+                    balance <= 0 ? 'text-rose-400' : 'text-emerald-400'
+                  }`}
+                >
+                  KSh {balance.toLocaleString('en-KE', { minimumFractionDigits: 2 })}
+                </div>
+              </div>
+            )}
+            {onOpenWallet && (
+              <button
+                type="button"
+                onClick={isLoggedIn ? onOpenWallet : onLogin}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-4 py-3 text-xs font-black cursor-pointer shadow-lg shadow-emerald-500/20"
+              >
+                <Wallet className="w-4 h-4" />
+                {isLoggedIn ? 'Deposit M-Pesa' : 'Sign In to Play'}
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Filters & Search */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3 sm:p-4 flex flex-col gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {CATEGORIES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setCategory(item.id)}
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                category === item.id
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_220px] gap-2.5">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search Aviator, Sweet Bonanza, Mines, Roulette, Blackjack..."
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-9 pr-3 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+          <select
+            value={provider}
+            onChange={(e) => setProvider(e.target.value)}
+            aria-label="Filter by studio"
+            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2.5 text-sm text-slate-900 dark:text-white"
+          >
+            {CASINO_PROVIDERS.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+          <span>{filteredGames.length} playable games · Stakes from KSh 10</span>
+          <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-semibold">
+            <ShieldCheck className="w-3.5 h-3.5" /> Real KES M-Pesa Settlement
+          </span>
+        </div>
+      </div>
+
+      {/* Game Grid */}
+      {filteredGames.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-12 text-center text-sm text-slate-500 dark:text-slate-400 flex flex-col items-center gap-3">
+          <Gamepad2 className="w-8 h-8 text-slate-400" />
+          <span>No games match your search or studio filter.</span>
+          <button
+            type="button"
+            onClick={() => {
+              setCategory('all');
+              setProvider('All Studios');
+              setQuery('');
+            }}
+            className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+          >
+            Reset filters
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
+          {filteredGames.map((game) => (
+            <article
+              key={game.id}
+              onClick={() => launchGame(game)}
+              className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] hover:border-emerald-500/60 transition-colors group cursor-pointer flex flex-col"
+            >
+              <div className="relative aspect-[4/3] bg-slate-950 overflow-hidden">
+                <div className="w-full h-full group-hover:scale-105 transition-transform duration-300">
+                  <CasinoGameArtwork game={game} customImageUrl={casinoGameImages?.[game.id]} />
+                </div>
+                <span className="absolute left-2 top-2 rounded bg-slate-950/85 px-2 py-0.5 text-[10px] font-bold text-emerald-300 uppercase tracking-wide">
+                  {CATEGORY_LABEL[game.category]}
+                </span>
+              </div>
+
+              <div className="p-3 flex flex-col flex-1 justify-between gap-2.5">
+                <div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {game.provider} · RTP {game.rtp}
+                  </div>
+                  <h3 className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white leading-snug truncate">
+                    {game.title}
+                  </h3>
+                  <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    Min KSh {game.minBet} · Max {game.maxMultiplier}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    launchGame(game);
+                  }}
+                  className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white py-2 text-xs font-bold inline-flex justify-center items-center gap-1.5 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" /> Play KES
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

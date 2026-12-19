@@ -1,0 +1,5663 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FileUploaderRegular } from '@uploadcare/react-uploader';
+import '@uploadcare/react-uploader/core.css';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import {
+  Activity,
+  Bell,
+  Building2,
+  Check,
+  CheckCircle2,
+  Copy,
+  CreditCard,
+  Database,
+  Eye,
+  EyeOff,
+  Gamepad2,
+  Globe,
+  Image as ImageIcon,
+  Megaphone,
+  MessageSquare,
+  Play,
+  Plug,
+  Plus,
+  Power,
+  RefreshCw,
+  Search,
+  Send,
+  Share2,
+  ShieldCheck,
+  Sliders,
+  Sparkles,
+  Trash2,
+  Users,
+  Volume2,
+  Wallet,
+  XCircle,
+} from 'lucide-react';
+import {
+  getNotificationPermissionState,
+  isNotificationSoundEnabled,
+  playNotificationChime,
+  requestAppNotificationPermission,
+  setNotificationSoundEnabled,
+  showLockscreenNotification,
+} from '../utils/notifications';
+import {
+  auth,
+  db,
+  FIREBASE_PROJECTS,
+  handleFirestoreError,
+  isDegradableFirestoreError,
+  OperationType,
+} from '../firebase';
+import { AdminDepositsPanel } from './admin/AdminDepositsPanel';
+import { AdminFirebaseServerCard } from './admin/AdminFirebaseServerCard';
+import { AdminPushDashboard } from './admin/AdminPushDashboard';
+import {
+  AdminApiIntegrations,
+  AdminDepositAccount,
+  DepositAccountMethodType,
+  FlashAdvertPoster,
+  LogoHistoryEntry,
+  ManualDepositRequest,
+  MonitoredPlayerRecord,
+  OpeningAnimationStyle,
+  PaymentGatewayConfig,
+  PaymentProviderId,
+  PublicGatewayOption,
+  SiteConfig,
+  SportsApiIntegration,
+  SupportMessageRecord,
+  SupportThreadRecord,
+  UploadedMediaRecord,
+} from '../types/sportsbook';
+import { CASINO_GAMES } from '../data/sportsbookData';
+import { COUNTRY_OPTIONS, getCountryOption } from '../utils/phone';
+import { safeParseJson } from '../utils/safeFetch';
+import { withAssetVersion } from '../utils/assetVersion';
+import { AdminCasinoControlPanel } from './admin/AdminCasinoControlPanel';
+import {
+  AdminCreditModal,
+  AdminPayoutHistoryCard,
+  AdminPayoutModal,
+  ServerAdminPayoutRow,
+} from './admin/AdminPlayerActionsPanel';
+
+const UPLOADCARE_PUBKEY = '0cb3023fcdd7f6ea1e92';
+const UPLOADCARE_CDN = 'https://48uir294af.ucarecd.net';
+
+interface AdminStudioViewProps {
+  siteConfig: SiteConfig;
+  uploadedMedia: UploadedMediaRecord[];
+  onSaveBranding: (payload: {
+    siteName: string;
+    logoUrl: string;
+    faviconUrl: string;
+    appLogoUrl: string;
+    logoHistory?: LogoHistoryEntry[];
+    openingAnimation: OpeningAnimationStyle;
+    openingAnimationUrl: string;
+    megaJackpotBgUrl?: string;
+    megaJackpotBgType?: 'image' | 'video';
+    dailyJackpotBgUrl?: string;
+    dailyJackpotBgType?: 'image' | 'video';
+    casinoBgUrl?: string;
+    casinoBgType?: 'image' | 'video';
+    virtualsBgUrl?: string;
+    virtualsBgType?: 'image' | 'video';
+    casinoGameImages?: Record<string, string>;
+    megaJackpotPrize?: number;
+    megaJackpotStake?: number;
+    dailyJackpotPrize?: number;
+    dailyJackpotStake?: number;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onBroadcastNotification?: (payload: {
+    title: string;
+    body: string;
+    url: string;
+    playSound: boolean;
+    variant: 'default' | 'deposit' | 'alert';
+  }) => Promise<{ ok: boolean; deliveredClients?: number; error?: string }>;
+  onPreviewOpeningAnimation?: () => void;
+  onAddSlide: (payload: {
+    kicker: string;
+    title: string;
+    subtitle: string;
+    imageUrl: string;
+    mediaType?: 'image' | 'video';
+    ctaLabel: string;
+    target: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onToggleSlide: (id: string, active: boolean) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteSlide: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onAddAdvert: (payload: {
+    badge: string;
+    title: string;
+    subtitle: string;
+    imageUrl: string;
+    mediaType?: 'image' | 'video';
+    ctaLabel: string;
+    target: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onToggleAdvert: (id: string, active: boolean) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteAdvert: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onAddFlashAdvert: (payload: {
+    title: string;
+    message: string;
+    imageUrl: string;
+    mediaType?: 'image' | 'video';
+    ctaLabel: string;
+    target: string;
+    durationSeconds: number;
+    repeatSeconds: number;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onToggleFlashAdvert: (id: string, active: boolean) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteFlashAdvert: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onPreviewFlash: (flash: FlashAdvertPoster) => void;
+  adminIntegrations: AdminApiIntegrations;
+  integrationStatus?: {
+    paymentConfigured: boolean;
+    withdrawConfigured: boolean;
+    webhookConfigured: boolean;
+    sportsKeyConfigured: boolean;
+    activeGateways?: PublicGatewayOption[];
+  };
+  onSaveIntegrations: (payload: AdminApiIntegrations) => Promise<{ ok: boolean; error?: string }>;
+  onTestPaymentApi: (
+    payload: PaymentGatewayConfig
+  ) => Promise<{
+    ok: boolean;
+    message?: string;
+    error?: string;
+    detectedEnvironment?: 'sandbox' | 'production';
+    detectedBaseUrl?: string;
+    outboundIp?: string;
+  }>;
+  onTestSportsApi: (
+    payload: SportsApiIntegration
+  ) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  onSaveUploads: (
+    entries: Array<{
+      uuid: string;
+      cdnUrl: string;
+      name?: string;
+      mimeType?: string;
+      size?: number;
+      isVideo?: boolean;
+      isImage?: boolean;
+    }>
+  ) => Promise<{ ok: boolean; error?: string }>;
+}
+
+const TARGET_OPTIONS = [
+  { value: 'sports', label: 'Sportsbook Home' },
+  { value: 'live', label: 'Live Games' },
+  { value: 'jackpots', label: 'Mega & Daily Jackpots' },
+  { value: 'aviator', label: 'Aviator Crash' },
+  { value: 'casino', label: 'Casino & Slots' },
+  { value: 'virtual', label: 'Virtual Football' },
+];
+
+function isVideoMedia(url?: string, mediaType?: 'image' | 'video'): boolean {
+  if (mediaType === 'video') return true;
+  if (!url) return false;
+  return url.includes('/adaptive_video') || /\.(mp4|webm|mov|m3u8)(\?|$)/i.test(url);
+}
+
+export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
+  siteConfig,
+  uploadedMedia,
+  adminIntegrations,
+  integrationStatus,
+  onSaveBranding,
+  onBroadcastNotification,
+  onPreviewOpeningAnimation,
+  onAddSlide,
+  onToggleSlide,
+  onDeleteSlide,
+  onAddAdvert,
+  onToggleAdvert,
+  onDeleteAdvert,
+  onAddFlashAdvert,
+  onToggleFlashAdvert,
+  onDeleteFlashAdvert,
+  onPreviewFlash,
+  onSaveIntegrations,
+  onTestPaymentApi,
+  onTestSportsApi,
+  onSaveUploads,
+}) => {
+  const [tab, setTab] = useState<
+    'slideshow' | 'adverts' | 'flash' | 'casino' | 'players' | 'support' | 'branding' | 'integrations' | 'notifications'
+  >('slideshow');
+  const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // API Integrations state
+  const [gatewayTab, setGatewayTab] = useState<PaymentProviderId>(
+    adminIntegrations.payment.primaryProvider || 'sasapay'
+  );
+  const [paymentForm, setPaymentForm] = useState(adminIntegrations.payment);
+  const [sportsForm, setSportsForm] = useState<SportsApiIntegration>(adminIntegrations.sports);
+  const [showSecrets, setShowSecrets] = useState(false);
+  const [testingPay, setTestingPay] = useState(false);
+  const [testingSports, setTestingSports] = useState(false);
+  const [togglingGateway, setTogglingGateway] = useState<PaymentProviderId | null>(null);
+  const [outboundIp, setOutboundIp] = useState<string>('');
+  const [outboundIpLoading, setOutboundIpLoading] = useState(false);
+  const [outboundIpError, setOutboundIpError] = useState<string>('');
+  const [outboundIpCopied, setOutboundIpCopied] = useState(false);
+  const outboundIpAttemptedRef = useRef(false);
+
+  // Branding state
+  const [siteName, setSiteName] = useState(siteConfig.siteName || 'SwariBet');
+  const [logoUrl, setLogoUrl] = useState(siteConfig.logoUrl || '');
+  const [faviconUrl, setFaviconUrl] = useState(siteConfig.faviconUrl || '');
+  const [appLogoUrl, setAppLogoUrl] = useState(siteConfig.appLogoUrl || '');
+  const [logoHistory, setLogoHistory] = useState<LogoHistoryEntry[]>(siteConfig.logoHistory || []);
+  const [confirmDeleteLogoId, setConfirmDeleteLogoId] = useState<string | null>(null);
+  const [libraryUrlDraft, setLibraryUrlDraft] = useState('');
+  const [libraryLabelDraft, setLibraryLabelDraft] = useState('');
+  const [logoPreviewErrors, setLogoPreviewErrors] = useState<{
+    header?: string;
+    favicon?: string;
+    app?: string;
+  }>({});
+  const [openingAnimation, setOpeningAnimation] = useState<OpeningAnimationStyle>(
+    siteConfig.openingAnimation || 'kinetic'
+  );
+  const [openingAnimationUrl, setOpeningAnimationUrl] = useState(
+    siteConfig.openingAnimationUrl || ''
+  );
+  const [megaJackpotBgUrl, setMegaJackpotBgUrl] = useState(siteConfig.megaJackpotBgUrl || '');
+  const [megaJackpotBgType, setMegaJackpotBgType] = useState<'image' | 'video'>(
+    siteConfig.megaJackpotBgType === 'video' ? 'video' : 'image'
+  );
+  const [dailyJackpotBgUrl, setDailyJackpotBgUrl] = useState(siteConfig.dailyJackpotBgUrl || '');
+  const [dailyJackpotBgType, setDailyJackpotBgType] = useState<'image' | 'video'>(
+    siteConfig.dailyJackpotBgType === 'video' ? 'video' : 'image'
+  );
+  const [casinoBgUrl, setCasinoBgUrl] = useState(siteConfig.casinoBgUrl || '');
+  const [casinoBgType, setCasinoBgType] = useState<'image' | 'video'>(
+    siteConfig.casinoBgType === 'video' ? 'video' : 'image'
+  );
+  const [virtualsBgUrl, setVirtualsBgUrl] = useState(siteConfig.virtualsBgUrl || '');
+  const [virtualsBgType, setVirtualsBgType] = useState<'image' | 'video'>(
+    siteConfig.virtualsBgType === 'video' ? 'video' : 'image'
+  );
+  const [casinoGameImages, setCasinoGameImages] = useState<Record<string, string>>(
+    siteConfig.casinoGameImages || {}
+  );
+  const [megaJackpotPrize, setMegaJackpotPrize] = useState<string>(
+    String(siteConfig.megaJackpotPrize || 50000000)
+  );
+  const [megaJackpotStake, setMegaJackpotStake] = useState<string>(
+    String(siteConfig.megaJackpotStake || 99)
+  );
+  const [dailyJackpotPrize, setDailyJackpotPrize] = useState<string>(
+    String(siteConfig.dailyJackpotPrize || 2500000)
+  );
+  const [dailyJackpotStake, setDailyJackpotStake] = useState<string>(
+    String(siteConfig.dailyJackpotStake || 50)
+  );
+  const [notifTitle, setNotifTitle] = useState('');
+  const [notifBody, setNotifBody] = useState('');
+  const [notifUrl, setNotifUrl] = useState('/jackpot');
+  const [notifVariant, setNotifVariant] = useState<'alert' | 'deposit' | 'default'>('alert');
+  const [notifPlaySound, setNotifPlaySound] = useState(true);
+  const [deviceNotifPerm, setDeviceNotifPerm] = useState<string>(() =>
+    getNotificationPermissionState()
+  );
+  const [deviceSoundOn, setDeviceSoundOn] = useState<boolean>(() => isNotificationSoundEnabled());
+  const [selectedCasinoGameId, setSelectedCasinoGameId] = useState<string>(
+    CASINO_GAMES[0]?.id || 'aviator'
+  );
+
+  // Slideshow poster state
+  const [slideKicker, setSlideKicker] = useState('Featured Promo');
+  const [slideTitle, setSlideTitle] = useState('');
+  const [slideSubtitle, setSlideSubtitle] = useState('');
+  const [slideImageUrl, setSlideImageUrl] = useState('');
+  const [slideMediaType, setSlideMediaType] = useState<'image' | 'video'>('image');
+  const [slideCtaLabel, setSlideCtaLabel] = useState('Play Now');
+  const [slideTarget, setSlideTarget] = useState('sports');
+
+  // Advert poster state
+  const [advBadge, setAdvBadge] = useState('Hot Promo');
+  const [advTitle, setAdvTitle] = useState('');
+  const [advSubtitle, setAdvSubtitle] = useState('');
+  const [advImageUrl, setAdvImageUrl] = useState('');
+  const [advMediaType, setAdvMediaType] = useState<'image' | 'video'>('image');
+  const [advCtaLabel, setAdvCtaLabel] = useState('Claim Now');
+  const [advTarget, setAdvTarget] = useState('casino');
+
+  // Flash advert state
+  const [flashTitle, setFlashTitle] = useState('');
+  const [flashMessage, setFlashMessage] = useState('');
+  const [flashImageUrl, setFlashImageUrl] = useState('');
+  const [flashMediaType, setFlashMediaType] = useState<'image' | 'video'>('image');
+  const [flashCtaLabel, setFlashCtaLabel] = useState('Play Now');
+  const [flashTarget, setFlashTarget] = useState('jackpots');
+  const [flashDuration, setFlashDuration] = useState(3);
+  const [flashRepeat, setFlashRepeat] = useState(18000);
+
+  // Players Monitor state
+  const [players, setPlayers] = useState<MonitoredPlayerRecord[]>([]);
+  const [playerStats, setPlayerStats] = useState({
+    totalBalances: 0,
+    totalRealBalances: 0,
+    totalFakeBalances: 0,
+    totalDeposited: 0,
+    totalWithdrawn: 0,
+    totalOpenBets: 0,
+  });
+  const [playersLoading, setPlayersLoading] = useState(false);
+  const [playerQuery, setPlayerQuery] = useState('');
+  const [adminPayouts, setAdminPayouts] = useState<ServerAdminPayoutRow[]>([]);
+  const [creditModalPlayer, setCreditModalPlayer] = useState<MonitoredPlayerRecord | null>(null);
+  const [payoutModalPlayer, setPayoutModalPlayer] = useState<MonitoredPlayerRecord | null>(null);
+
+  // Support Inbox state
+  const [threads, setThreads] = useState<SupportThreadRecord[]>([]);
+  const [threadsLoading, setThreadsLoading] = useState(false);
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const [replyDraft, setReplyDraft] = useState('');
+  const [sendingReply, setSendingReply] = useState(false);
+
+  // All-Countries Deposit Accounts & Manual Deposit Requests state
+  const [depositAccounts, setDepositAccounts] = useState<AdminDepositAccount[]>([]);
+  const [manualDeposits, setManualDeposits] = useState<ManualDepositRequest[]>([]);
+  const [accountsLoading, setAccountsLoading] = useState(false);
+
+  // Dual Firebase Control state
+  const [fbStatus, setFbStatus] = useState<{
+    primary?: { projectId?: string; databaseId: string; status: string; message?: string };
+    secondary?: { projectId?: string; databaseId: string; status: string; message?: string };
+  } | null>(null);
+  const [fbDiag, setFbDiag] = useState<{
+    checkedAtIso: string;
+    readOnly: boolean;
+    credentialSource: string;
+    primary?: {
+      role: string;
+      appName?: string;
+      projectId: string;
+      databaseId: string;
+      sdk: string;
+      credentialSource: string;
+      status: string;
+      code?: string | number | null;
+      details?: string;
+      message?: string;
+      docExists?: boolean;
+      latencyMs: number;
+    };
+    secondary?: {
+      role: string;
+      appName?: string;
+      projectId: string;
+      databaseId: string;
+      sdk: string;
+      credentialSource: string;
+      status: string;
+      code?: string | number | null;
+      details?: string;
+      message?: string;
+      docExists?: boolean;
+      latencyMs: number;
+    };
+  } | null>(null);
+  const [fbDiagLoading, setFbDiagLoading] = useState(false);
+  const [fbLoading, setFbLoading] = useState(false);
+  const [fbSyncMsg, setFbSyncMsg] = useState('');
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [accCountryCode, setAccCountryCode] = useState('KE');
+  const [accCurrency, setAccCurrency] = useState('KES');
+  const [accMethodType, setAccMethodType] = useState<DepositAccountMethodType>('mobile_money');
+  const [accProviderLabel, setAccProviderLabel] = useState('');
+  const [accAccountName, setAccAccountName] = useState('');
+  const [accAccountNumber, setAccAccountNumber] = useState('');
+  const [accBankOrNetwork, setAccBankOrNetwork] = useState('');
+  const [accInstructions, setAccInstructions] = useState('');
+  const [accMinAmount, setAccMinAmount] = useState('50');
+  const [accMaxAmount, setAccMaxAmount] = useState('250000');
+
+  // AI Auto-Detect Real API Settings state (inside Custom Gateway tab)
+  const [aiQuery, setAiQuery] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiResult, setAiResult] = useState<{
+    label: string;
+    baseUrl: string;
+    authType: string;
+    depositPath: string;
+    withdrawPath: string;
+    quotePath: string;
+    webhookHint: string;
+    docsUrl: string;
+    notes: string;
+    sources: Array<{ title: string; url: string }>;
+  } | null>(null);
+
+  useEffect(() => {
+    setSiteName(siteConfig.siteName || 'SwariBet');
+    setLogoUrl(siteConfig.logoUrl || '');
+    setFaviconUrl(siteConfig.faviconUrl || '');
+    setAppLogoUrl(siteConfig.appLogoUrl || '');
+    setLogoHistory(Array.isArray(siteConfig.logoHistory) ? siteConfig.logoHistory : []);
+    setOpeningAnimation(siteConfig.openingAnimation || 'kinetic');
+    setOpeningAnimationUrl(siteConfig.openingAnimationUrl || '');
+    setMegaJackpotBgUrl(siteConfig.megaJackpotBgUrl || '');
+    setMegaJackpotBgType(siteConfig.megaJackpotBgType === 'video' ? 'video' : 'image');
+    setDailyJackpotBgUrl(siteConfig.dailyJackpotBgUrl || '');
+    setDailyJackpotBgType(siteConfig.dailyJackpotBgType === 'video' ? 'video' : 'image');
+    setCasinoBgUrl(siteConfig.casinoBgUrl || '');
+    setCasinoBgType(siteConfig.casinoBgType === 'video' ? 'video' : 'image');
+    setVirtualsBgUrl(siteConfig.virtualsBgUrl || '');
+    setVirtualsBgType(siteConfig.virtualsBgType === 'video' ? 'video' : 'image');
+    setCasinoGameImages(siteConfig.casinoGameImages || {});
+    setMegaJackpotPrize(String(siteConfig.megaJackpotPrize || 50000000));
+    setMegaJackpotStake(String(siteConfig.megaJackpotStake || 99));
+    setDailyJackpotPrize(String(siteConfig.dailyJackpotPrize || 2500000));
+    setDailyJackpotStake(String(siteConfig.dailyJackpotStake || 50));
+  }, [
+    siteConfig.siteName,
+    siteConfig.logoUrl,
+    siteConfig.faviconUrl,
+    siteConfig.appLogoUrl,
+    siteConfig.logoHistory,
+    siteConfig.openingAnimation,
+    siteConfig.openingAnimationUrl,
+    siteConfig.megaJackpotBgUrl,
+    siteConfig.megaJackpotBgType,
+    siteConfig.dailyJackpotBgUrl,
+    siteConfig.dailyJackpotBgType,
+    siteConfig.casinoBgUrl,
+    siteConfig.casinoBgType,
+    siteConfig.virtualsBgUrl,
+    siteConfig.virtualsBgType,
+    siteConfig.casinoGameImages,
+    siteConfig.megaJackpotPrize,
+    siteConfig.megaJackpotStake,
+    siteConfig.dailyJackpotPrize,
+    siteConfig.dailyJackpotStake,
+  ]);
+
+  useEffect(() => {
+    setPaymentForm(adminIntegrations.payment);
+    setSportsForm(adminIntegrations.sports);
+  }, [adminIntegrations]);
+
+  useEffect(() => {
+    setLogoPreviewErrors((prev) => (prev.header ? { ...prev, header: undefined } : prev));
+  }, [logoUrl]);
+
+  useEffect(() => {
+    setLogoPreviewErrors((prev) => (prev.favicon ? { ...prev, favicon: undefined } : prev));
+  }, [faviconUrl]);
+
+  useEffect(() => {
+    setLogoPreviewErrors((prev) => (prev.app ? { ...prev, app: undefined } : prev));
+  }, [appLogoUrl, logoUrl]);
+
+  const fetchAdminPayouts = useCallback(async () => {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    const res = await fetch('/api/admin/payouts', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    });
+    if (!res.ok) return;
+    const json = await safeParseJson<{ ok?: boolean; payouts?: ServerAdminPayoutRow[] }>(res);
+    if (json?.ok && Array.isArray(json.payouts)) {
+      setAdminPayouts(json.payouts);
+    }
+  }, []);
+
+  const fetchServerPlayers = useCallback(async () => {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    const res = await fetch('/api/admin/players', {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    });
+    if (!res.ok) return;
+    const json = await safeParseJson<{
+      ok?: boolean;
+      players?: MonitoredPlayerRecord[];
+      totalBalances?: number;
+      totalRealBalances?: number;
+      totalFakeBalances?: number;
+      totalOpenBets?: number;
+    }>(res);
+    if (json?.ok && Array.isArray(json.players)) {
+      const list = json.players;
+      setPlayers(list);
+      setPlayerStats({
+        totalBalances: Number(json.totalBalances) || 0,
+        totalRealBalances:
+          Number(json.totalRealBalances) ||
+          list.reduce((sum, p) => sum + (p.realBalance ?? p.balance ?? 0), 0),
+        totalFakeBalances:
+          Number(json.totalFakeBalances) ||
+          list.reduce((sum, p) => sum + (p.fakeBalance ?? 0), 0),
+        totalDeposited: list.reduce((sum, p) => sum + (p.totalDeposited || 0), 0),
+        totalWithdrawn: list.reduce((sum, p) => sum + (p.totalWithdrawn || 0), 0),
+        totalOpenBets: Number(json.totalOpenBets) || 0,
+      });
+    }
+  }, []);
+
+  const fetchServerThreads = useCallback(async () => {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    const res = await fetch('/api/admin/support/threads', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return;
+    const json = await safeParseJson<{
+      ok?: boolean;
+      threads?: SupportThreadRecord[];
+    }>(res);
+    if (json?.ok && Array.isArray(json.threads)) {
+      setThreads(json.threads);
+      setSelectedThreadId((prev) => prev || (json.threads?.[0]?.threadId ?? null));
+    }
+  }, []);
+
+  const fetchPlayers = useCallback(async () => {
+    setPlayersLoading(true);
+    try {
+      // Always refresh server-authoritative Real/Fake wallet ledger & payout history
+      await Promise.allSettled([fetchServerPlayers(), fetchAdminPayouts()]);
+      const [summaryRes, usersRes] = await Promise.allSettled([
+        getDocs(query(collection(db, 'playerSummaries'), orderBy('updatedAt', 'desc'), limit(200))),
+        getDocs(query(collection(db, 'users'), limit(200))),
+      ]);
+      const fsList: MonitoredPlayerRecord[] =
+        summaryRes.status === 'fulfilled'
+          ? summaryRes.value.docs.map((d) => d.data() as MonitoredPlayerRecord)
+          : [];
+      const userList: MonitoredPlayerRecord[] =
+        usersRes.status === 'fulfilled'
+          ? usersRes.value.docs.map((d) => {
+              const raw = d.data() as Record<string, unknown>;
+              const bal = Number(raw.balance) || 0;
+              const fake = Math.max(0, Math.min(bal, Number(raw.fakeBalance) || 0));
+              const updatedAtVal = raw.updatedAt as { toDate?: () => Date } | undefined;
+              return {
+                uid: String(raw.uid || d.id),
+                displayName: String(raw.displayName || 'SwariBet Player'),
+                email: raw.email ? String(raw.email) : undefined,
+                phoneNumber: String(raw.phoneNumber || ''),
+                balance: bal,
+                realBalance: Math.max(0, Number((bal - fake).toFixed(2))),
+                fakeBalance: fake,
+                openBetsCount: 0,
+                totalBetsCount: 0,
+                totalStaked: 0,
+                totalDeposited: 0,
+                totalWithdrawn: 0,
+                recentBets: [],
+                updatedAtIso:
+                  updatedAtVal && typeof updatedAtVal.toDate === 'function'
+                    ? updatedAtVal.toDate().toISOString()
+                    : '',
+              };
+            })
+          : [];
+      if (summaryRes.status === 'rejected' && !isDegradableFirestoreError(summaryRes.reason)) {
+        handleFirestoreError(summaryRes.reason, OperationType.LIST, 'playerSummaries');
+      }
+      setPlayers((prev) => {
+        const merged = new Map<string, MonitoredPlayerRecord>();
+        for (const u of userList) {
+          if (u.uid) merged.set(u.uid, u);
+        }
+        for (const p of fsList) {
+          if (!p.uid) continue;
+          const base = merged.get(p.uid);
+          merged.set(p.uid, {
+            ...(base || {}),
+            ...p,
+            email: p.email || base?.email,
+            phoneNumber: p.phoneNumber || base?.phoneNumber || '',
+            displayName:
+              p.displayName && p.displayName !== 'SwariBet Player'
+                ? p.displayName
+                : base?.displayName || p.displayName || 'SwariBet Player',
+          });
+        }
+        for (const sp of prev) {
+          const existing = merged.get(sp.uid);
+          if (existing) {
+            merged.set(sp.uid, {
+              ...existing,
+              balance: sp.balance,
+              realBalance: sp.realBalance ?? sp.balance,
+              fakeBalance: sp.fakeBalance ?? 0,
+              openBetsCount: Math.max(existing.openBetsCount || 0, sp.openBetsCount || 0),
+              totalBetsCount: Math.max(existing.totalBetsCount || 0, sp.totalBetsCount || 0),
+              totalStaked: Math.max(existing.totalStaked || 0, sp.totalStaked || 0),
+              totalDeposited: Math.max(existing.totalDeposited || 0, sp.totalDeposited || 0),
+              totalWithdrawn: Math.max(existing.totalWithdrawn || 0, sp.totalWithdrawn || 0),
+              email: sp.email || existing.email,
+              displayName:
+                sp.displayName && sp.displayName !== 'SwariBet Player'
+                  ? sp.displayName
+                  : existing.displayName,
+              phoneNumber: sp.phoneNumber || existing.phoneNumber,
+            });
+          } else {
+            merged.set(sp.uid, sp);
+          }
+        }
+        const combined = Array.from(merged.values()).sort((a, b) =>
+          (b.updatedAtIso || '').localeCompare(a.updatedAtIso || '')
+        );
+        setPlayerStats({
+          totalBalances: combined.reduce((sum, p) => sum + (p.balance || 0), 0),
+          totalRealBalances: combined.reduce((sum, p) => sum + (p.realBalance ?? p.balance ?? 0), 0),
+          totalFakeBalances: combined.reduce((sum, p) => sum + (p.fakeBalance ?? 0), 0),
+          totalDeposited: combined.reduce((sum, p) => sum + (p.totalDeposited || 0), 0),
+          totalWithdrawn: combined.reduce((sum, p) => sum + (p.totalWithdrawn || 0), 0),
+          totalOpenBets: combined.reduce((sum, p) => sum + (p.openBetsCount || 0), 0),
+        });
+        return combined;
+      });
+    } catch (error) {
+      if (!isDegradableFirestoreError(error)) {
+        handleFirestoreError(error, OperationType.LIST, 'playerSummaries');
+      }
+    } finally {
+      setPlayersLoading(false);
+    }
+  }, [fetchServerPlayers, fetchAdminPayouts]);
+
+  const fetchSupportThreads = useCallback(async () => {
+    setThreadsLoading(true);
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'supportThreads'), orderBy('updatedAt', 'desc'), limit(50))
+      );
+      const list = snap.docs
+        .map((d) => d.data() as SupportThreadRecord)
+        .filter((t) => Array.isArray(t.messages) && t.messages.some((m) => m.channel === 'admin'));
+      setThreads(list);
+      if (list.length > 0 && !selectedThreadId) {
+        setSelectedThreadId(list[0].threadId);
+      }
+    } catch (error) {
+      if (isDegradableFirestoreError(error)) {
+        await fetchServerThreads().catch(() => {});
+      } else {
+        handleFirestoreError(error, OperationType.LIST, 'supportThreads');
+      }
+    } finally {
+      setThreadsLoading(false);
+    }
+  }, [selectedThreadId, fetchServerThreads]);
+
+  useEffect(() => {
+    if (tab !== 'players') return;
+    setPlayersLoading(true);
+    void Promise.allSettled([fetchServerPlayers(), fetchAdminPayouts()]).finally(() =>
+      setPlayersLoading(false)
+    );
+    const unsub = onSnapshot(
+      query(collection(db, 'playerSummaries'), orderBy('updatedAt', 'desc'), limit(100)),
+      (snap) => {
+        const fsList = snap.docs.map((d) => d.data() as MonitoredPlayerRecord);
+        setPlayers((prev) => {
+          const merged = new Map<string, MonitoredPlayerRecord>();
+          for (const p of fsList) merged.set(p.uid, p);
+          for (const sp of prev) {
+            const existing = merged.get(sp.uid);
+            if (existing) {
+              merged.set(sp.uid, {
+                ...existing,
+                balance: sp.balance,
+                realBalance: sp.realBalance ?? sp.balance,
+                fakeBalance: sp.fakeBalance ?? 0,
+                totalDeposited: Math.max(existing.totalDeposited || 0, sp.totalDeposited || 0),
+                totalWithdrawn: Math.max(existing.totalWithdrawn || 0, sp.totalWithdrawn || 0),
+                email: sp.email || existing.email,
+                displayName: sp.displayName && sp.displayName !== 'SwariBet Player' ? sp.displayName : existing.displayName,
+                phoneNumber: sp.phoneNumber || existing.phoneNumber,
+              });
+            } else {
+              merged.set(sp.uid, sp);
+            }
+          }
+          const combined = Array.from(merged.values()).sort((a, b) =>
+            (b.updatedAtIso || '').localeCompare(a.updatedAtIso || '')
+          );
+          setPlayerStats({
+            totalBalances: combined.reduce((sum, p) => sum + (p.balance || 0), 0),
+            totalRealBalances: combined.reduce((sum, p) => sum + (p.realBalance ?? p.balance ?? 0), 0),
+            totalFakeBalances: combined.reduce((sum, p) => sum + (p.fakeBalance ?? 0), 0),
+            totalDeposited: combined.reduce((sum, p) => sum + (p.totalDeposited || 0), 0),
+            totalWithdrawn: combined.reduce((sum, p) => sum + (p.totalWithdrawn || 0), 0),
+            totalOpenBets: combined.reduce((sum, p) => sum + (p.openBetsCount || 0), 0),
+          });
+          return combined;
+        });
+        setPlayersLoading(false);
+      },
+      (error) => {
+        if (isDegradableFirestoreError(error)) {
+          void fetchServerPlayers().finally(() => setPlayersLoading(false));
+          return;
+        }
+        setPlayersLoading(false);
+        handleFirestoreError(error, OperationType.LIST, 'playerSummaries');
+      }
+    );
+    return () => unsub();
+  }, [tab, fetchServerPlayers, fetchAdminPayouts]);
+
+  useEffect(() => {
+    if (tab !== 'support') return;
+    setThreadsLoading(true);
+    const unsub = onSnapshot(
+      query(collection(db, 'supportThreads'), orderBy('updatedAt', 'desc'), limit(50)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as SupportThreadRecord)
+          .filter((t) => Array.isArray(t.messages) && t.messages.some((m) => m.channel === 'admin'));
+        setThreads(list);
+        setSelectedThreadId((prev) => prev || (list[0]?.threadId ?? null));
+        setThreadsLoading(false);
+      },
+      (error) => {
+        if (isDegradableFirestoreError(error)) {
+          void fetchServerThreads().finally(() => setThreadsLoading(false));
+          return;
+        }
+        setThreadsLoading(false);
+        handleFirestoreError(error, OperationType.LIST, 'supportThreads');
+      }
+    );
+    return () => unsub();
+  }, [tab, fetchServerThreads]);
+
+  const handleCopyPosterLink = async (posterId: string) => {
+    const url = `${window.location.origin}/?poster=${encodeURIComponent(posterId)}`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(url).catch(() => {});
+    }
+    setCopiedId(posterId);
+    window.setTimeout(() => setCopiedId((prev) => (prev === posterId ? null : prev)), 2000);
+  };
+
+  const extractUploadAsset = (
+    state: unknown,
+    imageOnly = false
+  ): { url: string; mediaType: 'image' | 'video' } | null => {
+    const entries = (state as {
+      successEntries?: Array<{
+        uuid?: string;
+        cdnUrl?: string;
+        name?: string;
+        mimeType?: string;
+        size?: number;
+        isImage?: boolean;
+      }>;
+    })?.successEntries;
+    if (!Array.isArray(entries) || entries.length === 0) return null;
+
+    const mapped = entries
+      .filter((e) => typeof e?.uuid === 'string' && e.uuid.trim().length > 0)
+      .map((e) => {
+        const uuid = String(e.uuid).trim().toLowerCase();
+        const mime = String(e.mimeType || '').toLowerCase();
+        const name = String(e.name || '').toLowerCase();
+        const detectedVideo =
+          !imageOnly &&
+          (mime.startsWith('video/') ||
+            e.isImage === false ||
+            /\.(mp4|webm|mov|m4v|avi)$/i.test(name));
+        const rawDirectCdn =
+          typeof e.cdnUrl === 'string' && e.cdnUrl.trim().length > 0 && !e.cdnUrl.includes('/adaptive_video')
+            ? e.cdnUrl.trim()
+            : `${UPLOADCARE_CDN}/${uuid}/`;
+        const cdnUrl = detectedVideo
+          ? rawDirectCdn
+          : `${UPLOADCARE_CDN}/${uuid}/-/preview/1000x1000/`;
+        return {
+          uuid,
+          cdnUrl,
+          name: e.name,
+          mimeType: e.mimeType,
+          size: e.size,
+          isVideo: detectedVideo,
+          isImage: !detectedVideo,
+        };
+      });
+
+    if (mapped.length === 0) return null;
+    void onSaveUploads(mapped);
+    return {
+      url: mapped[0].cdnUrl,
+      mediaType: mapped[0].isVideo ? 'video' : 'image',
+    };
+  };
+
+  const persistBrandingNow = async (
+    overrides: Partial<{
+      siteName: string;
+      logoUrl: string;
+      faviconUrl: string;
+      appLogoUrl: string;
+      logoHistory: LogoHistoryEntry[];
+      openingAnimation: OpeningAnimationStyle;
+      openingAnimationUrl: string;
+      megaJackpotBgUrl: string;
+      megaJackpotBgType: 'image' | 'video';
+      dailyJackpotBgUrl: string;
+      dailyJackpotBgType: 'image' | 'video';
+      casinoBgUrl: string;
+      casinoBgType: 'image' | 'video';
+      virtualsBgUrl: string;
+      virtualsBgType: 'image' | 'video';
+      casinoGameImages: Record<string, string>;
+      megaJackpotPrize: number;
+      megaJackpotStake: number;
+      dailyJackpotPrize: number;
+      dailyJackpotStake: number;
+    }>,
+    successText?: string
+  ) => {
+    setBusy(true);
+    setStatusMsg(null);
+    const nextLogoUrl = (overrides.logoUrl ?? logoUrl).trim();
+    const nextFaviconUrl = (overrides.faviconUrl ?? faviconUrl).trim();
+    const nextAppLogoUrl = (overrides.appLogoUrl ?? appLogoUrl).trim();
+    const buildHistory = (): LogoHistoryEntry[] => {
+      const base = overrides.logoHistory ?? logoHistory;
+      const seen = new Set<string>();
+      const out: LogoHistoryEntry[] = [];
+      const addItem = (urlRaw: string, idRaw?: string, labelRaw?: string, isoRaw?: string) => {
+        const clean = String(urlRaw || '').trim();
+        if (!clean || seen.has(clean)) return;
+        seen.add(clean);
+        out.push({
+          id:
+            String(idRaw || `logo_${clean.slice(-12).replace(/[^a-zA-Z0-9_-]/g, '')}`).slice(0, 64) ||
+            `logo_${out.length + 1}`,
+          url: clean,
+          ...(labelRaw ? { label: labelRaw } : {}),
+          uploadedAtIso: isoRaw || new Date().toISOString(),
+        });
+      };
+      for (const item of base) {
+        addItem(item.url, item.id, item.label, item.uploadedAtIso);
+      }
+      addItem(nextLogoUrl, undefined, 'Header Logo');
+      addItem(nextFaviconUrl, undefined, 'Browser Favicon');
+      addItem(nextAppLogoUrl, undefined, 'App Icon');
+      return out.slice(0, 40);
+    };
+    const nextLogoHistory = buildHistory();
+    const nextMegaUrl = (overrides.megaJackpotBgUrl ?? megaJackpotBgUrl).trim();
+    const nextDailyUrl = (overrides.dailyJackpotBgUrl ?? dailyJackpotBgUrl).trim();
+    const nextCasinoUrl = (overrides.casinoBgUrl ?? casinoBgUrl).trim();
+    const nextVirtualsUrl = (overrides.virtualsBgUrl ?? virtualsBgUrl).trim();
+    const rawGamesMap = overrides.casinoGameImages ?? casinoGameImages;
+    const nextCasinoGameImages: Record<string, string> = {};
+    for (const [gid, urlVal] of Object.entries(rawGamesMap || {})) {
+      const cleanUrl = String(urlVal || '').trim();
+      if (gid && cleanUrl) nextCasinoGameImages[gid] = cleanUrl;
+    }
+    const nextMegaType = nextMegaUrl
+      ? overrides.megaJackpotBgType ??
+        (isVideoMedia(nextMegaUrl, megaJackpotBgType) ? 'video' : 'image')
+      : 'image';
+    const nextDailyType = nextDailyUrl
+      ? overrides.dailyJackpotBgType ??
+        (isVideoMedia(nextDailyUrl, dailyJackpotBgType) ? 'video' : 'image')
+      : 'image';
+    const nextCasinoType = nextCasinoUrl
+      ? overrides.casinoBgType ??
+        (isVideoMedia(nextCasinoUrl, casinoBgType) ? 'video' : 'image')
+      : 'image';
+    const nextVirtualsType = nextVirtualsUrl
+      ? overrides.virtualsBgType ??
+        (isVideoMedia(nextVirtualsUrl, virtualsBgType) ? 'video' : 'image')
+      : 'image';
+
+    setLogoHistory(nextLogoHistory);
+
+    const res = await onSaveBranding({
+      siteName: (overrides.siteName ?? siteName).trim() || 'SwariBet',
+      logoUrl: nextLogoUrl,
+      faviconUrl: nextFaviconUrl,
+      appLogoUrl: nextAppLogoUrl,
+      logoHistory: nextLogoHistory,
+      openingAnimation: overrides.openingAnimation ?? openingAnimation,
+      openingAnimationUrl: (overrides.openingAnimationUrl ?? openingAnimationUrl).trim(),
+      megaJackpotBgUrl: nextMegaUrl,
+      megaJackpotBgType: nextMegaType,
+      dailyJackpotBgUrl: nextDailyUrl,
+      dailyJackpotBgType: nextDailyType,
+      casinoBgUrl: nextCasinoUrl,
+      casinoBgType: nextCasinoType,
+      virtualsBgUrl: nextVirtualsUrl,
+      virtualsBgType: nextVirtualsType,
+      casinoGameImages: nextCasinoGameImages,
+      megaJackpotPrize: Math.max(100, Math.min(10_000_000_000, Math.round(Number(overrides.megaJackpotPrize ?? megaJackpotPrize) || 50_000_000))),
+      megaJackpotStake: Math.max(1, Math.min(1_000_000, Number(Number(overrides.megaJackpotStake ?? megaJackpotStake).toFixed(2)) || 99)),
+      dailyJackpotPrize: Math.max(100, Math.min(10_000_000_000, Math.round(Number(overrides.dailyJackpotPrize ?? dailyJackpotPrize) || 2_500_000))),
+      dailyJackpotStake: Math.max(1, Math.min(1_000_000, Number(Number(overrides.dailyJackpotStake ?? dailyJackpotStake).toFixed(2)) || 50)),
+    });
+    setBusy(false);
+    setStatusMsg({
+      ok: res.ok,
+      text: res.ok
+        ? successText || 'Branding, section backgrounds, and game covers saved permanently.'
+        : res.error || 'Failed to save branding.',
+    });
+  };
+
+  const handleSaveBrandSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await persistBrandingNow({});
+  };
+
+  const handleAddSlideSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setStatusMsg(null);
+    const mType = isVideoMedia(slideImageUrl, slideMediaType) ? 'video' : 'image';
+    const res = await onAddSlide({
+      kicker: slideKicker.trim(),
+      title: slideTitle.trim(),
+      subtitle: slideSubtitle.trim(),
+      imageUrl: slideImageUrl.trim(),
+      mediaType: mType,
+      ctaLabel: slideCtaLabel.trim() || 'Play Now',
+      target: slideTarget,
+    });
+    setBusy(false);
+    if (res.ok) {
+      setSlideTitle('');
+      setSlideSubtitle('');
+      setSlideImageUrl('');
+      setSlideMediaType('image');
+      setStatusMsg({ ok: true, text: 'Slideshow poster published to the homepage hero.' });
+    } else {
+      setStatusMsg({ ok: false, text: res.error || 'Failed to publish slideshow poster.' });
+    }
+  };
+
+  const handleAddAdvertSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setStatusMsg(null);
+    const mType = isVideoMedia(advImageUrl, advMediaType) ? 'video' : 'image';
+    const res = await onAddAdvert({
+      badge: advBadge.trim(),
+      title: advTitle.trim(),
+      subtitle: advSubtitle.trim(),
+      imageUrl: advImageUrl.trim(),
+      mediaType: mType,
+      ctaLabel: advCtaLabel.trim() || 'Play Now',
+      target: advTarget,
+    });
+    setBusy(false);
+    if (res.ok) {
+      setAdvTitle('');
+      setAdvSubtitle('');
+      setAdvImageUrl('');
+      setAdvMediaType('image');
+      setStatusMsg({ ok: true, text: 'Advert poster published to the sportsbook feed.' });
+    } else {
+      setStatusMsg({ ok: false, text: res.error || 'Failed to publish advert poster.' });
+    }
+  };
+
+  const handleAddFlashSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setStatusMsg(null);
+    const mType = isVideoMedia(flashImageUrl, flashMediaType) ? 'video' : 'image';
+    const res = await onAddFlashAdvert({
+      title: flashTitle.trim(),
+      message: flashMessage.trim(),
+      imageUrl: flashImageUrl.trim(),
+      mediaType: flashImageUrl.trim() ? mType : undefined,
+      ctaLabel: flashCtaLabel.trim() || 'Check Offer',
+      target: flashTarget,
+      durationSeconds: flashDuration,
+      repeatSeconds: flashRepeat,
+    });
+    setBusy(false);
+    if (res.ok) {
+      setFlashTitle('');
+      setFlashMessage('');
+      setFlashImageUrl('');
+      setFlashMediaType('image');
+      setStatusMsg({
+        ok: true,
+        text: `Flash advert activated (displays ${Math.max(3, Math.min(30, flashDuration))}s, repeats every ${Math.max(15, Math.min(86400, flashRepeat))}s).`,
+      });
+    } else {
+      setStatusMsg({ ok: false, text: res.error || 'Failed to add flash advert.' });
+    }
+  };
+
+  const handleActivateAllFlash = async () => {
+    const paused = siteConfig.flashAdverts.filter((f) => !f.active);
+    if (paused.length === 0) return;
+    setBusy(true);
+    for (const f of paused) {
+      await onToggleFlashAdvert(f.id, true);
+    }
+    setBusy(false);
+    setStatusMsg({ ok: true, text: `Activated ${paused.length} flash advert(s) live on screen.` });
+  };
+
+  const sanitizePaymentMapForSave = (src = paymentForm) => {
+    const cleanGateway = (id: PaymentProviderId): PaymentGatewayConfig => {
+      const g = src.gateways[id] || adminIntegrations.payment.gateways[id];
+      const paybillCode = String(g.paybillCode || '').trim();
+      const tillCode = String(g.tillCode || '').trim();
+      const defaultMerchantType: 'paybill' | 'till' =
+        g.defaultMerchantType === 'till' ? 'till' : 'paybill';
+      const resolvedMerchantCode =
+        id === 'sasapay'
+          ? (defaultMerchantType === 'till'
+              ? tillCode || paybillCode
+              : paybillCode || tillCode) || g.merchantCode.trim()
+          : g.merchantCode.trim();
+      return {
+        ...g,
+        provider: id,
+        label: g.label.trim() || id.toUpperCase(),
+        baseUrl: g.baseUrl.trim(),
+        apiKey: g.apiKey.trim(),
+        secretKey: g.secretKey.trim(),
+        webhookSecret: g.webhookSecret.trim(),
+        merchantCode: resolvedMerchantCode,
+        ...(id === 'sasapay'
+          ? {
+              paybillCode,
+              tillCode,
+              defaultMerchantType,
+            }
+          : {}),
+        callbackUrl: g.callbackUrl.trim(),
+        ipnUrl: g.ipnUrl.trim(),
+        shortcode: g.shortcode.trim(),
+        passkey: g.passkey.trim(),
+        initiatorName: g.initiatorName.trim(),
+        securityCredential: g.securityCredential.trim(),
+        depositPath: g.depositPath.trim() || '/payments/request-payment/',
+        withdrawPath: g.withdrawPath.trim() || '/payments/b2c/',
+        quotePath: g.quotePath.trim(),
+      };
+    };
+    return {
+      primaryProvider: src.primaryProvider,
+      gateways: {
+        sasapay: cleanGateway('sasapay'),
+        paystack: cleanGateway('paystack'),
+        daraja: cleanGateway('daraja'),
+        custom: cleanGateway('custom'),
+      },
+    };
+  };
+
+  const buildSportsPayloadForSave = () => ({
+    ...sportsForm,
+    baseUrl: sportsForm.baseUrl.trim(),
+    apiKey: sportsForm.apiKey.trim(),
+    apiKeyHeader: sportsForm.apiKeyHeader.trim() || 'X-Api-Key',
+    liveEndpoint: sportsForm.liveEndpoint.trim() || '/api/v1/{sport}/live',
+    fixturesEndpoint:
+      sportsForm.fixturesEndpoint.trim() || '/api/v1/fixtures?sport={sport}&date={date}',
+  });
+
+  const handleSaveIntegrationsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setStatusMsg(null);
+    const res = await onSaveIntegrations({
+      payment: sanitizePaymentMapForSave(),
+      sports: buildSportsPayloadForSave(),
+      updatedAtIso: new Date().toISOString(),
+    });
+    setBusy(false);
+    setStatusMsg({
+      ok: res.ok,
+      text: res.ok
+        ? 'All payment gateways and sports API settings saved permanently.'
+        : res.error || 'Failed to save API integrations.',
+    });
+  };
+
+  const handleToggleSingleGateway = async (providerId: PaymentProviderId) => {
+    const current = paymentForm.gateways[providerId];
+    const nextEnabled = !current.enabled;
+    const nextPayment = {
+      ...paymentForm,
+      gateways: {
+        ...paymentForm.gateways,
+        [providerId]: {
+          ...current,
+          enabled: nextEnabled,
+        },
+      },
+    };
+    setPaymentForm(nextPayment);
+    setTogglingGateway(providerId);
+    setStatusMsg(null);
+    const res = await onSaveIntegrations({
+      payment: sanitizePaymentMapForSave(nextPayment),
+      sports: buildSportsPayloadForSave(),
+      updatedAtIso: new Date().toISOString(),
+    });
+    setTogglingGateway(null);
+    setStatusMsg({
+      ok: res.ok,
+      text: res.ok
+        ? `${current.label} is now ${nextEnabled ? 'ACTIVE' : 'DEACTIVATED'}.`
+        : res.error || `Could not update ${current.label} status.`,
+    });
+  };
+
+  const fetchOutboundIp = useCallback(async (forceRefresh = false) => {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    setOutboundIpLoading(true);
+    setOutboundIpError('');
+    try {
+      const res = await fetch(
+        `/api/admin/integrations/outbound-ip${forceRefresh ? '?refresh=1' : ''}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        ip?: string;
+        error?: string;
+      };
+      if (data.ip) {
+        setOutboundIp(data.ip);
+      } else {
+        setOutboundIpError(data.error || 'Could not detect server outbound IP.');
+      }
+    } catch {
+      setOutboundIpError('Network error detecting server outbound IP.');
+    } finally {
+      setOutboundIpLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      tab === 'integrations' &&
+      gatewayTab === 'sasapay' &&
+      !outboundIpAttemptedRef.current &&
+      !outboundIp &&
+      !outboundIpLoading &&
+      !outboundIpError
+    ) {
+      outboundIpAttemptedRef.current = true;
+      void fetchOutboundIp(false);
+    }
+  }, [tab, gatewayTab, outboundIp, outboundIpLoading, outboundIpError, fetchOutboundIp]);
+
+  const handleCopyOutboundIp = async () => {
+    if (!outboundIp) return;
+    try {
+      await navigator.clipboard.writeText(outboundIp);
+      setOutboundIpCopied(true);
+      window.setTimeout(() => setOutboundIpCopied(false), 2000);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  const handleTestPaymentClick = async () => {
+    setTestingPay(true);
+    setStatusMsg(null);
+    const activeGw = paymentForm.gateways[gatewayTab];
+    const res = await onTestPaymentApi(activeGw);
+    setTestingPay(false);
+    if (res.outboundIp) {
+      setOutboundIp(res.outboundIp);
+      setOutboundIpError('');
+    }
+    if (res.ok && res.detectedEnvironment && res.detectedBaseUrl && gatewayTab === 'sasapay') {
+      setPaymentForm((prev) => ({
+        ...prev,
+        gateways: {
+          ...prev.gateways,
+          [gatewayTab]: {
+            ...prev.gateways[gatewayTab],
+            environment: res.detectedEnvironment!,
+            baseUrl: res.detectedBaseUrl!,
+          },
+        },
+      }));
+    }
+    setStatusMsg({
+      ok: res.ok,
+      text: res.ok
+        ? res.message || `${activeGw.label} API reachable.`
+        : res.error || `${activeGw.label} API test failed.`,
+    });
+  };
+
+  const fetchAdminDepositAccounts = useCallback(async () => {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    setAccountsLoading(true);
+    try {
+      const res = await fetch('/api/admin/deposit-accounts', {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const json = await safeParseJson<{
+          ok?: boolean;
+          accounts?: AdminDepositAccount[];
+          requests?: ManualDepositRequest[];
+        }>(res);
+        if (json?.ok) {
+          if (Array.isArray(json.accounts)) setDepositAccounts(json.accounts);
+          if (Array.isArray(json.requests)) setManualDeposits(json.requests);
+        }
+      }
+    } finally {
+      setAccountsLoading(false);
+    }
+  }, []);
+
+  const fetchFirebaseStatus = useCallback(async () => {
+    if (!auth.currentUser) return;
+    setFbLoading(true);
+    setFbSyncMsg('');
+    try {
+      const sendGet = async (forceRefresh: boolean) => {
+        const token = await auth.currentUser!.getIdToken(forceRefresh);
+        return fetch('/api/admin/firebase/status', {
+          cache: 'no-store',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      };
+      let res = await sendGet(false);
+      if (res.status === 401) {
+        res = await sendGet(true);
+      }
+      const data = await safeParseJson<{
+        ok?: boolean;
+        error?: string;
+        primary?: { projectId?: string; databaseId: string; status: string; message?: string };
+        secondary?: { projectId?: string; databaseId: string; status: string; message?: string };
+      }>(res);
+      if (res.ok && data?.ok) {
+        setFbStatus({ primary: data.primary, secondary: data.secondary });
+      } else {
+        setFbStatus({
+          primary: {
+            projectId: FIREBASE_PROJECTS.authProjectId,
+            databaseId: FIREBASE_PROJECTS.authDatabaseId,
+            status: 'client_active',
+          },
+          secondary: {
+            projectId: FIREBASE_PROJECTS.dataProjectId,
+            databaseId: FIREBASE_PROJECTS.dataDatabaseId,
+            status: 'error',
+            message: data?.error || `HTTP ${res.status}`,
+          },
+        });
+        setFbSyncMsg(data?.error || `Could not check server DB status (HTTP ${res.status}).`);
+      }
+    } catch {
+      setFbStatus({
+        primary: {
+          projectId: FIREBASE_PROJECTS.authProjectId,
+          databaseId: FIREBASE_PROJECTS.authDatabaseId,
+          status: 'client_active',
+        },
+        secondary: {
+          projectId: FIREBASE_PROJECTS.dataProjectId,
+          databaseId: FIREBASE_PROJECTS.dataDatabaseId,
+          status: 'error',
+          message: 'Server unreachable',
+        },
+      });
+    } finally {
+      setFbLoading(false);
+    }
+  }, []);
+
+  const handleRunReadOnlyDiagnosis = useCallback(async () => {
+    if (!auth.currentUser) return;
+    setFbDiagLoading(true);
+    setFbSyncMsg('');
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const res = await fetch('/api/admin/firebase/diagnose', {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      const data = await safeParseJson<{
+        ok?: boolean;
+        error?: string;
+        checkedAtIso?: string;
+        readOnly?: boolean;
+        credentialSource?: string;
+        primary?: NonNullable<typeof fbDiag>['primary'];
+        secondary?: NonNullable<typeof fbDiag>['secondary'];
+      }>(res);
+      if (res.ok && data?.ok && data.checkedAtIso) {
+        setFbDiag({
+          checkedAtIso: data.checkedAtIso,
+          readOnly: Boolean(data.readOnly),
+          credentialSource: String(data.credentialSource || 'none'),
+          primary: data.primary,
+          secondary: data.secondary,
+        });
+      } else {
+        setFbSyncMsg(data?.error || `Read-only diagnostic failed (HTTP ${res.status}).`);
+      }
+    } catch {
+      setFbSyncMsg('Could not reach server for read-only Firestore diagnosis.');
+    } finally {
+      setFbDiagLoading(false);
+    }
+  }, []);
+
+  const handleSyncBothDatabases = useCallback(async () => {
+    if (!auth.currentUser) return;
+    setFbLoading(true);
+    setFbSyncMsg('');
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const res = await fetch('/api/admin/firebase/sync', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setFbStatus({ primary: data.primary, secondary: data.secondary });
+        const mirrored = Math.max(
+          Number(data.siteConfigMirrored || 0),
+          Number(data.integrationsMirrored || 0)
+        );
+        if (mirrored > 0) {
+          setFbSyncMsg(`Synced site settings & integrations to ${mirrored} database(s).`);
+        } else {
+          const pStatus = data.primary?.status || 'unknown';
+          const sStatus = data.secondary?.status || 'unknown';
+          setFbSyncMsg(
+            `Sync blocked (0 written) — Primary (${data.primary?.projectId || 'swaribet'}): ${pStatus}; Secondary (${data.secondary?.projectId || 'gen-lang-client-0944318272'}): ${sStatus}. Grant roles/datastore.user to the preview server account on your own GCP project(s) or run Read-Only Diagnosis for details.`
+          );
+        }
+      } else {
+        setFbSyncMsg(data.error || 'Sync failed.');
+      }
+    } catch {
+      setFbSyncMsg('Could not reach server to sync databases.');
+    } finally {
+      setFbLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'integrations') return;
+    void fetchAdminDepositAccounts();
+    void fetchFirebaseStatus();
+
+    const unsubAccs = onSnapshot(
+      query(collection(db, 'depositAccounts'), orderBy('updatedAt', 'desc'), limit(100)),
+      (snap) => {
+        const remote = snap.docs.map((d) => d.data() as AdminDepositAccount);
+        setDepositAccounts((prev) => {
+          const map = new Map<string, AdminDepositAccount>();
+          for (const p of prev) map.set(p.id, p);
+          for (const r of remote) {
+            if (r && r.id) map.set(r.id, r);
+          }
+          return Array.from(map.values()).sort((a, b) =>
+            (b.updatedAtIso || '').localeCompare(a.updatedAtIso || '')
+          );
+        });
+      },
+      () => {}
+    );
+
+    const unsubManual = onSnapshot(
+      query(collection(db, 'manualDeposits'), orderBy('updatedAt', 'desc'), limit(100)),
+      (snap) => {
+        const remote = snap.docs.map((d) => d.data() as ManualDepositRequest);
+        setManualDeposits((prev) => {
+          const map = new Map<string, ManualDepositRequest>();
+          for (const p of prev) map.set(p.id, p);
+          for (const r of remote) {
+            if (r && r.id) map.set(r.id, r);
+          }
+          return Array.from(map.values()).sort((a, b) =>
+            (b.updatedAtIso || '').localeCompare(a.updatedAtIso || '')
+          );
+        });
+      },
+      () => {}
+    );
+
+    return () => {
+      unsubAccs();
+      unsubManual();
+    };
+  }, [tab, fetchAdminDepositAccounts, fetchFirebaseStatus]);
+
+  const broadcastSyncEvent = (type: string) => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    try {
+      const bc = new BroadcastChannel('swaribet_sync_v1');
+      bc.postMessage({ type });
+      bc.close();
+    } catch {
+      // Ignore BroadcastChannel unavailability
+    }
+  };
+
+  const handleCreateDepositAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    setSavingAccount(true);
+    setStatusMsg(null);
+    try {
+      const country = getCountryOption(accCountryCode);
+      const res = await fetch('/api/admin/deposit-accounts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          countryCode: country.code,
+          countryName: country.name,
+          currency: accCurrency.trim().toUpperCase() || country.currency,
+          methodType: accMethodType,
+          providerLabel: accProviderLabel.trim(),
+          accountName: accAccountName.trim(),
+          accountNumber: accAccountNumber.trim(),
+          bankOrNetwork: accBankOrNetwork.trim() || accProviderLabel.trim(),
+          instructions: accInstructions.trim(),
+          minAmount: Number(accMinAmount) || 50,
+          maxAmount: Number(accMaxAmount) || 250000,
+          active: true,
+        }),
+      });
+      const json = await safeParseJson<{
+        ok?: boolean;
+        error?: string;
+        account?: AdminDepositAccount;
+        accounts?: AdminDepositAccount[];
+      }>(res);
+      if (!res.ok || !json?.ok) {
+        setStatusMsg({ ok: false, text: json?.error || 'Could not create deposit account.' });
+        return;
+      }
+      if (json.account) {
+        setDoc(doc(db, 'depositAccounts', json.account.id), {
+          ...json.account,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+        broadcastSyncEvent('depositAccounts');
+      }
+      if (Array.isArray(json.accounts)) setDepositAccounts(json.accounts);
+      setAccProviderLabel('');
+      setAccAccountName('');
+      setAccAccountNumber('');
+      setAccBankOrNetwork('');
+      setAccInstructions('');
+      setStatusMsg({
+        ok: true,
+        text: `Deposit account added for ${country.name} (${accCurrency.trim().toUpperCase() || country.currency}) and synced globally.`,
+      });
+    } finally {
+      setSavingAccount(false);
+    }
+  };
+
+  const handleToggleDepositAccount = async (acc: AdminDepositAccount) => {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    const nextActive = !acc.active;
+    const nowIso = new Date().toISOString();
+    const res = await fetch(`/api/admin/deposit-accounts/${encodeURIComponent(acc.id)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ active: nextActive }),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      account?: AdminDepositAccount;
+      accounts?: AdminDepositAccount[];
+    }>(res);
+    const updatedAcc: AdminDepositAccount = json?.account || {
+      ...acc,
+      active: nextActive,
+      updatedAtIso: nowIso,
+    };
+    updateDoc(doc(db, 'depositAccounts', acc.id), {
+      active: updatedAcc.active,
+      updatedAtIso: updatedAcc.updatedAtIso,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {
+      setDoc(doc(db, 'depositAccounts', acc.id), {
+        ...updatedAcc,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    });
+    broadcastSyncEvent('depositAccounts');
+    if (res.ok && json?.ok && Array.isArray(json.accounts)) {
+      setDepositAccounts(json.accounts);
+    } else {
+      setDepositAccounts((prev) => prev.map((a) => (a.id === acc.id ? updatedAcc : a)));
+    }
+  };
+
+  const handleDeleteDepositAccount = async (id: string) => {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    const [res] = await Promise.all([
+      fetch(`/api/admin/deposit-accounts/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      deleteDoc(doc(db, 'depositAccounts', id)).catch(() => {}),
+    ]);
+    broadcastSyncEvent('depositAccounts');
+    const json = await safeParseJson<{ ok?: boolean; accounts?: AdminDepositAccount[] }>(res);
+    if (res.ok && json?.ok && Array.isArray(json.accounts)) {
+      setDepositAccounts(json.accounts);
+    } else {
+      setDepositAccounts((prev) => prev.filter((a) => a.id !== id));
+    }
+  };
+
+  const handleResolveManualDeposit = async (id: string, status: 'approved' | 'rejected') => {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    const nowIso = new Date().toISOString();
+    let firestoreUpdated = false;
+    try {
+      await updateDoc(doc(db, 'manualDeposits', id), {
+        status,
+        adminNote: '',
+        updatedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+      });
+      firestoreUpdated = true;
+    } catch {
+      firestoreUpdated = false;
+    }
+    const res = await fetch(`/api/admin/manual-deposits/${encodeURIComponent(id)}/resolve`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ status }),
+    });
+    const json = await safeParseJson<{
+      ok?: boolean;
+      error?: string;
+      requests?: ManualDepositRequest[];
+    }>(res);
+    if (!firestoreUpdated && (!res.ok || !json?.ok)) {
+      setStatusMsg({ ok: false, text: json?.error || 'Could not update manual deposit request.' });
+      return;
+    }
+    broadcastSyncEvent('manualDeposits');
+    if (Array.isArray(json?.requests)) {
+      setManualDeposits(json.requests);
+    } else {
+      setManualDeposits((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, status, updatedAtIso: nowIso } : r))
+      );
+    }
+    setStatusMsg({
+      ok: true,
+      text:
+        status === 'approved'
+          ? 'Manual deposit approved! Funds credit automatically to the player wallet across all domains.'
+          : 'Manual deposit marked as rejected.',
+    });
+  };
+
+  const handleAiDetectGateway = async () => {
+    const queryText = aiQuery.trim();
+    if (!queryText) {
+      setAiError('Enter a payment provider name or official API docs URL.');
+      return;
+    }
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    setAiBusy(true);
+    setAiError(null);
+    setAiResult(null);
+    try {
+      const res = await fetch('/api/admin/integrations/ai-detect', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ query: queryText }),
+      });
+      const json = await safeParseJson<{
+        ok?: boolean;
+        error?: string;
+        settings?: {
+          label?: string;
+          baseUrl?: string;
+          authType?: string;
+          depositPath?: string;
+          withdrawPath?: string;
+          quotePath?: string;
+          webhookHint?: string;
+          docsUrl?: string;
+          notes?: string;
+        };
+        sources?: Array<{ title?: string; url?: string }>;
+      }>(res);
+      if (!res.ok || !json?.ok || !json.settings) {
+        setAiError(json?.error || 'Could not detect real API settings for that provider.');
+        return;
+      }
+      setAiResult({
+        label: String(json.settings.label || queryText).trim(),
+        baseUrl: String(json.settings.baseUrl || '').trim(),
+        authType: String(json.settings.authType || 'Bearer API Key').trim(),
+        depositPath: String(json.settings.depositPath || '/charges').trim(),
+        withdrawPath: String(json.settings.withdrawPath || '/disbursements').trim(),
+        quotePath: String(json.settings.quotePath || '').trim(),
+        webhookHint: String(json.settings.webhookHint || '').trim(),
+        docsUrl: String(json.settings.docsUrl || '').trim(),
+        notes: String(json.settings.notes || '').trim(),
+        sources: Array.isArray(json.sources)
+          ? json.sources
+              .filter((s): s is { title?: string; url: string } => Boolean(s?.url))
+              .map((s) => ({ title: s.title || s.url, url: s.url }))
+          : [],
+      });
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleTestSportsClick = async () => {
+    setTestingSports(true);
+    setStatusMsg(null);
+    const res = await onTestSportsApi(sportsForm);
+    setTestingSports(false);
+    setStatusMsg({
+      ok: res.ok,
+      text: res.ok ? res.message || 'Sports API reachable.' : res.error || 'Sports API test failed.',
+    });
+  };
+
+  const handleSendAdminReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetThread = threads.find((t) => t.threadId === selectedThreadId) || threads[0];
+    const trimmed = replyDraft.trim().slice(0, 1500);
+    if (!targetThread || !trimmed) return;
+    setSendingReply(true);
+    setStatusMsg(null);
+    try {
+      const nowIso = new Date().toISOString();
+      const replyMsg: SupportMessageRecord = {
+        id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        sender: 'admin',
+        channel: 'admin',
+        agentName: 'Support Desk',
+        text: trimmed,
+        createdAtIso: nowIso,
+      };
+      const updatedMessages = [...targetThread.messages, replyMsg].slice(-80);
+      await updateDoc(doc(db, 'supportThreads', targetThread.threadId), {
+        messages: updatedMessages,
+        unreadForAdmin: false,
+        updatedAtIso: nowIso,
+        updatedAt: serverTimestamp(),
+      });
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.threadId === targetThread.threadId
+            ? { ...t, messages: updatedMessages, unreadForAdmin: false, updatedAtIso: nowIso }
+            : t
+        )
+      );
+      setReplyDraft('');
+    } catch (error) {
+      if (isDegradableFirestoreError(error)) {
+        try {
+          const token = await auth.currentUser?.getIdToken();
+          if (token) {
+            const res = await fetch('/api/admin/support/reply', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ threadId: targetThread.threadId, text: trimmed }),
+            });
+            const json = await safeParseJson<{
+              ok?: boolean;
+              error?: string;
+              thread?: SupportThreadRecord;
+            }>(res);
+            if (res.ok && json?.ok && json.thread) {
+              setThreads((prev) =>
+                prev.map((t) => (t.threadId === targetThread.threadId ? json.thread! : t))
+              );
+              setReplyDraft('');
+              return;
+            }
+            setStatusMsg({ ok: false, text: json?.error || 'Could not send reply.' });
+            return;
+          }
+        } catch {
+          // Fall through
+        }
+      }
+      setStatusMsg({
+        ok: false,
+        text: error instanceof Error ? error.message : 'Could not send reply.',
+      });
+      handleFirestoreError(error, OperationType.UPDATE, `supportThreads/${targetThread.threadId}`);
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  const unreadCount = threads.filter((t) => t.unreadForAdmin).length;
+  const activeThread = threads.find((t) => t.threadId === selectedThreadId) || threads[0] || null;
+  const filteredPlayers = players.filter((p) => {
+    const q = playerQuery.trim().toLowerCase();
+    if (!q) return true;
+    return `${p.displayName} ${p.email || ''} ${p.phoneNumber} ${p.uid}`.toLowerCase().includes(q);
+  });
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* Header Card */}
+      <div className="rounded-2xl border border-amber-500/30 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-4">
+        <div className="flex items-start gap-3">
+          <div className="w-11 h-11 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-500 shrink-0">
+            <ShieldCheck className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
+              Admin Studio &amp; Operations
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Signed in as <span className="font-semibold text-emerald-500">Administrator (Google Verified)</span> · Updates apply live across web &amp; mobile.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          {(
+            [
+              { id: 'slideshow', label: 'Slideshow Posters', icon: Sliders },
+              { id: 'adverts', label: 'Advert Posters', icon: Megaphone },
+              { id: 'flash', label: 'Flash Adverts', icon: Sparkles },
+              { id: 'casino', label: 'Casino Control', icon: Gamepad2 },
+              { id: 'integrations', label: 'API Integrations', icon: Plug },
+              { id: 'players', label: 'Monitor Players', icon: Users },
+              {
+                id: 'support',
+                label: unreadCount > 0 ? `Support Inbox (${unreadCount})` : 'Support Inbox',
+                icon: MessageSquare,
+              },
+              { id: 'branding', label: 'Logo & Favicon', icon: ImageIcon },
+              { id: 'notifications', label: 'Notifications & Push', icon: Bell },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setTab(item.id);
+                  setStatusMsg(null);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer min-h-[40px] ${
+                  active
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {statusMsg && (
+        <div
+          role="status"
+          className={`px-4 py-3 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+            statusMsg.ok
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+              : 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400'
+          }`}
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{statusMsg.text}</span>
+        </div>
+      )}
+
+      {/* TAB: CASINO CONTROL & LIVE PREDICTIONS */}
+      {tab === 'casino' && <AdminCasinoControlPanel onStatus={setStatusMsg} />}
+
+      {/* TAB: MONITOR PLAYERS */}
+      {tab === 'players' && (
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3.5">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">Active Players</div>
+              <div className="font-mono text-xl font-black text-slate-900 dark:text-white mt-1 tabular-nums">
+                {players.length}
+              </div>
+            </div>
+            <div className="rounded-xl border border-emerald-500/30 bg-white dark:bg-[#121A27] p-3.5">
+              <div className="text-[11px] text-emerald-500 font-semibold">Total Real Cash</div>
+              <div className="font-mono text-xl font-black text-emerald-500 mt-1 tabular-nums">
+                KES {playerStats.totalRealBalances.toLocaleString('en-KE')}
+              </div>
+            </div>
+            <div className="rounded-xl border border-amber-500/30 bg-white dark:bg-[#121A27] p-3.5">
+              <div className="text-[11px] text-amber-500 font-semibold">Total Fake / Promo</div>
+              <div className="font-mono text-xl font-black text-amber-500 mt-1 tabular-nums">
+                KES {playerStats.totalFakeBalances.toLocaleString('en-KE')}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3.5">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">Combined Balances</div>
+              <div className="font-mono text-xl font-black text-slate-900 dark:text-white mt-1 tabular-nums">
+                KES {playerStats.totalBalances.toLocaleString('en-KE')}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3.5">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">Real Deposited</div>
+              <div className="font-mono text-xl font-black text-sky-400 mt-1 tabular-nums">
+                KES {playerStats.totalDeposited.toLocaleString('en-KE')}
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3.5">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">Open Tickets</div>
+              <div className="font-mono text-xl font-black text-rose-400 mt-1 tabular-nums">
+                {playerStats.totalOpenBets}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <input
+                type="search"
+                value={playerQuery}
+                onChange={(e) => setPlayerQuery(e.target.value)}
+                placeholder="Search player name, email, phone, or UID..."
+                className="w-full sm:w-80 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              />
+              <button
+                type="button"
+                disabled={playersLoading}
+                onClick={() => void fetchPlayers()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${playersLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh Players &amp; Payouts</span>
+              </button>
+            </div>
+
+            {filteredPlayers.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                {playersLoading
+                  ? 'Loading player activity...'
+                  : 'No synced player activity recorded yet. Players appear automatically once they sign in and place bets or deposits.'}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {filteredPlayers.map((p) => {
+                  const realBal = p.realBalance ?? p.balance ?? 0;
+                  const fakeBal = p.fakeBalance ?? 0;
+                  return (
+                    <div
+                      key={p.uid}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 flex flex-col gap-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                            {p.displayName || 'SwariBet Player'}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                            {p.phoneNumber || 'Phone not linked'}
+                            {p.email ? ` · ${p.email}` : ''}
+                          </div>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-xs font-bold tabular-nums shrink-0">
+                          Total KES {p.balance.toLocaleString('en-KE')}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+                        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2">
+                          <div className="text-[10px] font-bold uppercase text-emerald-500">
+                            Real Cash (Withdrawable)
+                          </div>
+                          <div className="text-sm font-black text-emerald-500 tabular-nums mt-0.5">
+                            KES {realBal.toLocaleString('en-KE')}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2">
+                          <div className="text-[10px] font-bold uppercase text-amber-500">
+                            Fake / Promo Chips
+                          </div>
+                          <div className="text-sm font-black text-amber-500 tabular-nums mt-0.5">
+                            KES {fakeBal.toLocaleString('en-KE')}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1.5 text-[10px] font-mono">
+                        <div className="rounded-lg bg-white dark:bg-slate-950/60 p-2">
+                          <div className="text-slate-400">Open/All</div>
+                          <div className="font-bold text-slate-800 dark:text-slate-100">
+                            {p.openBetsCount}/{p.totalBetsCount}
+                          </div>
+                        </div>
+                        <div className="rounded-lg bg-white dark:bg-slate-950/60 p-2">
+                          <div className="text-slate-400">Staked</div>
+                          <div className="font-bold text-slate-800 dark:text-slate-100">
+                            {p.totalStaked.toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="rounded-lg bg-white dark:bg-slate-950/60 p-2">
+                          <div className="text-slate-400">Deposited</div>
+                          <div className="font-bold text-emerald-500">
+                            {(p.totalDeposited || 0).toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="rounded-lg bg-white dark:bg-slate-950/60 p-2">
+                          <div className="text-slate-400">Withdrawn</div>
+                          <div className="font-bold text-sky-400">
+                            {(p.totalWithdrawn || 0).toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCreditModalPlayer(p)}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold cursor-pointer"
+                        >
+                          <Wallet className="w-3.5 h-3.5" />
+                          <span>Credit / Debit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPayoutModalPlayer(p)}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-extrabold cursor-pointer"
+                        >
+                          <Building2 className="w-3.5 h-3.5" />
+                          <span>Send to Bank</span>
+                        </button>
+                      </div>
+
+                      {p.recentBets.length > 0 && (
+                        <div className="flex flex-col gap-1 pt-1.5 border-t border-slate-200/70 dark:border-slate-800">
+                          {p.recentBets.slice(0, 3).map((b, idx) => (
+                            <div
+                              key={`${p.uid}-b-${idx}`}
+                              className="flex items-center justify-between text-[11px] font-mono"
+                            >
+                              <span className="text-slate-600 dark:text-slate-300 truncate">
+                                {b.ticketCode} · {b.type}
+                              </span>
+                              <span
+                                className={
+                                  b.status === 'won'
+                                    ? 'text-emerald-500 font-bold'
+                                    : b.status === 'lost'
+                                    ? 'text-rose-500 font-bold'
+                                    : 'text-amber-500 font-semibold'
+                                }
+                              >
+                                KES {b.stake.toLocaleString()} ({b.status})
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <AdminPayoutHistoryCard payouts={adminPayouts} />
+
+          {creditModalPlayer && (
+            <AdminCreditModal
+              player={creditModalPlayer}
+              onClose={() => setCreditModalPlayer(null)}
+              onDone={(msg) => {
+                setStatusMsg(msg);
+                void fetchPlayers();
+              }}
+            />
+          )}
+
+          {payoutModalPlayer && (
+            <AdminPayoutModal
+              player={payoutModalPlayer}
+              onClose={() => setPayoutModalPlayer(null)}
+              onDone={(msg) => {
+                setStatusMsg(msg);
+                void fetchPlayers();
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      {/* TAB: SUPPORT INBOX (ADMIN LIVE REPLIES) */}
+      {tab === 'support' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                Support Conversations ({threads.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => void fetchSupportThreads()}
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-amber-500 cursor-pointer"
+                aria-label="Refresh threads"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${threadsLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+
+            {threads.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                No player support messages yet.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2 max-h-[420px] overflow-y-auto">
+                {threads.map((t) => {
+                  const active = activeThread?.threadId === t.threadId;
+                  const adminMsgs = t.messages.filter((m) => m.channel === 'admin');
+                  const last = adminMsgs[adminMsgs.length - 1];
+                  return (
+                    <button
+                      key={t.threadId}
+                      type="button"
+                      onClick={() => setSelectedThreadId(t.threadId)}
+                      className={`p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'border-amber-500 bg-amber-500/10'
+                          : 'border-slate-200 dark:border-slate-800 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {t.displayName}
+                        </span>
+                        {t.unreadForAdmin && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] font-bold uppercase">
+                            New
+                          </span>
+                        )}
+                      </div>
+                      {t.phoneNumber && (
+                        <div className="text-[10px] font-mono text-slate-400">{t.phoneNumber}</div>
+                      )}
+                      {last && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-1">
+                          {last.text}
+                        </p>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-3 min-h-[420px]">
+            {!activeThread ? (
+              <div className="flex-1 flex items-center justify-center text-xs text-slate-500">
+                Select a conversation on the left to reply.
+              </div>
+            ) : (
+              <>
+                <div className="pb-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                  <div>
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">
+                      {activeThread.displayName}
+                    </div>
+                    <div className="text-[11px] text-slate-500 font-mono">
+                      {activeThread.phoneNumber || activeThread.threadId}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto space-y-2.5 max-h-[300px] pr-1">
+                  {activeThread.messages
+                    .filter((m) => m.channel === 'admin')
+                    .map((m) => (
+                      <div
+                        key={m.id}
+                        className={`p-3 rounded-xl max-w-[82%] text-xs ${
+                          m.sender === 'admin'
+                            ? 'ml-auto bg-amber-500 text-slate-950 font-medium'
+                            : 'bg-slate-100 dark:bg-slate-900 text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        <div className="text-[10px] opacity-75 font-bold mb-0.5">
+                          {m.sender === 'admin' ? 'Administrator' : activeThread.displayName}
+                        </div>
+                        <p>{m.text}</p>
+                      </div>
+                    ))}
+                </div>
+
+                <form onSubmit={handleSendAdminReply} className="flex items-center gap-2 pt-2">
+                  <input
+                    type="text"
+                    value={replyDraft}
+                    onChange={(e) => setReplyDraft(e.target.value)}
+                    placeholder="Write a live reply to this player..."
+                    className="flex-1 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sendingReply || !replyDraft.trim()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{sendingReply ? 'Sending...' : 'Reply'}</span>
+                  </button>
+                </form>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: BRANDING (LOGO, FAVICON, APP ICON & OPENING ANIMATION) */}
+      {tab === 'branding' && (
+        <form
+          onSubmit={handleSaveBrandSubmit}
+          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Site Logo, Browser Favicon, App Logo &amp; Opening Animation
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Upload your brand logo, favicon, home-screen app icon, and opening launch animation with Uploadcare or paste a URL.
+              </p>
+            </div>
+            {onPreviewOpeningAnimation && (
+              <button
+                type="button"
+                onClick={onPreviewOpeningAnimation}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-500 text-xs font-bold cursor-pointer shrink-0"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Preview Opening Animation</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">Header Logo</span>
+                <div className="flex items-center gap-2">
+                  {logoUrl && (
+                    <>
+                      {!logoPreviewErrors.header ? (
+                        <img
+                          key={withAssetVersion(logoUrl, siteConfig.updatedAtIso)}
+                          src={withAssetVersion(logoUrl, siteConfig.updatedAtIso)}
+                          alt="Logo preview"
+                          onError={() =>
+                            setLogoPreviewErrors((prev) => ({
+                              ...prev,
+                              header: 'Header logo failed to load from the saved URL.',
+                            }))
+                          }
+                          className="h-10 w-auto max-w-[120px] object-contain bg-transparent border-0"
+                        />
+                      ) : (
+                        <span className="text-[10px] font-semibold text-rose-500">Load failed</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLogoUrl('');
+                          void persistBrandingNow({ logoUrl: '' }, 'Header logo cleared (saved in Logo Library).');
+                        }}
+                        title="Clear active Header Logo (keeps file in Logo Library)"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-slate-500 hover:bg-slate-500/10 cursor-pointer"
+                      >
+                        <span>Clear</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              {logoPreviewErrors.header && (
+                <p className="text-[11px] text-rose-500 font-medium">{logoPreviewErrors.header}</p>
+              )}
+              <FileUploaderRegular
+                pubkey={UPLOADCARE_PUBKEY}
+                sourceList="local, url, camera"
+                multiple={false}
+                imgOnly
+                onCommonUploadSuccess={(state) => {
+                  const asset = extractUploadAsset(state, true);
+                  if (asset) {
+                    const entry: LogoHistoryEntry = {
+                      id: `logo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                      url: asset.url,
+                      label: 'Header Upload',
+                      uploadedAtIso: new Date().toISOString(),
+                    };
+                    const nextHistory = [entry, ...logoHistory.filter((x) => x.url.trim() !== asset.url.trim())].slice(0, 40);
+                    setLogoHistory(nextHistory);
+                    setLogoPreviewErrors((prev) => ({ ...prev, header: undefined }));
+                    void persistBrandingNow(
+                      { logoHistory: nextHistory },
+                      'Image added to Library. Click "Header" on it below whenever you want to apply it.'
+                    );
+                  }
+                }}
+              />
+              <input
+                type="url"
+                value={logoUrl}
+                onChange={(e) => {
+                  setLogoUrl(e.target.value);
+                  setLogoPreviewErrors((prev) => ({ ...prev, header: undefined }));
+                }}
+                placeholder="https://48uir294af.ucarecd.net/.../-/preview/1000x1000/"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">Browser Favicon Icon</span>
+                <div className="flex items-center gap-2">
+                  {faviconUrl && (
+                    <>
+                      {!logoPreviewErrors.favicon ? (
+                        <img
+                          key={withAssetVersion(faviconUrl, siteConfig.updatedAtIso)}
+                          src={withAssetVersion(faviconUrl, siteConfig.updatedAtIso)}
+                          alt="Favicon preview"
+                          onError={() =>
+                            setLogoPreviewErrors((prev) => ({
+                              ...prev,
+                              favicon: 'Favicon failed to load from the saved URL.',
+                            }))
+                          }
+                          className="h-7 w-7 rounded object-cover border border-slate-200 dark:border-slate-700"
+                        />
+                      ) : (
+                        <span className="text-[10px] font-semibold text-rose-500">Load failed</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFaviconUrl('');
+                          void persistBrandingNow({ faviconUrl: '' }, 'Browser favicon cleared (saved in Logo Library).');
+                        }}
+                        title="Clear active Favicon (keeps file in Logo Library)"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-slate-500 hover:bg-slate-500/10 cursor-pointer"
+                      >
+                        <span>Clear</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              {logoPreviewErrors.favicon && (
+                <p className="text-[11px] text-rose-500 font-medium">{logoPreviewErrors.favicon}</p>
+              )}
+              <FileUploaderRegular
+                pubkey={UPLOADCARE_PUBKEY}
+                sourceList="local, url, camera"
+                multiple={false}
+                imgOnly
+                onCommonUploadSuccess={(state) => {
+                  const asset = extractUploadAsset(state, true);
+                  if (asset) {
+                    const entry: LogoHistoryEntry = {
+                      id: `logo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                      url: asset.url,
+                      label: 'Favicon Upload',
+                      uploadedAtIso: new Date().toISOString(),
+                    };
+                    const nextHistory = [entry, ...logoHistory.filter((x) => x.url.trim() !== asset.url.trim())].slice(0, 40);
+                    setLogoHistory(nextHistory);
+                    setLogoPreviewErrors((prev) => ({ ...prev, favicon: undefined }));
+                    void persistBrandingNow(
+                      { logoHistory: nextHistory },
+                      'Image added to Library. Click "Favicon" on it below whenever you want to apply it.'
+                    );
+                  }
+                }}
+              />
+              <input
+                type="url"
+                value={faviconUrl}
+                onChange={(e) => {
+                  setFaviconUrl(e.target.value);
+                  setLogoPreviewErrors((prev) => ({ ...prev, favicon: undefined }));
+                }}
+                placeholder="https://48uir294af.ucarecd.net/.../-/preview/1000x1000/"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  App Logo (Home Screen &amp; Splash)
+                </span>
+                <div className="flex items-center gap-2">
+                  {(appLogoUrl || logoUrl) && !logoPreviewErrors.app ? (
+                    <img
+                      key={withAssetVersion(appLogoUrl || logoUrl, siteConfig.updatedAtIso)}
+                      src={withAssetVersion(appLogoUrl || logoUrl, siteConfig.updatedAtIso)}
+                      alt="App logo preview"
+                      onError={() =>
+                        setLogoPreviewErrors((prev) => ({
+                          ...prev,
+                          app: 'App logo failed to load from the saved URL.',
+                        }))
+                      }
+                      className="h-9 w-9 rounded-xl object-contain border border-slate-200 dark:border-slate-700"
+                    />
+                  ) : logoPreviewErrors.app ? (
+                    <span className="text-[10px] font-semibold text-rose-500">Load failed</span>
+                  ) : null}
+                  {appLogoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAppLogoUrl('');
+                        void persistBrandingNow({ appLogoUrl: '' }, 'App logo cleared (saved in Logo Library).');
+                      }}
+                      title="Clear active App Logo (keeps file in Logo Library)"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-slate-500 hover:bg-slate-500/10 cursor-pointer"
+                    >
+                      <span>Clear</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+              {logoPreviewErrors.app && (
+                <p className="text-[11px] text-rose-500 font-medium">{logoPreviewErrors.app}</p>
+              )}
+              <FileUploaderRegular
+                pubkey={UPLOADCARE_PUBKEY}
+                sourceList="local, url, camera"
+                multiple={false}
+                imgOnly
+                onCommonUploadSuccess={(state) => {
+                  const asset = extractUploadAsset(state, true);
+                  if (asset) {
+                    const entry: LogoHistoryEntry = {
+                      id: `logo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                      url: asset.url,
+                      label: 'App Icon Upload',
+                      uploadedAtIso: new Date().toISOString(),
+                    };
+                    const nextHistory = [entry, ...logoHistory.filter((x) => x.url.trim() !== asset.url.trim())].slice(0, 40);
+                    setLogoHistory(nextHistory);
+                    setLogoPreviewErrors((prev) => ({ ...prev, app: undefined }));
+                    void persistBrandingNow(
+                      { logoHistory: nextHistory },
+                      'Image added to Library. Click "App" on it below whenever you want to apply it.'
+                    );
+                  }
+                }}
+              />
+              <input
+                type="url"
+                value={appLogoUrl}
+                onChange={(e) => {
+                  setAppLogoUrl(e.target.value);
+                  setLogoPreviewErrors((prev) => ({ ...prev, app: undefined }));
+                }}
+                placeholder="PWA & Opening Splash Icon URL"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+          </div>
+
+          {/* Persistent Uploaded Logo Library (never auto-deletes prior uploads) */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 flex flex-col gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                  Uploaded Logo &amp; Image Library ({logoHistory.length})
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Add images below without auto-selecting them. Choose manually which image goes to Header, Favicon, or App Icon, and delete images 1 by 1.
+                </p>
+              </div>
+              {logoUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFaviconUrl(logoUrl);
+                    setAppLogoUrl(logoUrl);
+                    void persistBrandingNow(
+                      { logoUrl, faviconUrl: logoUrl, appLogoUrl: logoUrl },
+                      'Header logo applied to Header, Favicon, and App Icon.'
+                    );
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer shrink-0"
+                >
+                  Apply Header Logo to All Slots
+                </button>
+              )}
+            </div>
+
+            {/* Add images manually without auto-activating any slot */}
+            <div className="rounded-xl border border-dashed border-amber-500/40 bg-white dark:bg-[#121A27] p-3 flex flex-col gap-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
+                <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                  Add Images to Library (manual selection — won&apos;t change active logo automatically)
+                </span>
+                <FileUploaderRegular
+                  pubkey={UPLOADCARE_PUBKEY}
+                  sourceList="local, url, camera"
+                  multiple
+                  imgOnly
+                  onCommonUploadSuccess={(state) => {
+                    const entries = (state.successEntries || []).filter((e) => Boolean(e.cdnUrl || e.uuid));
+                    if (entries.length === 0) return;
+                    const existingUrls = new Set(logoHistory.map((x) => x.url.trim()));
+                    const additions: LogoHistoryEntry[] = [];
+                    entries.forEach((e, idx) => {
+                      const rawUrl = e.cdnUrl
+                        ? String(e.cdnUrl).trim()
+                        : `https://48uir294af.ucarecd.net/${String(e.uuid).toLowerCase()}/-/preview/1000x1000/`;
+                      if (!rawUrl || existingUrls.has(rawUrl)) return;
+                      existingUrls.add(rawUrl);
+                      additions.push({
+                        id: `logo_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+                        url: rawUrl,
+                        label: e.name ? String(e.name).slice(0, 48) : `Image ${logoHistory.length + additions.length + 1}`,
+                        uploadedAtIso: new Date().toISOString(),
+                      });
+                    });
+                    if (additions.length === 0) return;
+                    const nextHistory = [...additions, ...logoHistory].slice(0, 40);
+                    setLogoHistory(nextHistory);
+                    void persistBrandingNow(
+                      { logoHistory: nextHistory },
+                      `Added ${additions.length} image${additions.length === 1 ? '' : 's'} to Library. Select Header, Favicon, or App on any card to use it.`
+                    );
+                  }}
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <input
+                  type="url"
+                  value={libraryUrlDraft}
+                  onChange={(e) => setLibraryUrlDraft(e.target.value)}
+                  placeholder="Paste image URL to save to library..."
+                  className="sm:col-span-6 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                />
+                <input
+                  type="text"
+                  value={libraryLabelDraft}
+                  onChange={(e) => setLibraryLabelDraft(e.target.value)}
+                  placeholder="Label (optional)"
+                  maxLength={48}
+                  className="sm:col-span-3 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  disabled={!libraryUrlDraft.trim()}
+                  onClick={() => {
+                    const cleanUrl = libraryUrlDraft.trim();
+                    if (!cleanUrl) return;
+                    const entry: LogoHistoryEntry = {
+                      id: `logo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                      url: cleanUrl,
+                      label: libraryLabelDraft.trim() || `Image ${logoHistory.length + 1}`,
+                      uploadedAtIso: new Date().toISOString(),
+                    };
+                    const nextHistory = [entry, ...logoHistory.filter((x) => x.url.trim() !== cleanUrl)].slice(0, 40);
+                    setLogoHistory(nextHistory);
+                    setLibraryUrlDraft('');
+                    setLibraryLabelDraft('');
+                    void persistBrandingNow(
+                      { logoHistory: nextHistory },
+                      'Image URL saved to Library (not auto-applied).'
+                    );
+                  }}
+                  className="sm:col-span-3 px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold cursor-pointer"
+                >
+                  Add URL to Library
+                </button>
+              </div>
+            </div>
+
+            {logoHistory.length === 0 ? (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                No images in your library yet. Upload or paste a URL above to add one.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {logoHistory.map((item) => {
+                  const isHeader = logoUrl.trim() === item.url.trim();
+                  const isFav = faviconUrl.trim() === item.url.trim();
+                  const isApp = appLogoUrl.trim() === item.url.trim();
+                  const confirmingDelete = confirmDeleteLogoId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rounded-xl border p-3 bg-white dark:bg-[#121A27] flex flex-col gap-2.5 ${
+                        isHeader || isFav || isApp
+                          ? 'border-emerald-500/50'
+                          : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={withAssetVersion(item.url, siteConfig.updatedAtIso)}
+                          alt={item.label || 'Saved logo'}
+                          className="w-12 h-12 rounded-lg object-contain border border-slate-200 dark:border-slate-700 bg-slate-900/10 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                            {item.label || 'Uploaded Logo'}
+                          </div>
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {isHeader && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                                Header
+                              </span>
+                            )}
+                            {isFav && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                                Favicon
+                              </span>
+                            )}
+                            {isApp && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                                App
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLogoUrl(item.url);
+                            void persistBrandingNow({ logoUrl: item.url }, 'Active Header Logo updated.');
+                          }}
+                          className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          Header
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFaviconUrl(item.url);
+                            void persistBrandingNow({ faviconUrl: item.url }, 'Active Browser Favicon updated.');
+                          }}
+                          className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          Favicon
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAppLogoUrl(item.url);
+                            void persistBrandingNow({ appLogoUrl: item.url }, 'Active App Icon updated.');
+                          }}
+                          className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          App
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLogoUrl(item.url);
+                            setFaviconUrl(item.url);
+                            setAppLogoUrl(item.url);
+                            void persistBrandingNow(
+                              { logoUrl: item.url, faviconUrl: item.url, appLogoUrl: item.url },
+                              'Selected logo applied to Header, Favicon, and App Icon.'
+                            );
+                          }}
+                          className="px-2 py-1 rounded bg-emerald-500/15 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+                        >
+                          Use All
+                        </button>
+                        {confirmingDelete ? (
+                          <div className="ml-auto flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const remaining = logoHistory.filter((x) => x.id !== item.id);
+                                const nextLogo = isHeader ? '' : logoUrl;
+                                const nextFav = isFav ? '' : faviconUrl;
+                                const nextApp = isApp ? '' : appLogoUrl;
+                                setLogoHistory(remaining);
+                                if (isHeader) setLogoUrl('');
+                                if (isFav) setFaviconUrl('');
+                                if (isApp) setAppLogoUrl('');
+                                setConfirmDeleteLogoId(null);
+                                void persistBrandingNow(
+                                  {
+                                    logoUrl: nextLogo,
+                                    faviconUrl: nextFav,
+                                    appLogoUrl: nextApp,
+                                    logoHistory: remaining,
+                                  },
+                                  'Logo asset removed from library.'
+                                );
+                              }}
+                              className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-bold cursor-pointer"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteLogoId(null)}
+                              className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-[10px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteLogoId(item.id)}
+                            className="ml-auto inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Delete</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                Site Display Name
+              </label>
+              <input
+                type="text"
+                maxLength={40}
+                value={siteName}
+                onChange={(e) => setSiteName(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                Opening Splash Animation
+              </label>
+              <select
+                value={openingAnimation}
+                onChange={(e) => setOpeningAnimation(e.target.value as OpeningAnimationStyle)}
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white"
+              >
+                <option value="kinetic">SwariBet Kinetic Orbit (Default)</option>
+                <option value="emerald">Emerald Pitch Surge</option>
+                <option value="gold">Championship Gold Crest</option>
+                <option value="none">Disabled (Instant Load)</option>
+              </select>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  Custom Opening Animation Media
+                </span>
+                {openingAnimationUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpeningAnimationUrl('');
+                      void persistBrandingNow({ openingAnimationUrl: '' }, 'Custom opening animation deleted.');
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-500 hover:text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Delete</span>
+                  </button>
+                )}
+              </div>
+              <FileUploaderRegular
+                pubkey={UPLOADCARE_PUBKEY}
+                sourceList="local, url, camera"
+                multiple={false}
+                imgOnly={false}
+                onCommonUploadSuccess={(state) => {
+                  const asset = extractUploadAsset(state, false);
+                  if (asset) {
+                    setOpeningAnimationUrl(asset.url);
+                    void persistBrandingNow(
+                      { openingAnimationUrl: asset.url },
+                      'Opening animation media uploaded and saved permanently.'
+                    );
+                  }
+                }}
+              />
+              <input
+                type="url"
+                value={openingAnimationUrl}
+                onChange={(e) => setOpeningAnimationUrl(e.target.value)}
+                placeholder="Optional GIF / Lottie / MP4 / Image URL"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+          </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <span className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <ImageIcon className="w-4 h-4 text-amber-500" />
+                  <span>Casino Game Cover Images ({CASINO_GAMES.length} Games)</span>
+                </span>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Select any casino game below to upload your own cover image or paste a URL ({Object.keys(casinoGameImages).length} customized).
+                </p>
+              </div>
+              {casinoGameImages[selectedCasinoGameId] && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextMap = { ...casinoGameImages };
+                    delete nextMap[selectedCasinoGameId];
+                    setCasinoGameImages(nextMap);
+                    void persistBrandingNow(
+                      { casinoGameImages: nextMap },
+                      'Custom game cover cleared back to default artwork.'
+                    );
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-500 hover:text-rose-400 cursor-pointer self-start sm:self-auto"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Reset Cover</span>
+                </button>
+              )}
+            </div>
+
+            {(() => {
+              const chosenGame =
+                CASINO_GAMES.find((g) => g.id === selectedCasinoGameId) || CASINO_GAMES[0];
+              const activeCover =
+                casinoGameImages[selectedCasinoGameId] || chosenGame?.imageUrl || '';
+              return (
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                  <div className="md:col-span-5 flex flex-col gap-2">
+                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Select Casino Game
+                    </label>
+                    <select
+                      value={selectedCasinoGameId}
+                      onChange={(e) => setSelectedCasinoGameId(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-900 dark:text-white"
+                    >
+                      {CASINO_GAMES.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {casinoGameImages[g.id] ? '★ ' : ''}
+                          {g.title} ({g.provider})
+                        </option>
+                      ))}
+                    </select>
+
+                    {activeCover && (
+                      <div className="w-full h-36 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-950 flex items-center justify-center">
+                        <img
+                          src={activeCover}
+                          alt={chosenGame?.title || 'Casino game cover'}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="md:col-span-7 flex flex-col gap-2.5">
+                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Upload New Cover for {chosenGame?.title}
+                    </span>
+                    <FileUploaderRegular
+                      pubkey={UPLOADCARE_PUBKEY}
+                      sourceList="local, url, camera"
+                      multiple={false}
+                      imgOnly
+                      onCommonUploadSuccess={(state) => {
+                        const asset = extractUploadAsset(state, true);
+                        if (asset && chosenGame) {
+                          const nextMap = { ...casinoGameImages, [chosenGame.id]: asset.url };
+                          setCasinoGameImages(nextMap);
+                          void persistBrandingNow(
+                            { casinoGameImages: nextMap },
+                            `${chosenGame.title} cover image saved permanently.`
+                          );
+                        }
+                      }}
+                    />
+                    <input
+                      type="url"
+                      value={casinoGameImages[selectedCasinoGameId] || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCasinoGameImages((prev) => {
+                          const copy = { ...prev };
+                          if (val.trim()) copy[selectedCasinoGameId] = val;
+                          else delete copy[selectedCasinoGameId];
+                          return copy;
+                        });
+                      }}
+                      placeholder="Or paste custom cover image URL for this game"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
+
+            {Object.keys(casinoGameImages).length > 0 && (
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-col gap-2">
+                <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                  Saved Custom Game Covers ({Object.keys(casinoGameImages).length}) — Delete 1 by 1
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {Object.entries(casinoGameImages).map(([gameId, imgUrl]) => {
+                    const g = CASINO_GAMES.find((x) => x.id === gameId);
+                    return (
+                      <div
+                        key={gameId}
+                        className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 p-2 flex items-center gap-2.5"
+                      >
+                        <img
+                          src={imgUrl}
+                          alt={g?.title || gameId}
+                          className="w-11 h-11 rounded object-cover border border-slate-300 dark:border-slate-700 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                            {g?.title || gameId}
+                          </div>
+                          <div className="flex items-center gap-2 mt-1">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCasinoGameId(gameId)}
+                              className="text-[10px] font-semibold text-amber-500 hover:underline cursor-pointer"
+                            >
+                              Select
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextMap = { ...casinoGameImages };
+                                delete nextMap[gameId];
+                                setCasinoGameImages(nextMap);
+                                void persistBrandingNow(
+                                  { casinoGameImages: nextMap },
+                                  `Removed custom cover for ${g?.title || gameId}.`
+                                );
+                              }}
+                              className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-rose-500 hover:underline cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer min-h-[42px]"
+            >
+              {busy ? 'Saving...' : 'Save Branding & Animation'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* TAB: SLIDESHOW POSTERS & JACKPOT BACKGROUNDS (IMAGES & VIDEOS) */}
+      {tab === 'slideshow' && (
+        <div className="flex flex-col gap-5">
+          {/* Jackpot Prize & Betting Entry Price Controls */}
+          <div className="rounded-2xl border border-emerald-500/30 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Wallet className="w-4 h-4 text-emerald-500" />
+                  <span>Jackpot Prize to Win &amp; Entry Price</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Change the prize pool and ticket betting price for Mega &amp; Daily Jackpots. Updates everywhere immediately.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void persistBrandingNow({}, 'Jackpot prize & entry prices updated live.')
+                }
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer shrink-0 min-h-[38px]"
+              >
+                {busy ? 'Saving...' : 'Save Jackpot Prices'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  Mega Jackpot Prize (KES)
+                </span>
+                <input
+                  type="number"
+                  min={100}
+                  max={10000000000}
+                  value={megaJackpotPrize}
+                  onChange={(e) => setMegaJackpotPrize(e.target.value)}
+                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-mono font-bold text-slate-900 dark:text-white"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  Mega Betting Price (KES)
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={1000000}
+                  value={megaJackpotStake}
+                  onChange={(e) => setMegaJackpotStake(e.target.value)}
+                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-mono font-bold text-slate-900 dark:text-white"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  Daily Jackpot Prize (KES)
+                </span>
+                <input
+                  type="number"
+                  min={100}
+                  max={10000000000}
+                  value={dailyJackpotPrize}
+                  onChange={(e) => setDailyJackpotPrize(e.target.value)}
+                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-mono font-bold text-slate-900 dark:text-white"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  Daily Betting Price (KES)
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={1000000}
+                  value={dailyJackpotStake}
+                  onChange={(e) => setDailyJackpotStake(e.target.value)}
+                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm font-mono font-bold text-slate-900 dark:text-white"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Jackpot Hero Card Backgrounds */}
+          <div className="rounded-2xl border border-amber-500/30 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-amber-500" />
+                  <span>Jackpot Hero Backgrounds (Image or Video Behind Mega &amp; Daily Jackpot)</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Upload any full-size image or looping video to display behind the SwariBet Mega Jackpot and Daily Jackpot cards.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void persistBrandingNow({}, 'Jackpot background media saved permanently.')}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0 min-h-[38px]"
+              >
+                {busy ? 'Saving...' : 'Save Jackpot Backgrounds'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Mega Jackpot Background */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-4 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    SwariBet Mega Jackpot (KES {Number(megaJackpotPrize || 50000000).toLocaleString('en-KE')})
+                  </span>
+                  {megaJackpotBgUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMegaJackpotBgUrl('');
+                        setMegaJackpotBgType('image');
+                        void persistBrandingNow(
+                          { megaJackpotBgUrl: '', megaJackpotBgType: 'image' },
+                          'Mega Jackpot background cleared.'
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                </div>
+
+                <FileUploaderRegular
+                  pubkey={UPLOADCARE_PUBKEY}
+                  sourceList="local, url, camera"
+                  multiple={false}
+                  imgOnly={false}
+                  onCommonUploadSuccess={(state) => {
+                    const asset = extractUploadAsset(state, false);
+                    if (asset) {
+                      setMegaJackpotBgUrl(asset.url);
+                      setMegaJackpotBgType(asset.mediaType);
+                      void persistBrandingNow(
+                        { megaJackpotBgUrl: asset.url, megaJackpotBgType: asset.mediaType },
+                        'Mega Jackpot background uploaded & activated.'
+                      );
+                    }
+                  }}
+                />
+
+                {megaJackpotBgUrl && (
+                  <div className="w-full rounded-lg overflow-hidden bg-slate-950 border border-slate-700 flex items-center justify-center">
+                    {isVideoMedia(megaJackpotBgUrl, megaJackpotBgType) ? (
+                      <video
+                        src={megaJackpotBgUrl}
+                        controls
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        className="w-full max-h-48 object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={megaJackpotBgUrl}
+                        alt="Mega Jackpot Background Preview"
+                        className="w-full max-h-48 object-contain"
+                      />
+                    )}
+                  </div>
+                )}
+
+                <input
+                  type="url"
+                  value={megaJackpotBgUrl}
+                  onChange={(e) => {
+                    setMegaJackpotBgUrl(e.target.value);
+                    setMegaJackpotBgType(isVideoMedia(e.target.value) ? 'video' : 'image');
+                  }}
+                  placeholder="Paste Mega Jackpot Image or Video URL"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+
+              {/* Daily Jackpot Background */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-4 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    SwariBet Daily Jackpot (KES {Number(dailyJackpotPrize || 2500000).toLocaleString('en-KE')})
+                  </span>
+                  {dailyJackpotBgUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDailyJackpotBgUrl('');
+                        setDailyJackpotBgType('image');
+                        void persistBrandingNow(
+                          { dailyJackpotBgUrl: '', dailyJackpotBgType: 'image' },
+                          'Daily Jackpot background cleared.'
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                </div>
+
+                <FileUploaderRegular
+                  pubkey={UPLOADCARE_PUBKEY}
+                  sourceList="local, url, camera"
+                  multiple={false}
+                  imgOnly={false}
+                  onCommonUploadSuccess={(state) => {
+                    const asset = extractUploadAsset(state, false);
+                    if (asset) {
+                      setDailyJackpotBgUrl(asset.url);
+                      setDailyJackpotBgType(asset.mediaType);
+                      void persistBrandingNow(
+                        { dailyJackpotBgUrl: asset.url, dailyJackpotBgType: asset.mediaType },
+                        'Daily Jackpot background uploaded & activated.'
+                      );
+                    }
+                  }}
+                />
+
+                {dailyJackpotBgUrl && (
+                  <div className="w-full rounded-lg overflow-hidden bg-slate-950 border border-slate-700 flex items-center justify-center">
+                    {isVideoMedia(dailyJackpotBgUrl, dailyJackpotBgType) ? (
+                      <video
+                        src={dailyJackpotBgUrl}
+                        controls
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        className="w-full max-h-48 object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={dailyJackpotBgUrl}
+                        alt="Daily Jackpot Background Preview"
+                        className="w-full max-h-48 object-contain"
+                      />
+                    )}
+                  </div>
+                )}
+
+                <input
+                  type="url"
+                  value={dailyJackpotBgUrl}
+                  onChange={(e) => {
+                    setDailyJackpotBgUrl(e.target.value);
+                    setDailyJackpotBgType(isVideoMedia(e.target.value) ? 'video' : 'image');
+                  }}
+                  placeholder="Paste Daily Jackpot Image or Video URL"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+
+              {/* SwariBet Native Casino Hero Background */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-4 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    SwariBet Native Casino Banner (Behind Real KES Wallet)
+                  </span>
+                  {casinoBgUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCasinoBgUrl('');
+                        setCasinoBgType('image');
+                        void persistBrandingNow(
+                          { casinoBgUrl: '', casinoBgType: 'image' },
+                          'Casino hero background cleared.'
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                </div>
+
+                <FileUploaderRegular
+                  pubkey={UPLOADCARE_PUBKEY}
+                  sourceList="local, url, camera"
+                  multiple={false}
+                  imgOnly={false}
+                  onCommonUploadSuccess={(state) => {
+                    const asset = extractUploadAsset(state, false);
+                    if (asset) {
+                      setCasinoBgUrl(asset.url);
+                      setCasinoBgType(asset.mediaType);
+                      void persistBrandingNow(
+                        { casinoBgUrl: asset.url, casinoBgType: asset.mediaType },
+                        'Casino hero background uploaded & activated.'
+                      );
+                    }
+                  }}
+                />
+
+                {casinoBgUrl && (
+                  <div className="w-full rounded-lg overflow-hidden bg-slate-950 border border-slate-700 flex items-center justify-center">
+                    {isVideoMedia(casinoBgUrl, casinoBgType) ? (
+                      <video
+                        src={casinoBgUrl}
+                        controls
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        className="w-full max-h-48 object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={casinoBgUrl}
+                        alt="Casino Hero Background Preview"
+                        className="w-full max-h-48 object-contain"
+                      />
+                    )}
+                  </div>
+                )}
+
+                <input
+                  type="url"
+                  value={casinoBgUrl}
+                  onChange={(e) => {
+                    setCasinoBgUrl(e.target.value);
+                    setCasinoBgType(isVideoMedia(e.target.value) ? 'video' : 'image');
+                  }}
+                  placeholder="Paste Casino Hero Image or Video URL"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+
+              {/* Virtual Football Header Background */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-4 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    SwariBet Virtual Sports Header (Behind Virtual Matchday)
+                  </span>
+                  {virtualsBgUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVirtualsBgUrl('');
+                        setVirtualsBgType('image');
+                        void persistBrandingNow(
+                          { virtualsBgUrl: '', virtualsBgType: 'image' },
+                          'Virtuals header background cleared.'
+                        );
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                </div>
+
+                <FileUploaderRegular
+                  pubkey={UPLOADCARE_PUBKEY}
+                  sourceList="local, url, camera"
+                  multiple={false}
+                  imgOnly={false}
+                  onCommonUploadSuccess={(state) => {
+                    const asset = extractUploadAsset(state, false);
+                    if (asset) {
+                      setVirtualsBgUrl(asset.url);
+                      setVirtualsBgType(asset.mediaType);
+                      void persistBrandingNow(
+                        { virtualsBgUrl: asset.url, virtualsBgType: asset.mediaType },
+                        'Virtuals header background uploaded & activated.'
+                      );
+                    }
+                  }}
+                />
+
+                {virtualsBgUrl && (
+                  <div className="w-full rounded-lg overflow-hidden bg-slate-950 border border-slate-700 flex items-center justify-center">
+                    {isVideoMedia(virtualsBgUrl, virtualsBgType) ? (
+                      <video
+                        src={virtualsBgUrl}
+                        controls
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        className="w-full max-h-48 object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={virtualsBgUrl}
+                        alt="Virtuals Header Background Preview"
+                        className="w-full max-h-48 object-contain"
+                      />
+                    )}
+                  </div>
+                )}
+
+                <input
+                  type="url"
+                  value={virtualsBgUrl}
+                  onChange={(e) => {
+                    setVirtualsBgUrl(e.target.value);
+                    setVirtualsBgType(isVideoMedia(e.target.value) ? 'video' : 'image');
+                  }}
+                  placeholder="Paste Virtuals Header Image or Video URL"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <form
+              onSubmit={handleAddSlideSubmit}
+              className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-3.5"
+            >
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Plus className="w-4 h-4 text-amber-500" />
+                <span>Add Slideshow Poster (Image or Video)</span>
+              </h2>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 bg-slate-50 dark:bg-slate-900/60 flex flex-col gap-2">
+                <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Upload Poster Image or Video (Uploadcare CDN)
+                </span>
+                <FileUploaderRegular
+                  pubkey={UPLOADCARE_PUBKEY}
+                  sourceList="local, url, camera"
+                  multiple={false}
+                  imgOnly={false}
+                  onCommonUploadSuccess={(state) => {
+                    const asset = extractUploadAsset(state, false);
+                    if (asset) {
+                      setSlideImageUrl(asset.url);
+                      setSlideMediaType(asset.mediaType);
+                    }
+                  }}
+                />
+                {slideImageUrl && (
+                  <div className="w-full rounded-lg overflow-hidden bg-slate-950 border border-slate-700 flex items-center justify-center">
+                    {isVideoMedia(slideImageUrl, slideMediaType) ? (
+                      <video
+                        src={slideImageUrl}
+                        controls
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        className="w-full max-h-52 object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={slideImageUrl}
+                        alt="Slide preview"
+                        className="w-full max-h-52 object-contain"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+
+            <input
+              type="url"
+              required
+              value={slideImageUrl}
+              onChange={(e) => {
+                setSlideImageUrl(e.target.value);
+                setSlideMediaType(isVideoMedia(e.target.value) ? 'video' : 'image');
+              }}
+              placeholder="Poster Image or Video URL (auto-filled on upload)"
+              className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={slideKicker}
+                onChange={(e) => setSlideKicker(e.target.value)}
+                placeholder="Badge / Kicker"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              />
+              <input
+                type="text"
+                value={slideCtaLabel}
+                onChange={(e) => setSlideCtaLabel(e.target.value)}
+                placeholder="Button label"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+            <input
+              type="text"
+              required
+              value={slideTitle}
+              onChange={(e) => setSlideTitle(e.target.value)}
+              placeholder="Poster Headline (e.g. Weekend Super Boost)"
+              className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+            />
+            <textarea
+              rows={2}
+              value={slideSubtitle}
+              onChange={(e) => setSlideSubtitle(e.target.value)}
+              placeholder="Short promo subtitle..."
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+            />
+            <select
+              value={slideTarget}
+              onChange={(e) => setSlideTarget(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+            >
+              {TARGET_OPTIONS.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer min-h-[42px]"
+            >
+              {busy ? 'Publishing...' : 'Publish to Hero Slideshow'}
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-3">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Active Slideshow Posters ({siteConfig.slides.length})
+            </h3>
+            {siteConfig.slides.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-8 text-center">
+                No custom slideshow posters yet. Add image or video promo posters on the left.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {siteConfig.slides.map((s) => (
+                  <div
+                    key={s.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex items-center gap-3"
+                  >
+                    {isVideoMedia(s.imageUrl, s.mediaType) ? (
+                      <video
+                        src={s.imageUrl}
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        className="w-28 h-20 rounded-lg object-contain bg-slate-950 border border-slate-800 shrink-0"
+                      />
+                    ) : (
+                      <img
+                        src={s.imageUrl}
+                        alt={s.title}
+                        className="w-28 h-20 rounded-lg object-contain bg-slate-950 border border-slate-800 shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10px] font-bold uppercase text-amber-500">{s.kicker}</div>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                        {s.title}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {s.ctaLabel} → {s.target}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyPosterLink(s.id)}
+                      aria-label="Copy poster share link"
+                      className="min-w-[36px] min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      {copiedId === s.id ? <Check className="w-4 h-4 text-emerald-500" /> : <Share2 className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onToggleSlide(s.id, !s.active)}
+                      aria-label={s.active ? 'Hide slide' : 'Show slide'}
+                      className="min-w-[36px] min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      {s.active ? <Eye className="w-4 h-4 text-emerald-500" /> : <EyeOff className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteSlide(s.id)}
+                      aria-label="Delete slide"
+                      className="min-w-[36px] min-h-[36px] rounded-lg border border-rose-500/30 text-rose-500 flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: ADVERT POSTERS (IMAGES & VIDEOS) */}
+      {tab === 'adverts' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form
+            onSubmit={handleAddAdvertSubmit}
+            className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-3.5"
+          >
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Megaphone className="w-4 h-4 text-amber-500" />
+              <span>Post Feed Advert (Image or Video)</span>
+            </h2>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 bg-slate-50 dark:bg-slate-900/60 flex flex-col gap-2">
+              <FileUploaderRegular
+                pubkey={UPLOADCARE_PUBKEY}
+                sourceList="local, url, camera"
+                multiple={false}
+                imgOnly={false}
+                onCommonUploadSuccess={(state) => {
+                  const asset = extractUploadAsset(state, false);
+                  if (asset) {
+                    setAdvImageUrl(asset.url);
+                    setAdvMediaType(asset.mediaType);
+                  }
+                }}
+              />
+              {advImageUrl && (
+                <div className="w-full rounded-lg overflow-hidden bg-slate-950 border border-slate-700 flex items-center justify-center">
+                  {isVideoMedia(advImageUrl, advMediaType) ? (
+                    <video
+                      src={advImageUrl}
+                      controls
+                      autoPlay
+                      muted
+                      loop
+                      playsInline
+                      className="w-full max-h-52 object-contain"
+                    />
+                  ) : (
+                    <img
+                      src={advImageUrl}
+                      alt="Advert preview"
+                      className="w-full max-h-52 object-contain"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+
+            <input
+              type="url"
+              required
+              value={advImageUrl}
+              onChange={(e) => {
+                setAdvImageUrl(e.target.value);
+                setAdvMediaType(isVideoMedia(e.target.value) ? 'video' : 'image');
+              }}
+              placeholder="Advert Image or Video URL"
+              className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={advBadge}
+                onChange={(e) => setAdvBadge(e.target.value)}
+                placeholder="Tag (e.g. Cashback)"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              />
+              <input
+                type="text"
+                value={advCtaLabel}
+                onChange={(e) => setAdvCtaLabel(e.target.value)}
+                placeholder="CTA label"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+            <input
+              type="text"
+              required
+              value={advTitle}
+              onChange={(e) => setAdvTitle(e.target.value)}
+              placeholder="Advert Headline"
+              className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+            />
+            <input
+              type="text"
+              value={advSubtitle}
+              onChange={(e) => setAdvSubtitle(e.target.value)}
+              placeholder="Short promo line"
+              className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+            />
+            <select
+              value={advTarget}
+              onChange={(e) => setAdvTarget(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+            >
+              {TARGET_OPTIONS.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer min-h-[42px]"
+            >
+              {busy ? 'Publishing...' : 'Post Advert Poster'}
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-3">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Posted Advert Posters ({siteConfig.adverts.length})
+            </h3>
+            {siteConfig.adverts.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-8 text-center">
+                No feed advert posters posted yet.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {siteConfig.adverts.map((a) => (
+                  <div
+                    key={a.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex items-center gap-3"
+                  >
+                    {isVideoMedia(a.imageUrl, a.mediaType) ? (
+                      <video
+                        src={a.imageUrl}
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        className="w-28 h-20 rounded-lg object-contain bg-slate-950 border border-slate-800 shrink-0"
+                      />
+                    ) : (
+                      <img
+                        src={a.imageUrl}
+                        alt={a.title}
+                        className="w-28 h-20 rounded-lg object-contain bg-slate-950 border border-slate-800 shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10px] font-bold uppercase text-emerald-500">{a.badge}</div>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                        {a.title}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        {a.subtitle || `${a.ctaLabel} → ${a.target}`}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyPosterLink(a.id)}
+                      aria-label="Copy advert share link"
+                      className="min-w-[36px] min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer"
+                    >
+                      {copiedId === a.id ? <Check className="w-4 h-4 text-emerald-500" /> : <Share2 className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onToggleAdvert(a.id, !a.active)}
+                      className="min-w-[36px] min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                    >
+                      {a.active ? <Eye className="w-4 h-4 text-emerald-500" /> : <EyeOff className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteAdvert(a.id)}
+                      className="min-w-[36px] min-h-[36px] rounded-lg border border-rose-500/30 text-rose-500 flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: FLASH ADVERTS (IMAGES & VIDEOS) */}
+      {tab === 'flash' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form
+            onSubmit={handleAddFlashSubmit}
+            className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-3.5"
+          >
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-amber-500" />
+              <span>Create Flash Advert (Image or Video)</span>
+            </h2>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 bg-slate-50 dark:bg-slate-900/60 flex flex-col gap-2">
+              <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                Optional Image or Video Graphic (Uploadcare)
+              </span>
+              <FileUploaderRegular
+                pubkey={UPLOADCARE_PUBKEY}
+                sourceList="local, url, camera"
+                multiple={false}
+                imgOnly={false}
+                onCommonUploadSuccess={(state) => {
+                  const asset = extractUploadAsset(state, false);
+                  if (asset) {
+                    setFlashImageUrl(asset.url);
+                    setFlashMediaType(asset.mediaType);
+                  }
+                }}
+              />
+              {flashImageUrl && (
+                <div className="w-full rounded-lg overflow-hidden bg-slate-950 border border-slate-700 flex items-center justify-center">
+                  {isVideoMedia(flashImageUrl, flashMediaType) ? (
+                    <video
+                      src={flashImageUrl}
+                      controls
+                      autoPlay
+                      muted
+                      loop
+                      playsInline
+                      className="w-full max-h-52 object-contain"
+                    />
+                  ) : (
+                    <img
+                      src={flashImageUrl}
+                      alt="Flash advert preview"
+                      className="w-full max-h-52 object-contain"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+
+            <input
+              type="url"
+              value={flashImageUrl}
+              onChange={(e) => {
+                setFlashImageUrl(e.target.value);
+                setFlashMediaType(isVideoMedia(e.target.value) ? 'video' : 'image');
+              }}
+              placeholder="Optional Image or Video URL"
+              className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+            />
+            <input
+              type="text"
+              required
+              value={flashTitle}
+              onChange={(e) => setFlashTitle(e.target.value)}
+              placeholder="Flash Headline (e.g. 50M Jackpot Closes Soon!)"
+              className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+            />
+            <input
+              type="text"
+              value={flashMessage}
+              onChange={(e) => setFlashMessage(e.target.value)}
+              placeholder="Short promo message..."
+              className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  Stay Visible (sec)
+                </label>
+                <input
+                  type="number"
+                  min={3}
+                  max={30}
+                  value={flashDuration}
+                  onChange={(e) =>
+                    setFlashDuration(Math.max(3, Math.min(30, Number(e.target.value) || 3)))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  Repeat Cooldown (sec, 5h = 18000)
+                </label>
+                <input
+                  type="number"
+                  min={15}
+                  max={86400}
+                  value={flashRepeat}
+                  onChange={(e) =>
+                    setFlashRepeat(Math.max(15, Math.min(86400, Number(e.target.value) || 18000)))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Active flash adverts display for 3 seconds, stay hidden for 5 hours across reloads, and rotate posters automatically.
+            </p>
+
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={flashCtaLabel}
+                onChange={(e) => setFlashCtaLabel(e.target.value)}
+                placeholder="CTA label"
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              />
+              <select
+                value={flashTarget}
+                onChange={(e) => setFlashTarget(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              >
+                {TARGET_OPTIONS.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer min-h-[42px]"
+            >
+              {busy ? 'Scheduling...' : 'Save Flash Advert'}
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Scheduled Flash Adverts ({siteConfig.flashAdverts.filter((f) => f.active).length} active / {siteConfig.flashAdverts.length} total)
+              </h3>
+              {siteConfig.flashAdverts.some((f) => !f.active) && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleActivateAllFlash()}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  Activate All
+                </button>
+              )}
+            </div>
+            {siteConfig.flashAdverts.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-8 text-center">
+                No flash adverts scheduled. Create one to flash promos across user screens automatically.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {siteConfig.flashAdverts.map((f) => (
+                  <div
+                    key={f.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex items-center gap-3"
+                  >
+                    {f.imageUrl ? (
+                      isVideoMedia(f.imageUrl, f.mediaType) ? (
+                        <video
+                          src={f.imageUrl}
+                          autoPlay
+                          muted
+                          loop
+                          playsInline
+                          className="w-24 h-16 rounded-lg object-contain bg-slate-950 border border-slate-800 shrink-0"
+                        />
+                      ) : (
+                        <img
+                          src={f.imageUrl}
+                          alt={f.title}
+                          className="w-24 h-16 rounded-lg object-contain bg-slate-950 border border-slate-800 shrink-0"
+                        />
+                      )
+                    ) : (
+                      <div className="w-24 h-16 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-500 shrink-0">
+                        <Sparkles className="w-5 h-5" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {f.title}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase shrink-0 ${
+                            f.active
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : 'bg-slate-500/15 text-slate-400'
+                          }`}
+                        >
+                          {f.active ? 'ACTIVE' : 'PAUSED'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        Shows {f.durationSeconds === 7 ? 3 : f.durationSeconds || 3}s · cooldown{' '}
+                        {!f.repeatSeconds || f.repeatSeconds < 18000 ? '5h (18000s)' : `${f.repeatSeconds}s`}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onPreviewFlash(f)}
+                      title="Preview Flash Now"
+                      className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-500 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Play className="w-3 h-3" />
+                      <span>Test</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onToggleFlashAdvert(f.id, !f.active)}
+                      className="min-w-[36px] min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                    >
+                      {f.active ? <Eye className="w-4 h-4 text-emerald-500" /> : <EyeOff className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteFlashAdvert(f.id)}
+                      className="min-w-[36px] min-h-[36px] rounded-lg border border-rose-500/30 text-rose-500 flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: API INTEGRATIONS (PAYMENT API & SPORTS API) */}
+      {tab === 'integrations' && (
+        <form onSubmit={handleSaveIntegrationsSubmit} className="flex flex-col gap-5">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Plug className="w-4 h-4 text-amber-500" />
+                <span>Payment API &amp; Sports Feed Integrations</span>
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Configure gateway credentials and sports data endpoints once — saved securely on the backend across restarts and server deployments.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSecrets((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+            >
+              {showSecrets ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              <span>{showSecrets ? 'Hide Secrets' : 'Show Secrets'}</span>
+            </button>
+          </div>
+
+          {/* Dual Firebase Control Card */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Database className="w-4 h-4 text-sky-500" />
+                  <span>Dual Firebase Control</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Your 1st Firebase has full control over Sign-In, Google Sign-In, Sign-Up, Forgot Password, permissions, users, bets, and site settings. Your 2nd Firebase handles backup mirroring &amp; public reads.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void fetchFirebaseStatus()}
+                  disabled={fbLoading}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${fbLoading ? 'animate-spin' : ''}`} />
+                  <span>Check Status</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRunReadOnlyDiagnosis()}
+                  disabled={fbDiagLoading}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-xs font-semibold text-amber-600 dark:text-amber-300 cursor-pointer disabled:opacity-60"
+                >
+                  <Activity className={`w-3.5 h-3.5 ${fbDiagLoading ? 'animate-pulse' : ''}`} />
+                  <span>{fbDiagLoading ? 'Diagnosing...' : 'Run Read-Only Diagnosis'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSyncBothDatabases()}
+                  disabled={fbLoading}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  <Database className="w-3.5 h-3.5" />
+                  <span>Sync Both DBs</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3.5 flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    1st Firebase (Primary) — Auth &amp; Core Data
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                      fbStatus?.primary?.status === 'ok'
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : fbStatus?.primary?.status === 'permission_denied'
+                        ? 'bg-amber-500/15 text-amber-500'
+                        : fbStatus?.primary?.status === 'error'
+                        ? 'bg-rose-500/15 text-rose-500'
+                        : 'bg-emerald-500/15 text-emerald-500'
+                    }`}
+                  >
+                    {fbStatus?.primary?.status === 'ok'
+                      ? 'Primary · Connected'
+                      : fbStatus?.primary?.status === 'permission_denied'
+                      ? 'Primary · IAM Pending'
+                      : fbStatus?.primary?.status === 'error'
+                      ? fbStatus.primary.message || 'Check Failed'
+                      : 'Primary Active'}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300 break-all">
+                  Project: {FIREBASE_PROJECTS.authProjectId}
+                </div>
+                <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 break-all">
+                  DB: {FIREBASE_PROJECTS.authDatabaseId}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Primary database for Google Sign-In, Phone/Email Sign-Up, Forgot Password, permissions, users, wallets, bets, and site settings.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 p-3.5 flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    2nd Firebase (Secondary) — Catalogue &amp; Backup
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                      fbStatus?.secondary?.status === 'ok'
+                        ? 'bg-emerald-500/15 text-emerald-500'
+                        : fbStatus?.secondary?.status === 'permission_denied'
+                        ? 'bg-amber-500/15 text-amber-500'
+                        : fbStatus?.secondary?.status === 'error'
+                        ? 'bg-rose-500/15 text-rose-500'
+                        : 'bg-slate-500/15 text-slate-400'
+                    }`}
+                  >
+                    {fbStatus?.secondary?.status === 'ok'
+                      ? 'Connected'
+                      : fbStatus?.secondary?.status === 'permission_denied'
+                      ? 'IAM Pending'
+                      : fbStatus?.secondary?.status === 'error'
+                      ? fbStatus.secondary.message || 'Check Failed'
+                      : fbLoading
+                      ? 'Checking...'
+                      : 'Not Checked'}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300 break-all">
+                  Project: {FIREBASE_PROJECTS.dataProjectId}
+                </div>
+                <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 break-all">
+                  DB: {FIREBASE_PROJECTS.dataDatabaseId}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Connected for public catalog/config reads &amp; dual-database backup mirroring (falls back automatically to Primary DB).
+                </p>
+              </div>
+            </div>
+
+            {fbDiag && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-3.5 flex flex-col gap-2.5 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900 dark:text-white">
+                    Read-Only Firestore Diagnostic Results
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                    Auth source: {fbDiag.credentialSource} · {new Date(fbDiag.checkedAtIso).toLocaleTimeString()}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {[fbDiag.primary, fbDiag.secondary].filter(Boolean).map((item) => {
+                    if (!item) return null;
+                    const isOk = item.status === 'ok';
+                    return (
+                      <div
+                        key={item.role}
+                        className={`rounded-lg border p-2.5 font-mono flex flex-col gap-1 ${
+                          isOk
+                            ? 'border-emerald-500/30 bg-emerald-500/5'
+                            : 'border-amber-500/30 bg-amber-500/5'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold uppercase text-slate-900 dark:text-white">
+                            {item.role} ({item.projectId})
+                          </span>
+                          <span className={isOk ? 'text-emerald-500 font-bold' : 'text-amber-500 font-bold'}>
+                            {item.status} · {item.latencyMs}ms
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 break-all">
+                          DB: {item.databaseId}
+                        </div>
+                        <div className="text-[10px] text-slate-600 dark:text-slate-300">
+                          {item.appName ? `app: ${item.appName} · ` : ''}code: {String(item.code ?? 'n/a')} · cred: {item.credentialSource}
+                          {typeof item.docExists === 'boolean' ? ` · docExists: ${String(item.docExists)}` : ''}
+                        </div>
+                        {item.message && (
+                          <div className="text-[10px] text-slate-700 dark:text-slate-200 break-words">
+                            {item.message}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                {(fbDiag.primary?.status === 'permission_denied' ||
+                  fbDiag.secondary?.status === 'permission_denied') && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-relaxed">
+                    IAM access missing: grant <strong>Cloud Datastore User (roles/datastore.user)</strong> to{' '}
+                    <span className="font-mono break-all">
+                      ais-sandbox@ais-us-east1-90b031df00a54bb29.iam.gserviceaccount.com
+                    </span>{' '}
+                    on the affected project (or upload a project service-account JSON below).
+                  </p>
+                )}
+              </div>
+            )}
+
+            {fbSyncMsg && (
+              <div className="text-xs font-medium px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200">
+                {fbSyncMsg}
+              </div>
+            )}
+
+            <AdminFirebaseServerCard
+              defaultProjectId={FIREBASE_PROJECTS.dataProjectId || FIREBASE_PROJECTS.authProjectId}
+              onStatusUpdated={() => void fetchFirebaseStatus()}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* Payment Gateways Card — Separate Tabbed Areas with 1-by-1 Activation */}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CreditCard className="w-4 h-4 text-emerald-500" />
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Payment Gateways (Money In &amp; Money Out)
+                  </h3>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                    integrationStatus?.paymentConfigured || integrationStatus?.withdrawConfigured
+                      ? 'bg-emerald-500/15 text-emerald-500'
+                      : 'bg-rose-500/15 text-rose-500'
+                  }`}
+                >
+                  {integrationStatus?.paymentConfigured || integrationStatus?.withdrawConfigured
+                    ? `${integrationStatus?.activeGateways?.length || 1} Active`
+                    : 'None Active'}
+                </span>
+              </div>
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Each payment provider lives in its own tab below. Activate or deactivate gateways{' '}
+                <strong>1 by 1</strong> independently and enable Money In (Deposits) or Money Out (Payouts).
+                Limits: Min Deposit <strong>KES 50</strong> · Min Payout <strong>KES 150</strong>.
+              </p>
+
+              {/* Gateway Sub-Tabs (SasaPay | Paystack | Daraja | Custom Gateway) */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                {(
+                  [
+                    { id: 'sasapay', name: 'SasaPay' },
+                    { id: 'paystack', name: 'Paystack' },
+                    { id: 'daraja', name: 'Daraja' },
+                    { id: 'custom', name: 'Custom Gateway' },
+                  ] as const
+                ).map((gTab) => {
+                  const gw = paymentForm.gateways[gTab.id];
+                  const isSelected = gatewayTab === gTab.id;
+                  const isPrimary = paymentForm.primaryProvider === gTab.id;
+                  return (
+                    <button
+                      key={gTab.id}
+                      type="button"
+                      onClick={() => {
+                        setGatewayTab(gTab.id);
+                        setStatusMsg(null);
+                      }}
+                      className={`px-2.5 py-2 rounded-lg text-xs font-bold flex items-center justify-between gap-1.5 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-white dark:bg-[#1B2536] text-slate-950 dark:text-white shadow-sm border border-amber-500/40'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <span className="truncate">{gTab.name}</span>
+                      <span className="flex items-center gap-1 shrink-0">
+                        {isPrimary && (
+                          <span className="text-[9px] font-extrabold uppercase text-amber-500">
+                            1st
+                          </span>
+                        )}
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            gw?.enabled ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-slate-600'
+                          }`}
+                          title={gw?.enabled ? 'Active' : 'Inactive'}
+                        />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(() => {
+                const activeGw =
+                  paymentForm.gateways[gatewayTab] || adminIntegrations.payment.gateways[gatewayTab];
+                const patchActiveGw = (patch: Partial<PaymentGatewayConfig>) => {
+                  setPaymentForm((prev) => ({
+                    ...prev,
+                    gateways: {
+                      ...prev.gateways,
+                      [gatewayTab]: {
+                        ...(prev.gateways[gatewayTab] || adminIntegrations.payment.gateways[gatewayTab]),
+                        ...patch,
+                      },
+                    },
+                  }));
+                };
+
+                const isPrimary = paymentForm.primaryProvider === gatewayTab;
+
+                return (
+                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0D1420] p-4 flex flex-col gap-3.5">
+                    {/* Top Row: Individual 1-by-1 Activation Switch + Default Priority */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                      <div>
+                        <div className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                          <span>{activeGw.label} Configuration</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                              activeGw.enabled
+                                ? 'bg-emerald-500/15 text-emerald-500'
+                                : 'bg-slate-500/15 text-slate-400'
+                            }`}
+                          >
+                            {activeGw.enabled ? 'Active' : 'Deactivated'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {gatewayTab === 'sasapay'
+                            ? 'Real-Time M-Pesa C2B STK Money In & B2C Money Out via SasaPay'
+                            : gatewayTab === 'paystack'
+                            ? 'Paystack M-Pesa Mobile Money & Card Money In / Transfers Money Out'
+                            : gatewayTab === 'daraja'
+                            ? 'Safaricom M-Pesa Daraja Lipa Na M-Pesa & B2C'
+                            : 'Compatible Custom HTTPS Payment Provider (with AI Real-Settings Helper)'}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isPrimary}
+                          onClick={() =>
+                            setPaymentForm((prev) => ({ ...prev, primaryProvider: gatewayTab }))
+                          }
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                            isPrimary
+                              ? 'border-amber-500/40 bg-amber-500/10 text-amber-500 cursor-default'
+                              : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-amber-500/50 cursor-pointer'
+                          }`}
+                        >
+                          {isPrimary ? 'Primary Gateway' : 'Set as Primary'}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={togglingGateway === gatewayTab}
+                          onClick={() => void handleToggleSingleGateway(gatewayTab)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer ${
+                            activeGw.enabled
+                              ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                              : 'bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          <Power className="w-3.5 h-3.5" />
+                          <span>
+                            {togglingGateway === gatewayTab
+                              ? 'Updating...'
+                              : activeGw.enabled
+                              ? 'Deactivate'
+                              : 'Activate'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Money In / Money Out & Environment */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                      <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(activeGw.allowDeposit)}
+                          onChange={(e) => patchActiveGw({ allowDeposit: e.target.checked })}
+                        />
+                        Allow Money In (Deposits)
+                      </label>
+                      <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(activeGw.allowWithdraw)}
+                          onChange={(e) => patchActiveGw({ allowWithdraw: e.target.checked })}
+                        />
+                        Allow Money Out (Payouts)
+                      </label>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Environment
+                        </label>
+                        <select
+                          value={activeGw.environment || 'sandbox'}
+                          onChange={(e) => {
+                            const environment =
+                              e.target.value === 'production' ? 'production' : 'sandbox';
+                            let nextBase = activeGw.baseUrl;
+                            if (
+                              gatewayTab === 'sasapay' &&
+                              (!nextBase || nextBase.includes('sasapay.app'))
+                            ) {
+                              nextBase =
+                                environment === 'production'
+                                  ? 'https://api.sasapay.app/api/v1'
+                                  : 'https://sandbox.sasapay.app/api/v1';
+                            } else if (
+                              gatewayTab === 'paystack' &&
+                              (!nextBase || nextBase.includes('paystack.co'))
+                            ) {
+                              nextBase = 'https://api.paystack.co';
+                            } else if (
+                              gatewayTab === 'daraja' &&
+                              (!nextBase || nextBase.includes('safaricom.co.ke'))
+                            ) {
+                              nextBase =
+                                environment === 'production'
+                                  ? 'https://api.safaricom.co.ke'
+                                  : 'https://sandbox.safaricom.co.ke';
+                            }
+                            patchActiveGw({ environment, baseUrl: nextBase });
+                          }}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                        >
+                          <option value="sandbox">Sandbox / Test</option>
+                          <option value="production">Production / Live</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Base URL & Gateway Display Label / SasaPay Paybill & Till */}
+                    {gatewayTab === 'sasapay' ? (
+                      <div className="flex flex-col gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              SasaPay Paybill Number
+                            </label>
+                            <input
+                              value={activeGw.paybillCode || ''}
+                              onChange={(e) => {
+                                const paybillCode = e.target.value;
+                                const mode = activeGw.defaultMerchantType || 'paybill';
+                                const nextMerchant =
+                                  mode === 'till'
+                                    ? (activeGw.tillCode || '').trim() || paybillCode.trim()
+                                    : paybillCode.trim() || (activeGw.tillCode || '').trim();
+                                patchActiveGw({
+                                  paybillCode,
+                                  merchantCode: nextMerchant || activeGw.merchantCode,
+                                });
+                              }}
+                              placeholder="e.g. 4099xxx (Paybill)"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              SasaPay Till Number
+                            </label>
+                            <input
+                              value={activeGw.tillCode || ''}
+                              onChange={(e) => {
+                                const tillCode = e.target.value;
+                                const mode = activeGw.defaultMerchantType || 'paybill';
+                                const nextMerchant =
+                                  mode === 'till'
+                                    ? tillCode.trim() || (activeGw.paybillCode || '').trim()
+                                    : (activeGw.paybillCode || '').trim() || tillCode.trim();
+                                patchActiveGw({
+                                  tillCode,
+                                  merchantCode: nextMerchant || activeGw.merchantCode,
+                                });
+                              }}
+                              placeholder="e.g. 812xxxx (Till)"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              Default Collection Account
+                            </label>
+                            <select
+                              value={activeGw.defaultMerchantType || 'paybill'}
+                              onChange={(e) => {
+                                const defaultMerchantType =
+                                  e.target.value === 'till' ? 'till' : 'paybill';
+                                const pb = (activeGw.paybillCode || '').trim();
+                                const tl = (activeGw.tillCode || '').trim();
+                                const nextMerchant =
+                                  defaultMerchantType === 'till' ? tl || pb : pb || tl;
+                                patchActiveGw({
+                                  defaultMerchantType,
+                                  ...(nextMerchant ? { merchantCode: nextMerchant } : {}),
+                                });
+                              }}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                            >
+                              <option value="paybill">Paybill Number</option>
+                              <option value="till">Till Number</option>
+                            </select>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              Active Merchant Code (Auto-synced or Override)
+                            </label>
+                            <input
+                              value={activeGw.merchantCode}
+                              onChange={(e) => patchActiveGw({ merchantCode: e.target.value })}
+                              placeholder="Active Paybill or Till Merchant Code"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              Gateway Base URL (HTTPS)
+                            </label>
+                            <input
+                              type="url"
+                              required
+                              value={activeGw.baseUrl}
+                              onChange={(e) => patchActiveGw({ baseUrl: e.target.value })}
+                              placeholder="https://api.sasapay.app/api/v1"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {gatewayTab === 'custom' ? (
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              Gateway Display Label
+                            </label>
+                            <input
+                              value={activeGw.label}
+                              onChange={(e) => patchActiveGw({ label: e.target.value })}
+                              placeholder="Custom Gateway"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        ) : gatewayTab === 'daraja' ? (
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              Business Shortcode (Paybill / Till)
+                            </label>
+                            <input
+                              value={activeGw.shortcode}
+                              onChange={(e) => patchActiveGw({ shortcode: e.target.value })}
+                              placeholder="e.g. 174379"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        ) : (
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              Paystack Subaccount / Split Code (Optional)
+                            </label>
+                            <input
+                              value={activeGw.merchantCode}
+                              onChange={(e) => patchActiveGw({ merchantCode: e.target.value })}
+                              placeholder="Optional ACCT_... subaccount code"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                            Gateway Base URL (HTTPS)
+                          </label>
+                          <input
+                            type="url"
+                            required
+                            value={activeGw.baseUrl}
+                            onChange={(e) => patchActiveGw({ baseUrl: e.target.value })}
+                            placeholder="https://..."
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Credentials Row */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          {gatewayTab === 'daraja'
+                            ? 'Daraja Consumer Key'
+                            : gatewayTab === 'sasapay'
+                            ? 'SasaPay Client ID'
+                            : gatewayTab === 'paystack'
+                            ? 'Paystack Public Key (pk_live_... / pk_test_...)'
+                            : 'API Key / Client ID'}
+                        </label>
+                        <input
+                          type={showSecrets ? 'text' : 'password'}
+                          value={activeGw.apiKey}
+                          onChange={(e) => patchActiveGw({ apiKey: e.target.value })}
+                          autoComplete="off"
+                          placeholder={
+                            gatewayTab === 'paystack'
+                              ? 'pk_test_... or pk_live_...'
+                              : 'Enter key / Client ID'
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          {gatewayTab === 'daraja'
+                            ? 'Daraja Consumer Secret'
+                            : gatewayTab === 'sasapay'
+                            ? 'SasaPay Client Secret'
+                            : gatewayTab === 'paystack'
+                            ? 'Paystack Secret Key (sk_live_... / sk_test_...)'
+                            : 'Secret Key'}
+                        </label>
+                        <input
+                          type={showSecrets ? 'text' : 'password'}
+                          value={activeGw.secretKey}
+                          onChange={(e) => patchActiveGw({ secretKey: e.target.value })}
+                          autoComplete="off"
+                          placeholder={
+                            gatewayTab === 'paystack'
+                              ? 'sk_test_... or sk_live_...'
+                              : 'Enter secret key'
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Daraja extra credentials vs Webhook Secret */}
+                    {gatewayTab === 'daraja' ? (
+                      <>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                            Lipa Na M-Pesa Online Passkey
+                          </label>
+                          <input
+                            type={showSecrets ? 'text' : 'password'}
+                            value={activeGw.passkey}
+                            onChange={(e) => patchActiveGw({ passkey: e.target.value })}
+                            autoComplete="off"
+                            placeholder="Safaricom STK Passkey"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                          />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              B2C Initiator Name (For Money Out)
+                            </label>
+                            <input
+                              value={activeGw.initiatorName}
+                              onChange={(e) => patchActiveGw({ initiatorName: e.target.value })}
+                              placeholder="e.g. testapi"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              B2C Security Credential
+                            </label>
+                            <input
+                              type={showSecrets ? 'text' : 'password'}
+                              value={activeGw.securityCredential}
+                              onChange={(e) =>
+                                patchActiveGw({ securityCredential: e.target.value })
+                              }
+                              autoComplete="off"
+                              placeholder="Encrypted Daraja security credential"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                            />
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Webhook / IPN Signing Secret
+                        </label>
+                        <input
+                          type={showSecrets ? 'text' : 'password'}
+                          value={activeGw.webhookSecret}
+                          onChange={(e) => patchActiveGw({ webhookSecret: e.target.value })}
+                          autoComplete="off"
+                          placeholder="HMAC-SHA256 signing secret (if supplied by provider)"
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    )}
+
+                    {/* Callback & IPN URLs */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Callback URL
+                        </label>
+                        <input
+                          type="url"
+                          value={activeGw.callbackUrl}
+                          onChange={(e) => patchActiveGw({ callbackUrl: e.target.value })}
+                          placeholder={`${typeof window !== 'undefined' ? window.location.origin : ''}/api/${gatewayTab}/callback`}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      {(gatewayTab === 'sasapay' || gatewayTab === 'paystack') && (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                            {gatewayTab === 'paystack'
+                              ? 'Webhook URL (HMAC-SHA512)'
+                              : 'IPN Notification URL'}
+                          </label>
+                          <input
+                            type="url"
+                            value={activeGw.ipnUrl}
+                            onChange={(e) => patchActiveGw({ ipnUrl: e.target.value })}
+                            placeholder={
+                              gatewayTab === 'paystack'
+                                ? `${typeof window !== 'undefined' ? window.location.origin : ''}/api/paystack/webhook`
+                                : `${typeof window !== 'undefined' ? window.location.origin : ''}/api/${gatewayTab}/ipn`
+                            }
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {gatewayTab === 'sasapay' && (
+                      <div className="flex flex-col gap-2.5">
+                        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-[11px] text-emerald-800 dark:text-emerald-200 leading-relaxed">
+                          <strong>Real-Time M-Pesa STK &amp; Strict Payout Guard:</strong> Deposits send an M-Pesa PIN prompt immediately and wait until SasaPay confirms real payment before crediting the player&apos;s wallet. Withdrawals strictly block any amount above the player&apos;s confirmed real cash balance.
+                        </div>
+                        <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                              Server Outbound IP to Whitelist in SasaPay
+                            </div>
+                            <div className="text-[11px] text-amber-900/80 dark:text-amber-200/80 mt-0.5 leading-snug">
+                              Add this IP to your SasaPay Developer Portal IP whitelist if Client ID/Secret returns Unauthorized. Cloud hosting IPs can rotate unless routed via a static egress IP.
+                            </div>
+                            {outboundIpError && !outboundIp && (
+                              <div className="text-[11px] text-rose-600 dark:text-rose-400 mt-1">
+                                {outboundIpError}
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <code className="px-2.5 py-1.5 rounded-md border border-amber-500/30 bg-white dark:bg-slate-950 text-xs font-mono font-bold text-slate-900 dark:text-white select-all">
+                              {outboundIpLoading && !outboundIp
+                                ? 'Detecting…'
+                                : outboundIp || 'Unavailable'}
+                            </code>
+                            <button
+                              type="button"
+                              disabled={!outboundIp}
+                              onClick={() => void handleCopyOutboundIp()}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-[11px] font-bold cursor-pointer"
+                            >
+                              {outboundIpCopied ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              <span>{outboundIpCopied ? 'Copied' : 'Copy IP'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={outboundIpLoading}
+                              onClick={() => void fetchOutboundIp(true)}
+                              className="inline-flex items-center gap-1 p-1.5 rounded-md border border-amber-500/30 bg-white dark:bg-slate-950 text-amber-700 dark:text-amber-300 cursor-pointer disabled:opacity-50"
+                              title="Refresh outbound IP"
+                              aria-label="Refresh outbound IP"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${outboundIpLoading ? 'animate-spin' : ''}`} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {gatewayTab === 'custom' && (
+                      <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 flex flex-col gap-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-600 dark:text-amber-300">
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>AI Helper: Look Up Real Provider API Settings</span>
+                          </div>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">Live web lookup</span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                          Enter any payment provider name or official API documentation URL to auto-fill its real HTTPS base URL, Money-In path, Money-Out path, and webhook hints.
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={aiQuery}
+                            onChange={(e) => setAiQuery(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleAiDetectGateway();
+                              }
+                            }}
+                            placeholder="e.g. Flutterwave, KoraPay, or https://developer.provider.com"
+                            className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={aiBusy || !aiQuery.trim()}
+                            onClick={() => void handleAiDetectGateway()}
+                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
+                          >
+                            <Search className={`w-3.5 h-3.5 ${aiBusy ? 'animate-spin' : ''}`} />
+                            <span>{aiBusy ? 'Searching...' : 'Get Real Settings'}</span>
+                          </button>
+                        </div>
+                        {aiError && (
+                          <div className="text-[11px] font-semibold text-rose-500">{aiError}</div>
+                        )}
+                        {aiResult && (
+                          <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/80 p-3 flex flex-col gap-2 text-[11px]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="font-extrabold text-slate-900 dark:text-white">
+                                {aiResult.label}
+                                <span className="ml-2 font-normal text-slate-500 dark:text-slate-400">
+                                  Auth: {aiResult.authType}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  patchActiveGw({
+                                    label: aiResult.label || activeGw.label,
+                                    ...(aiResult.baseUrl ? { baseUrl: aiResult.baseUrl } : {}),
+                                    ...(aiResult.depositPath ? { depositPath: aiResult.depositPath } : {}),
+                                    ...(aiResult.withdrawPath ? { withdrawPath: aiResult.withdrawPath } : {}),
+                                    ...(aiResult.quotePath !== undefined ? { quotePath: aiResult.quotePath } : {}),
+                                  });
+                                  setStatusMsg({
+                                    ok: true,
+                                    text: `Applied ${aiResult.label} settings to Custom Gateway. Add your API keys and click Save All API Settings.`,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                <Check className="w-3 h-3" />
+                                Apply Settings
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono text-[10px] text-slate-700 dark:text-slate-300">
+                              <div>Base: {aiResult.baseUrl || 'Not specified'}</div>
+                              <div>In: {aiResult.depositPath || '/charges'}</div>
+                              <div>Out: {aiResult.withdrawPath || '/disbursements'}</div>
+                              <div>Status/Quote: {aiResult.quotePath || '—'}</div>
+                            </div>
+                            {aiResult.webhookHint && (
+                              <div className="text-slate-600 dark:text-slate-300">
+                                <strong>Webhook:</strong> {aiResult.webhookHint}
+                              </div>
+                            )}
+                            {aiResult.notes && (
+                              <div className="text-slate-500 dark:text-slate-400">{aiResult.notes}</div>
+                            )}
+                            {aiResult.sources.length > 0 && (
+                              <div className="flex flex-wrap gap-2 pt-1 border-t border-slate-200 dark:border-slate-800">
+                                {aiResult.sources.slice(0, 4).map((src) => (
+                                  <a
+                                    key={src.url}
+                                    href={src.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[10px] text-amber-600 dark:text-amber-400 hover:underline"
+                                  >
+                                    {src.title}
+                                  </a>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Endpoint Paths */}
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                          Money In Path
+                        </label>
+                        <input
+                          type="text"
+                          value={activeGw.depositPath}
+                          onChange={(e) => patchActiveGw({ depositPath: e.target.value })}
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                          Money Out Path
+                        </label>
+                        <input
+                          type="text"
+                          value={activeGw.withdrawPath}
+                          onChange={(e) => patchActiveGw({ withdrawPath: e.target.value })}
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                          Quote Path
+                        </label>
+                        <input
+                          type="text"
+                          value={activeGw.quotePath}
+                          onChange={(e) => patchActiveGw({ quotePath: e.target.value })}
+                          className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="pt-1 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        disabled={testingPay}
+                        onClick={() => void handleTestPaymentClick()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-500 text-xs font-bold cursor-pointer"
+                      >
+                        <Activity className={`w-3.5 h-3.5 ${testingPay ? 'animate-spin' : ''}`} />
+                        <span>{testingPay ? 'Testing...' : `Test ${activeGw.label}`}</span>
+                      </button>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {activeGw.allowDeposit ? 'In' : 'No In'} ·{' '}
+                        {activeGw.allowWithdraw ? 'Out' : 'No Out'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Sports API Card */}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-amber-500" />
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Sports Feed API (Live Odds &amp; Fixtures)
+                  </h3>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                    integrationStatus?.sportsKeyConfigured
+                      ? 'bg-emerald-500/15 text-emerald-500'
+                      : 'bg-slate-500/15 text-slate-400'
+                  }`}
+                >
+                  {integrationStatus?.sportsKeyConfigured ? 'Key Set' : 'Open Tier'}
+                </span>
+              </div>
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Supports SportScore open/pro tiers or any custom REST feed using{' '}
+                <code>{'{sport}'}</code> and <code>{'{date}'}</code> placeholders.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Provider Mode
+                  </label>
+                  <select
+                    value={sportsForm.provider}
+                    onChange={(e) =>
+                      setSportsForm((prev) => ({
+                        ...prev,
+                        provider: e.target.value === 'custom' ? 'custom' : 'sportscore',
+                      }))
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                  >
+                    <option value="sportscore">SportScore API (Default)</option>
+                    <option value="custom">Custom Sports JSON API</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Sports API Base URL (HTTPS)
+                  </label>
+                  <input
+                    type="url"
+                    required
+                    value={sportsForm.baseUrl}
+                    onChange={(e) =>
+                      setSportsForm((prev) => ({ ...prev, baseUrl: e.target.value }))
+                    }
+                    placeholder="https://sportscore.com"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Sports API Key
+                  </label>
+                  <input
+                    type={showSecrets ? 'text' : 'password'}
+                    value={sportsForm.apiKey}
+                    onChange={(e) =>
+                      setSportsForm((prev) => ({ ...prev, apiKey: e.target.value }))
+                    }
+                    placeholder="Optional X-Api-Key or Bearer token"
+                    autoComplete="off"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Auth Header
+                  </label>
+                  <input
+                    type="text"
+                    value={sportsForm.apiKeyHeader}
+                    onChange={(e) =>
+                      setSportsForm((prev) => ({ ...prev, apiKeyHeader: e.target.value }))
+                    }
+                    placeholder="X-Api-Key"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Live Matches Endpoint Template
+                </label>
+                <input
+                  type="text"
+                  value={sportsForm.liveEndpoint}
+                  onChange={(e) =>
+                    setSportsForm((prev) => ({ ...prev, liveEndpoint: e.target.value }))
+                  }
+                  placeholder="/api/v1/{sport}/live"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Fixtures Endpoint Template
+                </label>
+                <input
+                  type="text"
+                  value={sportsForm.fixturesEndpoint}
+                  onChange={(e) =>
+                    setSportsForm((prev) => ({ ...prev, fixturesEndpoint: e.target.value }))
+                  }
+                  placeholder="/api/v1/fixtures?sport={sport}&date={date}&limit=500"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+
+              <div className="pt-1 flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={testingSports}
+                  onClick={() => void handleTestSportsClick()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-500 text-xs font-bold cursor-pointer"
+                >
+                  <Activity className={`w-3.5 h-3.5 ${testingSports ? 'animate-spin' : ''}`} />
+                  <span>{testingSports ? 'Testing...' : 'Test Sports API'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-3">
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold cursor-pointer min-h-[44px]"
+            >
+              {busy ? 'Saving API Settings...' : 'Save Payment & Sports API Settings'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Deposits, SasaPay Verification & Callback Logs */}
+      {tab === 'integrations' && <AdminDepositsPanel />}
+
+      {/* All-Countries Deposit Accounts Creator + Manual Deposit Requests Queue */}
+      {tab === 'integrations' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Create & Manage Country Deposit Accounts */}
+          <form
+            onSubmit={handleCreateDepositAccount}
+            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-3.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Globe className="w-4 h-4 text-emerald-500" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  All-Countries Deposit Accounts ({depositAccounts.length})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => void fetchAdminDepositAccounts()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${accountsLoading ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Add Paybill, Till, Mobile Money, Bank, or Crypto accounts for any country worldwide so players can deposit immediately in their local currency.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Country
+                </label>
+                <select
+                  value={accCountryCode}
+                  onChange={(e) => {
+                    const opt = getCountryOption(e.target.value);
+                    setAccCountryCode(opt.code);
+                    setAccCurrency(opt.currency);
+                  }}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                >
+                  {COUNTRY_OPTIONS.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.flag} {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Currency
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={accCurrency}
+                  onChange={(e) => setAccCurrency(e.target.value.toUpperCase())}
+                  placeholder="KES / UGX / USD"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono uppercase text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Method Type
+                </label>
+                <select
+                  value={accMethodType}
+                  onChange={(e) => setAccMethodType(e.target.value as DepositAccountMethodType)}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                >
+                  <option value="mobile_money">Mobile Money</option>
+                  <option value="paybill">Paybill</option>
+                  <option value="till">Buy Goods Till</option>
+                  <option value="bank">Bank Transfer</option>
+                  <option value="crypto">Crypto Wallet (USDT/BTC)</option>
+                  <option value="other">Other Method</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Provider / Channel Label
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={accProviderLabel}
+                  onChange={(e) => setAccProviderLabel(e.target.value)}
+                  placeholder="e.g. MTN MoMo Uganda / M-Pesa Paybill / Equity Bank"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Bank / Network Name
+                </label>
+                <input
+                  type="text"
+                  value={accBankOrNetwork}
+                  onChange={(e) => setAccBankOrNetwork(e.target.value)}
+                  placeholder="e.g. MTN / Airtel / Safaricom / TRC20"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Account Holder Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={accAccountName}
+                  onChange={(e) => setAccAccountName(e.target.value)}
+                  placeholder="e.g. SwariBet Collections Ltd"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Account / Paybill / Wallet Number
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={accAccountNumber}
+                  onChange={(e) => setAccAccountNumber(e.target.value)}
+                  placeholder="e.g. 247247 or +256771234567"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Min Deposit
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={accMinAmount}
+                  onChange={(e) => setAccMinAmount(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Max Deposit
+                </label>
+                <input
+                  type="number"
+                  min={10}
+                  value={accMaxAmount}
+                  onChange={(e) => setAccMaxAmount(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                Deposit Instructions (Shown to Player)
+              </label>
+              <input
+                type="text"
+                value={accInstructions}
+                onChange={(e) => setAccInstructions(e.target.value)}
+                placeholder="e.g. Send amount, enter Account Name as reference, then submit confirmation code."
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingAccount}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer min-h-[42px]"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{savingAccount ? 'Saving Account...' : 'Add Country Deposit Account'}</span>
+            </button>
+
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-col gap-2 max-h-64 overflow-y-auto">
+              {depositAccounts.length === 0 ? (
+                <div className="text-xs text-slate-400 py-3 text-center">
+                  No custom deposit accounts added yet.
+                </div>
+              ) : (
+                depositAccounts.map((acc) => (
+                  <div
+                    key={acc.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 text-[10px] font-bold">
+                          {acc.countryCode} · {acc.currency}
+                        </span>
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {acc.providerLabel}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold ${
+                            acc.active ? 'text-emerald-500' : 'text-slate-400'
+                          }`}
+                        >
+                          {acc.active ? 'Active' : 'Paused'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                        {acc.accountName} · {acc.accountNumber} ({acc.bankOrNetwork})
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleDepositAccount(acc)}
+                        className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        {acc.active ? 'Pause' : 'Enable'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteDepositAccount(acc.id)}
+                        aria-label={`Delete ${acc.providerLabel}`}
+                        className="p-1.5 rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </form>
+
+          {/* Manual Deposit Submissions Verification Queue */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-amber-500" />
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Manual Deposit Confirmations ({manualDeposits.filter((r) => r.status === 'pending').length} pending)
+                </h3>
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Verify payment codes submitted by players using your country deposit accounts. Approving automatically credits the player&apos;s wallet.
+            </p>
+
+            <div className="flex flex-col gap-2.5 max-h-[420px] overflow-y-auto">
+              {manualDeposits.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  No player manual deposit references submitted yet.
+                </div>
+              ) : (
+                manualDeposits.map((req) => (
+                  <div
+                    key={req.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3 flex flex-col gap-2"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">
+                        {req.currency} {req.amount.toLocaleString()} · {req.accountLabel}
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          req.status === 'approved'
+                            ? 'bg-emerald-500/15 text-emerald-500'
+                            : req.status === 'rejected'
+                            ? 'bg-rose-500/15 text-rose-500'
+                            : 'bg-amber-500/15 text-amber-500'
+                        }`}
+                      >
+                        {req.status}
+                        {req.creditedToWallet ? ' · Credited' : ''}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300 flex flex-wrap gap-x-3 gap-y-0.5">
+                      <span>
+                        Ref: <strong className="font-mono text-amber-500">{req.referenceCode}</strong>
+                      </span>
+                      <span>From: {req.senderPhoneOrName}</span>
+                      <span>{req.countryCode}</span>
+                    </div>
+                    {req.status === 'pending' && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleResolveManualDeposit(req.id, 'approved')}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Approve &amp; Credit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleResolveManualDeposit(req.id, 'rejected')}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-500/40 text-rose-500 hover:bg-rose-500/10 text-[11px] font-bold cursor-pointer"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          Reject
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: LOCKSCREEN NOTIFICATIONS & SOUND BROADCAST */}
+      {tab === 'notifications' && (
+        <div className="flex flex-col gap-5">
+        <AdminPushDashboard onStatus={setStatusMsg} />
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Bell className="w-4 h-4 text-amber-500" />
+                <span>Lockscreen Notifications &amp; Sound Alerts</span>
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Send real-time lockscreen alerts with sound and vibration to players who enable notifications on their phone or browser.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await requestAppNotificationPermission();
+                  setDeviceNotifPerm(res);
+                  if (res === 'granted') {
+                    await showLockscreenNotification({
+                      title: 'SwariBet Alerts Enabled',
+                      body: 'Lockscreen notifications and alert sound are active on this device.',
+                      variant: 'deposit',
+                    });
+                    setStatusMsg({ ok: true, text: 'Notifications enabled & test alert sent to this device.' });
+                  } else {
+                    setStatusMsg({ ok: false, text: `Notification permission is ${res}. Allow notifications in browser settings.` });
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs font-bold cursor-pointer min-h-[38px]"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                <span>{deviceNotifPerm === 'granted' ? 'Device Enabled' : 'Enable on This Device'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !deviceSoundOn;
+                  setDeviceSoundOn(next);
+                  setNotificationSoundEnabled(next);
+                  if (next) playNotificationChime('alert');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer min-h-[38px]"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>{deviceSoundOn ? 'Sound: ON' : 'Sound: OFF'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => playNotificationChime('alert')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs font-bold cursor-pointer min-h-[38px]"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Test Sound</span>
+              </button>
+            </div>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!notifTitle.trim() || !notifBody.trim()) {
+                setStatusMsg({ ok: false, text: 'Enter both notification title and message.' });
+                return;
+              }
+              if (!onBroadcastNotification) return;
+              setBusy(true);
+              setStatusMsg(null);
+              const res = await onBroadcastNotification({
+                title: notifTitle.trim(),
+                body: notifBody.trim(),
+                url: notifUrl,
+                playSound: notifPlaySound,
+                variant: notifVariant,
+              });
+              setBusy(false);
+              if (res.ok) {
+                setStatusMsg({
+                  ok: true,
+                  text: `Notification sent to ${res.deliveredClients ?? 0} active connected device(s).`,
+                });
+                setNotifTitle('');
+                setNotifBody('');
+              } else {
+                setStatusMsg({ ok: false, text: res.error || 'Could not send notification.' });
+              }
+            }}
+            className="grid grid-cols-1 md:grid-cols-2 gap-4"
+          >
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Alert Title</span>
+              <input
+                type="text"
+                maxLength={80}
+                value={notifTitle}
+                onChange={(e) => setNotifTitle(e.target.value)}
+                placeholder="e.g. Mega Jackpot Starts in 30 Minutes!"
+                className="px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Open Page When Tapped</span>
+              <select
+                value={notifUrl}
+                onChange={(e) => setNotifUrl(e.target.value)}
+                className="px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+              >
+                <option value="/">Sportsbook Home</option>
+                <option value="/live">Live Matches</option>
+                <option value="/jackpot">Jackpots</option>
+                <option value="/casino">Casino &amp; Aviator</option>
+                <option value="/mybets">My Bets</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 md:col-span-2">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Alert Message</span>
+              <textarea
+                rows={3}
+                maxLength={240}
+                value={notifBody}
+                onChange={(e) => setNotifBody(e.target.value)}
+                placeholder="e.g. Predict 13 games today for KES 99 and stand a chance to win the Mega Jackpot!"
+                className="px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+              />
+            </label>
+            <div className="flex items-center gap-4 flex-wrap">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={notifPlaySound}
+                  onChange={(e) => setNotifPlaySound(e.target.checked)}
+                  className="w-4 h-4 accent-amber-500"
+                />
+                <span>Play Notification Sound &amp; Vibrate</span>
+              </label>
+              <select
+                value={notifVariant}
+                onChange={(e) => setNotifVariant(e.target.value as 'alert' | 'deposit' | 'default')}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+              >
+                <option value="alert">Urgent Alert Chime</option>
+                <option value="deposit">Deposit Success Chime</option>
+                <option value="default">Soft Chime</option>
+              </select>
+            </div>
+            <div className="flex items-center justify-end">
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer min-h-[40px]"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{busy ? 'Sending...' : 'Send Lockscreen Notification'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+        </div>
+      )}
+
+      {/* Quick Media Library Preview (Images & Videos) */}
+      {uploadedMedia.length > 0 && (tab === 'slideshow' || tab === 'adverts' || tab === 'flash' || tab === 'branding') && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-4">
+          <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">
+            Recent Uploadcare Media (Images &amp; Videos — click to apply)
+          </div>
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            {uploadedMedia.slice(0, 12).map((m) => {
+              const chosenUrl = m.isVideo ? (m.cdnUrl || m.adaptiveVideoUrl) : m.previewUrl;
+              const chosenType = m.isVideo ? 'video' : 'image';
+              return (
+                <button
+                  key={m.uuid}
+                  type="button"
+                  onClick={() => {
+                    if (tab === 'branding') {
+                      if (m.isVideo) {
+                        setOpeningAnimationUrl(chosenUrl);
+                      } else {
+                        setLogoUrl(m.previewUrl);
+                      }
+                    } else if (tab === 'slideshow') {
+                      setSlideImageUrl(chosenUrl);
+                      setSlideMediaType(chosenType);
+                    } else if (tab === 'adverts') {
+                      setAdvImageUrl(chosenUrl);
+                      setAdvMediaType(chosenType);
+                    } else if (tab === 'flash') {
+                      setFlashImageUrl(chosenUrl);
+                      setFlashMediaType(chosenType);
+                    }
+                  }}
+                  className="relative w-16 h-12 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 hover:border-amber-400 shrink-0 cursor-pointer bg-slate-900"
+                  title={`Use ${m.name}`}
+                >
+                  {m.isVideo ? (
+                    <>
+                      <video
+                        src={chosenUrl}
+                        muted
+                        className="w-full h-full object-contain"
+                      />
+                      <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/75 text-[9px] font-bold text-amber-400">
+                        VID
+                      </span>
+                    </>
+                  ) : (
+                    <img src={m.previewUrl} alt={m.name} className="w-full h-full object-cover" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

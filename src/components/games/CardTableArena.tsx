@@ -1,0 +1,951 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Layers, Play, RotateCcw, Shield, Volume2, VolumeX } from 'lucide-react';
+import { CasinoGame } from '../../types/sportsbook';
+import { casinoAudio, isCasinoMuted, setCasinoMuted } from '../../utils/casinoAudio';
+import { requestCasinoOutcome } from '../../utils/casinoControlClient';
+import { readActiveGameState, writeActiveGameState } from '../../utils/walletPersistence';
+
+interface CardTableArenaProps {
+  game: CasinoGame;
+  userId?: string | null;
+  balance: number;
+  isLoggedIn: boolean;
+  isPaused?: boolean;
+  onWalletDelta: (delta: number, label: string) => boolean;
+  onInPlayStakeChange?: (stake: number) => void;
+  onOpenWallet: () => void;
+  onLogin: () => void;
+}
+
+type Suit = '♠' | '♥' | '♦' | '♣';
+interface Card {
+  rank: string;
+  suit: Suit;
+  value: number; // Blackjack value (A=11)
+  baccValue: number; // Baccarat value (0-9)
+  dtValue: number; // Dragon Tiger rank (A=1..K=13)
+}
+
+const SUITS: Suit[] = ['♠', '♥', '♦', '♣'];
+const RANKS = [
+  { rank: 'A', bj: 11, bacc: 1, dt: 1 },
+  { rank: '2', bj: 2, bacc: 2, dt: 2 },
+  { rank: '3', bj: 3, bacc: 3, dt: 3 },
+  { rank: '4', bj: 4, bacc: 4, dt: 4 },
+  { rank: '5', bj: 5, bacc: 5, dt: 5 },
+  { rank: '6', bj: 6, bacc: 6, dt: 6 },
+  { rank: '7', bj: 7, bacc: 7, dt: 7 },
+  { rank: '8', bj: 8, bacc: 8, dt: 8 },
+  { rank: '9', bj: 9, bacc: 9, dt: 9 },
+  { rank: '10', bj: 10, bacc: 0, dt: 10 },
+  { rank: 'J', bj: 10, bacc: 0, dt: 11 },
+  { rank: 'Q', bj: 10, bacc: 0, dt: 12 },
+  { rank: 'K', bj: 10, bacc: 0, dt: 13 },
+];
+
+function drawCard(): Card {
+  const suit = SUITS[Math.floor(Math.random() * SUITS.length)];
+  const r = RANKS[Math.floor(Math.random() * RANKS.length)];
+  return { rank: r.rank, suit, value: r.bj, baccValue: r.bacc, dtValue: r.dt };
+}
+
+function calcBlackjackTotal(hand: Card[]): { total: number; soft: boolean } {
+  let sum = hand.reduce((acc, c) => acc + c.value, 0);
+  let aces = hand.filter((c) => c.rank === 'A').length;
+  while (sum > 21 && aces > 0) {
+    sum -= 10;
+    aces -= 1;
+  }
+  return { total: sum, soft: aces > 0 };
+}
+
+function calcBaccaratScore(hand: Card[]): number {
+  return hand.reduce((acc, c) => acc + c.baccValue, 0) % 10;
+}
+
+const PlayingCardView: React.FC<{ card?: Card; faceDown?: boolean }> = ({ card, faceDown }) => {
+  if (faceDown || !card) {
+    return (
+      <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-emerald-400/50 bg-gradient-to-br from-emerald-900 to-slate-900 shadow-lg flex items-center justify-center">
+        <div className="w-10 h-16 rounded-lg border border-emerald-400/30 bg-emerald-950/60 flex items-center justify-center">
+          <Shield className="w-5 h-5 text-emerald-400/70" />
+        </div>
+      </div>
+    );
+  }
+  const isRed = card.suit === '♥' || card.suit === '♦';
+  return (
+    <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border border-slate-300 bg-white shadow-xl p-1.5 sm:p-2 flex flex-col justify-between select-none animate-card-deal">
+      <div
+        className={`text-xs sm:text-sm font-black leading-none flex items-center gap-0.5 ${
+          isRed ? 'text-rose-600' : 'text-slate-900'
+        }`}
+      >
+        <span>{card.rank}</span>
+        <span>{card.suit}</span>
+      </div>
+      <div
+        className={`text-2xl sm:text-3xl text-center leading-none ${
+          isRed ? 'text-rose-600' : 'text-slate-900'
+        }`}
+      >
+        {card.suit}
+      </div>
+      <div
+        className={`text-xs sm:text-sm font-black leading-none flex items-center justify-end gap-0.5 rotate-180 ${
+          isRed ? 'text-rose-600' : 'text-slate-900'
+        }`}
+      >
+        <span>{card.rank}</span>
+        <span>{card.suit}</span>
+      </div>
+    </div>
+  );
+};
+
+interface PersistedBlackjackState {
+  activeBet: number;
+  bjPhase: 'player' | 'dealer';
+  playerHand: Card[];
+  dealerHand: Card[];
+  targetWinner?: 'player' | 'dealer' | 'tie';
+}
+
+export const CardTableArena: React.FC<CardTableArenaProps> = ({
+  game,
+  userId = null,
+  balance,
+  isLoggedIn,
+  isPaused = false,
+  onWalletDelta,
+  onInPlayStakeChange,
+  onOpenWallet,
+  onLogin,
+}) => {
+  const isBlackjack = game.engine === 'blackjack';
+  const isDragonTiger = game.themeKey === 'dragontiger';
+
+  const savedBj = isBlackjack
+    ? readActiveGameState<PersistedBlackjackState>(userId, game.id)
+    : null;
+
+  const [stake, setStake] = useState<number>(Math.max(game.minBet, 50));
+  const [activeBet, setActiveBet] = useState<number>(() =>
+    savedBj?.activeBet ? savedBj.activeBet : 0
+  );
+  const [bjPhase, setBjPhase] = useState<'idle' | 'player' | 'dealer' | 'settled'>(() =>
+    savedBj?.bjPhase ? savedBj.bjPhase : 'idle'
+  );
+  const [playerHand, setPlayerHand] = useState<Card[]>(() =>
+    savedBj?.playerHand || []
+  );
+  const [dealerHand, setDealerHand] = useState<Card[]>(() =>
+    savedBj?.dealerHand || []
+  );
+  const [hideHoleCard, setHideHoleCard] = useState(() =>
+    savedBj?.bjPhase === 'dealer' ? false : true
+  );
+
+  // Baccarat / Dragon Tiger states
+  const [baccPick, setBaccPick] = useState<'sideA' | 'sideB' | 'tie'>('sideA');
+  const [sideAHand, setSideAHand] = useState<Card[]>([]);
+  const [sideBHand, setSideBHand] = useState<Card[]>([]);
+  const [baccDealing, setBaccDealing] = useState(false);
+
+  const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err' | 'info'; text: string } | null>(
+    () =>
+      savedBj?.activeBet
+        ? {
+            type: 'info',
+            text: `Resumed active hand (KSh ${savedBj.activeBet.toLocaleString()} staked). Hit or Stand to finish.`,
+          }
+        : null
+  );
+  const [muted, setMuted] = useState<boolean>(() => isCasinoMuted());
+  const timersRef = useRef<number[]>([]);
+  const mountedGameIdRef = useRef<string>(game.id);
+  const bjTargetWinnerRef = useRef<'player' | 'dealer' | 'tie' | null>(
+    savedBj?.targetWinner || null
+  );
+  const dealLockRef = useRef(false);
+
+  const clearTimers = () => {
+    timersRef.current.forEach((t) => window.clearTimeout(t));
+    timersRef.current = [];
+  };
+
+  useEffect(() => {
+    clearTimers();
+    if (isBlackjack) {
+      const restored = readActiveGameState<PersistedBlackjackState>(userId, game.id);
+      if (restored && restored.activeBet > 0 && (restored.bjPhase === 'player' || restored.bjPhase === 'dealer')) {
+        setActiveBet(restored.activeBet);
+        setPlayerHand(restored.playerHand || []);
+        setDealerHand(restored.dealerHand || []);
+        setHideHoleCard(restored.bjPhase !== 'dealer');
+        setBjPhase(restored.bjPhase);
+        setStatusMsg({
+          type: 'info',
+          text: `Resumed active hand (KSh ${restored.activeBet.toLocaleString()} staked). Finish your hand.`,
+        });
+        if (restored.bjPhase === 'dealer' && mountedGameIdRef.current === game.id) {
+          // Resume interrupted dealer turn safely
+          const t = window.setTimeout(() => {
+            runDealerTurn(restored.playerHand || [], restored.dealerHand || [], restored.activeBet);
+          }, 250);
+          timersRef.current.push(t);
+        }
+      } else {
+        setBjPhase('idle');
+        setPlayerHand([]);
+        setDealerHand([]);
+        setStatusMsg(null);
+      }
+    } else {
+      setBjPhase('idle');
+      setPlayerHand([]);
+      setDealerHand([]);
+      setStatusMsg(null);
+    }
+    mountedGameIdRef.current = game.id;
+    setSideAHand([]);
+    setSideBHand([]);
+    setBaccDealing(false);
+    return () => clearTimers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game.id, isBlackjack, userId]);
+
+  useEffect(() => {
+    if (!isBlackjack) {
+      onInPlayStakeChange?.(0);
+      return;
+    }
+    if ((bjPhase === 'player' || bjPhase === 'dealer') && activeBet > 0) {
+      writeActiveGameState<PersistedBlackjackState>(userId, game.id, {
+        activeBet,
+        bjPhase,
+        playerHand,
+        dealerHand,
+        targetWinner: bjTargetWinnerRef.current || undefined,
+      });
+      onInPlayStakeChange?.(activeBet);
+    } else {
+      writeActiveGameState(userId, game.id, null);
+      onInPlayStakeChange?.(0);
+    }
+  }, [isBlackjack, userId, game.id, bjPhase, activeBet, playerHand, dealerHand, onInPlayStakeChange]);
+
+  const playerEval = calcBlackjackTotal(playerHand);
+  const dealerVisibleHand = hideHoleCard ? dealerHand.slice(0, 1) : dealerHand;
+  const dealerEval = calcBlackjackTotal(dealerVisibleHand);
+
+  const makeCardForValue = (targetVal: number, mode: 'dt' | 'bacc'): Card => {
+    const suit = SUITS[Math.floor(Math.random() * SUITS.length)];
+    const matched = RANKS.filter((r) => (mode === 'dt' ? r.dt === targetVal : r.bacc === targetVal));
+    const r = matched[Math.floor(Math.random() * matched.length)] || RANKS[0];
+    return { rank: r.rank, suit, value: r.bj, baccValue: r.bacc, dtValue: r.dt };
+  };
+
+  const buildControlledBlackjackStart = (
+    winner: 'player' | 'dealer' | 'tie'
+  ): { pHand: Card[]; dHand: Card[] } => {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const pHand = [drawCard(), drawCard()];
+      const dHand = [drawCard(), drawCard()];
+      const pt = calcBlackjackTotal(pHand).total;
+      const dt = calcBlackjackTotal(dHand).total;
+      if (winner === 'player' && pt <= 20 && dt <= 20 && pt >= 12) {
+        return { pHand, dHand };
+      }
+      if (winner === 'dealer' && pt <= 18 && dt >= 16) {
+        return { pHand, dHand };
+      }
+      if (winner === 'tie' && pt <= 20 && dt <= 20) {
+        return { pHand, dHand };
+      }
+    }
+    return { pHand: [drawCard(), drawCard()], dHand: [drawCard(), drawCard()] };
+  };
+
+  const startBlackjackDeal = async () => {
+    if (bjPhase === 'player' || bjPhase === 'dealer' || dealLockRef.current) return;
+    if (isPaused) {
+      setStatusMsg({ type: 'err', text: `${game.title} is temporarily paused by Admin.` });
+      return;
+    }
+    if (!isLoggedIn) {
+      setStatusMsg({ type: 'err', text: 'Sign in and deposit via M-Pesa to play Blackjack.' });
+      onLogin();
+      return;
+    }
+    if (balance < stake || balance <= 0) {
+      setStatusMsg({
+        type: 'err',
+        text: `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
+      });
+      return;
+    }
+
+    dealLockRef.current = true;
+    const serverRes = await requestCasinoOutcome(game.id, { stake });
+    dealLockRef.current = false;
+    if (!serverRes.ok) {
+      setStatusMsg({ type: 'err', text: serverRes.error || `${game.title} cannot deal right now.` });
+      return;
+    }
+
+    const ok = onWalletDelta(-stake, `${game.title} Deal`);
+    if (!ok) {
+      setStatusMsg({ type: 'err', text: 'Insufficient wallet balance. Deposit via M-Pesa.' });
+      return;
+    }
+
+    const targetWinner: 'player' | 'dealer' | 'tie' =
+      serverRes.outcome?.winner === 'player' || serverRes.outcome?.winner === 'tie'
+        ? serverRes.outcome.winner
+        : 'dealer';
+    bjTargetWinnerRef.current = targetWinner;
+
+    clearTimers();
+    casinoAudio.cardFlip();
+    const { pHand, dHand } = buildControlledBlackjackStart(targetWinner);
+    setActiveBet(stake);
+    setPlayerHand(pHand);
+    setDealerHand(dHand);
+    setHideHoleCard(true);
+    setStatusMsg(null);
+
+    const pTotal = calcBlackjackTotal(pHand).total;
+    const dTotal = calcBlackjackTotal(dHand).total;
+
+    if (pTotal === 21) {
+      setHideHoleCard(false);
+      setBjPhase('settled');
+      if (dTotal === 21) {
+        onWalletDelta(stake, `${game.title} Push`);
+        setStatusMsg({ type: 'info', text: `Both hit Blackjack! Push — KSh ${stake} returned.` });
+      } else {
+        const win = Math.round(stake * 2.5);
+        onWalletDelta(win, `${game.title} Blackjack 3:2`);
+        casinoAudio.win(true);
+        setStatusMsg({ type: 'ok', text: `BLACKJACK 21! Paid 3:2 · Won KSh ${win.toLocaleString()}!` });
+      }
+      return;
+    }
+
+    setBjPhase('player');
+  };
+
+  const runDealerTurn = (finalPlayerHand: Card[], currentDealerHand: Card[], betAmt: number) => {
+    setBjPhase('dealer');
+    setHideHoleCard(false);
+    casinoAudio.cardFlip();
+
+    const pTotal = calcBlackjackTotal(finalPlayerHand).total;
+    const workingDealer = [...currentDealerHand];
+
+    const targetWinner = bjTargetWinnerRef.current;
+
+    const stepDealer = () => {
+      const dEval = calcBlackjackTotal(workingDealer);
+      if (dEval.total < 17) {
+        const t = window.setTimeout(() => {
+          workingDealer.push(drawCard());
+          setDealerHand([...workingDealer]);
+          casinoAudio.cardFlip();
+          stepDealer();
+        }, 480);
+        timersRef.current.push(t);
+      } else {
+        const t = window.setTimeout(() => {
+          // Align final dealer score subtly with server-predetermined round outcome
+          let finalDealer = [...workingDealer];
+          if (targetWinner && pTotal <= 21) {
+            const dNow = calcBlackjackTotal(finalDealer).total;
+            const naturalWinner: 'player' | 'dealer' | 'tie' =
+              dNow > 21 || pTotal > dNow ? 'player' : pTotal === dNow ? 'tie' : 'dealer';
+            if (naturalWinner !== targetWinner) {
+              for (let k = 0; k < 25; k += 1) {
+                const c1 = drawCard();
+                const c2 = drawCard();
+                const cand = [c1, c2];
+                let ct = calcBlackjackTotal(cand).total;
+                while (ct < 17) {
+                  cand.push(drawCard());
+                  ct = calcBlackjackTotal(cand).total;
+                }
+                const candWinner: 'player' | 'dealer' | 'tie' =
+                  ct > 21 || pTotal > ct ? 'player' : pTotal === ct ? 'tie' : 'dealer';
+                if (candWinner === targetWinner) {
+                  finalDealer = cand;
+                  setDealerHand(finalDealer);
+                  break;
+                }
+              }
+            }
+          }
+          bjTargetWinnerRef.current = null;
+          setBjPhase('settled');
+          const dFinal = calcBlackjackTotal(finalDealer).total;
+          if (dFinal > 21 || pTotal > dFinal) {
+            const win = Math.round(betAmt * 2);
+            onWalletDelta(win, `${game.title} Win`);
+            casinoAudio.win();
+            setStatusMsg({
+              type: 'ok',
+              text: `${dFinal > 21 ? `Dealer Busts (${dFinal})!` : `You win ${pTotal} vs ${dFinal}!`} Won KSh ${win.toLocaleString()}`,
+            });
+          } else if (pTotal === dFinal) {
+            onWalletDelta(betAmt, `${game.title} Push`);
+            setStatusMsg({
+              type: 'info',
+              text: `Push (${pTotal} vs ${dFinal}) · KSh ${betAmt.toLocaleString()} returned.`,
+            });
+          } else {
+            casinoAudio.lose();
+            setStatusMsg({
+              type: 'info',
+              text: `Dealer wins ${dFinal} vs ${pTotal}. Deal next hand.`,
+            });
+          }
+        }, 350);
+        timersRef.current.push(t);
+      }
+    };
+
+    stepDealer();
+  };
+
+  const handleHit = () => {
+    if (bjPhase !== 'player') return;
+    casinoAudio.cardFlip();
+    const nextHand = [...playerHand, drawCard()];
+    setPlayerHand(nextHand);
+    const { total } = calcBlackjackTotal(nextHand);
+    if (total > 21) {
+      setHideHoleCard(false);
+      setBjPhase('settled');
+      casinoAudio.lose();
+      setStatusMsg({ type: 'info', text: `Bust (${total})! House takes this hand.` });
+    } else if (total === 21) {
+      runDealerTurn(nextHand, dealerHand, activeBet);
+    }
+  };
+
+  const handleStand = () => {
+    if (bjPhase !== 'player') return;
+    runDealerTurn(playerHand, dealerHand, activeBet);
+  };
+
+  const handleDouble = () => {
+    if (bjPhase !== 'player' || playerHand.length !== 2) return;
+    if (balance < activeBet) {
+      setStatusMsg({
+        type: 'err',
+        text: `Need KSh ${activeBet.toLocaleString()} more to Double Down.`,
+      });
+      return;
+    }
+    const ok = onWalletDelta(-activeBet, `${game.title} Double Down`);
+    if (!ok) return;
+
+    const doubledBet = activeBet * 2;
+    setActiveBet(doubledBet);
+    casinoAudio.cardFlip();
+    const nextHand = [...playerHand, drawCard()];
+    setPlayerHand(nextHand);
+    const { total } = calcBlackjackTotal(nextHand);
+    if (total > 21) {
+      setHideHoleCard(false);
+      setBjPhase('settled');
+      casinoAudio.lose();
+      setStatusMsg({ type: 'info', text: `Double Down Bust (${total})!` });
+    } else {
+      runDealerTurn(nextHand, dealerHand, doubledBet);
+    }
+  };
+
+  // Baccarat & Dragon Tiger round
+  const dealBaccaratOrDT = async () => {
+    if (baccDealing || dealLockRef.current) return;
+    if (isPaused) {
+      setStatusMsg({ type: 'err', text: `${game.title} is temporarily paused by Admin.` });
+      return;
+    }
+    if (!isLoggedIn) {
+      setStatusMsg({ type: 'err', text: `Sign in and deposit via M-Pesa to play ${game.title}.` });
+      onLogin();
+      return;
+    }
+    if (balance < stake || balance <= 0) {
+      setStatusMsg({
+        type: 'err',
+        text: `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
+      });
+      return;
+    }
+
+    dealLockRef.current = true;
+    const serverRes = await requestCasinoOutcome(game.id, { stake, pick: baccPick });
+    dealLockRef.current = false;
+    if (!serverRes.ok) {
+      setStatusMsg({ type: 'err', text: serverRes.error || `${game.title} cannot deal right now.` });
+      return;
+    }
+
+    const ok = onWalletDelta(-stake, `${game.title} Wager`);
+    if (!ok) return;
+
+    const serverWinner: 'player' | 'dealer' | 'tie' =
+      serverRes.outcome?.winner === 'player' || serverRes.outcome?.winner === 'tie'
+        ? serverRes.outcome.winner
+        : 'dealer';
+    // Desired winner side relative to player's pick (Admin 'player' = user wins, 'dealer' = house wins, 'tie' = draw)
+    const desiredSide: 'sideA' | 'sideB' | 'tie' =
+      serverWinner === 'tie'
+        ? 'tie'
+        : serverWinner === 'player'
+        ? baccPick === 'tie'
+          ? 'tie'
+          : baccPick
+        : baccPick === 'sideA'
+        ? 'sideB'
+        : 'sideA';
+
+    clearTimers();
+    setBaccDealing(true);
+    setSideAHand([]);
+    setSideBHand([]);
+    setStatusMsg(null);
+
+    if (isDragonTiger) {
+      let dRank = 8;
+      let tRank = 8;
+      if (desiredSide === 'sideA') {
+        dRank = 7 + Math.floor(Math.random() * 7);
+        tRank = 1 + Math.floor(Math.random() * (dRank - 1));
+      } else if (desiredSide === 'sideB') {
+        tRank = 7 + Math.floor(Math.random() * 7);
+        dRank = 1 + Math.floor(Math.random() * (tRank - 1));
+      } else {
+        dRank = 2 + Math.floor(Math.random() * 11);
+        tRank = dRank;
+      }
+      const dCard = makeCardForValue(dRank, 'dt');
+      const tCard = makeCardForValue(tRank, 'dt');
+      setSideAHand([dCard]);
+      casinoAudio.cardFlip();
+
+      const tid = window.setTimeout(() => {
+        setSideBHand([tCard]);
+        casinoAudio.cardFlip();
+        setBaccDealing(false);
+
+        const winner: 'sideA' | 'sideB' | 'tie' =
+          dCard.dtValue > tCard.dtValue
+            ? 'sideA'
+            : tCard.dtValue > dCard.dtValue
+            ? 'sideB'
+            : 'tie';
+
+        if (winner === baccPick) {
+          const mult = winner === 'tie' ? 12 : 2;
+          const win = Math.round(stake * mult);
+          onWalletDelta(win, `${game.title} Win`);
+          casinoAudio.win(winner === 'tie');
+          setStatusMsg({
+            type: 'ok',
+            text: `${winner === 'sideA' ? 'DRAGON' : winner === 'sideB' ? 'TIGER' : 'TIE'} wins! Paid KSh ${win.toLocaleString()}`,
+          });
+        } else if (winner === 'tie' && baccPick !== 'tie') {
+          const refund = Math.round(stake * 0.5);
+          onWalletDelta(refund, `${game.title} Tie Half Return`);
+          setStatusMsg({
+            type: 'info',
+            text: `Tie (${dCard.rank} vs ${tCard.rank}) · 50% stake returned (KSh ${refund}).`,
+          });
+        } else {
+          casinoAudio.lose();
+          setStatusMsg({
+            type: 'info',
+            text: `${winner === 'sideA' ? 'Dragon' : 'Tiger'} won (${dCard.rank} vs ${tCard.rank}).`,
+          });
+        }
+      }, 550);
+      timersRef.current.push(tid);
+      return;
+    }
+
+    // Authentic Baccarat deal aligned to server-resolved side outcome
+    let p: Card[] = [drawCard(), drawCard()];
+    let b: Card[] = [drawCard(), drawCard()];
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const candP = [drawCard(), drawCard()];
+      const candB = [drawCard(), drawCard()];
+      const ps = calcBaccaratScore(candP);
+      const bs = calcBaccaratScore(candB);
+      const w = ps > bs ? 'sideA' : bs > ps ? 'sideB' : 'tie';
+      if (w === desiredSide && (ps >= 8 || bs >= 8 || attempt > 25)) {
+        p = candP;
+        b = candB;
+        break;
+      }
+      if (w === desiredSide) {
+        p = candP;
+        b = candB;
+      }
+    }
+    setSideAHand([p[0]]);
+    casinoAudio.cardFlip();
+
+    const t1 = window.setTimeout(() => {
+      setSideBHand([b[0]]);
+      casinoAudio.cardFlip();
+    }, 260);
+    const t2 = window.setTimeout(() => {
+      setSideAHand([...p]);
+      casinoAudio.cardFlip();
+    }, 520);
+    const t3 = window.setTimeout(() => {
+      setSideBHand([...b]);
+      casinoAudio.cardFlip();
+
+      let pScore = calcBaccaratScore(p);
+      let bScore = calcBaccaratScore(b);
+      const finalP = [...p];
+      const finalB = [...b];
+
+      if (pScore < 8 && bScore < 8) {
+        let pThird: Card | null = null;
+        if (pScore <= 5) {
+          pThird = drawCard();
+          finalP.push(pThird);
+        }
+        if (!pThird) {
+          if (bScore <= 5) finalB.push(drawCard());
+        } else {
+          const tv = pThird.baccValue;
+          if (
+            bScore <= 2 ||
+            (bScore === 3 && tv !== 8) ||
+            (bScore === 4 && tv >= 2 && tv <= 7) ||
+            (bScore === 5 && tv >= 4 && tv <= 7) ||
+            (bScore === 6 && (tv === 6 || tv === 7))
+          ) {
+            finalB.push(drawCard());
+          }
+        }
+      }
+
+      const finish = () => {
+        setSideAHand(finalP);
+        setSideBHand(finalB);
+        setBaccDealing(false);
+        pScore = calcBaccaratScore(finalP);
+        bScore = calcBaccaratScore(finalB);
+
+        const winner: 'sideA' | 'sideB' | 'tie' =
+          pScore > bScore ? 'sideA' : bScore > pScore ? 'sideB' : 'tie';
+
+        if (winner === baccPick) {
+          const mult = winner === 'tie' ? 9 : winner === 'sideB' ? 1.95 : 2;
+          const win = Math.round(stake * mult);
+          onWalletDelta(win, `${game.title} Win`);
+          casinoAudio.win(winner === 'tie');
+          setStatusMsg({
+            type: 'ok',
+            text: `${winner === 'sideA' ? 'Player' : winner === 'sideB' ? 'Banker' : 'Tie'} (${pScore}-${bScore}) · Won KSh ${win.toLocaleString()}!`,
+          });
+        } else if (winner === 'tie' && baccPick !== 'tie') {
+          onWalletDelta(stake, `${game.title} Tie Push`);
+          setStatusMsg({ type: 'info', text: `Tie ${pScore}-${bScore} · Stake KSh ${stake} returned.` });
+        } else {
+          casinoAudio.lose();
+          setStatusMsg({
+            type: 'info',
+            text: `${winner === 'sideA' ? 'Player' : 'Banker'} won ${pScore}-${bScore}.`,
+          });
+        }
+      };
+
+      if (finalP.length > 2 || finalB.length > 2) {
+        const t4 = window.setTimeout(() => {
+          casinoAudio.cardFlip();
+          finish();
+        }, 420);
+        timersRef.current.push(t4);
+      } else {
+        finish();
+      }
+    }, 780);
+    timersRef.current.push(t1, t2, t3);
+  };
+
+  const toggleMute = () => {
+    const next = !muted;
+    setCasinoMuted(next);
+    setMuted(next);
+  };
+
+  return (
+    <div className="rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-[#0F5132] via-[#0B2E20] to-[#081512] p-4 sm:p-6 shadow-2xl flex flex-col gap-5">
+      {/* Table Top Bar */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2.5">
+          <Layers className="w-5 h-5 text-amber-300" />
+          <div>
+            <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
+            <div className="text-[11px] text-emerald-100/80 mt-1">
+              {isBlackjack
+                ? 'Blackjack pays 3:2 · Dealer stands on all 17s · Instant KES settlement'
+                : isDragonTiger
+                ? 'Dragon vs Tiger 1:1 · Tie 11:1 · High card wins (K high, A low)'
+                : 'Player 1:1 · Banker 0.95:1 · Tie 8:1 · Classic 9-point rules'}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={toggleMute}
+          aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
+          className="p-2 rounded-lg bg-black/35 border border-white/15 text-white cursor-pointer"
+        >
+          {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+        </button>
+      </div>
+
+      {/* Felt Play Surface */}
+      {isBlackjack ? (
+        <div className="rounded-xl border border-amber-400/25 bg-[#0A3A25]/90 p-5 sm:p-7 flex flex-col items-center gap-6">
+          {/* Dealer Zone */}
+          <div className="flex flex-col items-center gap-2">
+            <div className="text-xs font-bold uppercase tracking-wider text-emerald-200">
+              Dealer {dealerHand.length > 0 ? `· ${dealerEval.total}` : ''}
+            </div>
+            <div className="flex items-center justify-center gap-2.5 min-h-[112px]">
+              {dealerHand.length === 0 ? (
+                <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-dashed border-emerald-400/30 flex items-center justify-center text-xs text-emerald-200/50">
+                  Dealer
+                </div>
+              ) : (
+                dealerHand.map((card, i) => (
+                  <PlayingCardView key={i} card={card} faceDown={i === 1 && hideHoleCard} />
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Center Table Plaque */}
+          <div className="px-4 py-1 rounded-full border border-amber-400/30 bg-black/25 text-[11px] font-bold tracking-widest text-amber-200 uppercase">
+            BLACKJACK PAYS 3 TO 2 · KES VIP TABLE
+          </div>
+
+          {/* Player Zone */}
+          <div className="flex flex-col items-center gap-2">
+            <div className="flex items-center justify-center gap-2.5 min-h-[112px]">
+              {playerHand.length === 0 ? (
+                <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-dashed border-emerald-400/30 flex items-center justify-center text-xs text-emerald-200/50">
+                  Your Hand
+                </div>
+              ) : (
+                playerHand.map((card, i) => <PlayingCardView key={i} card={card} />)
+              )}
+            </div>
+            <div className="text-xs font-bold uppercase tracking-wider text-white">
+              Your Hand{' '}
+              {playerHand.length > 0
+                ? `· ${playerEval.total}${playerEval.soft ? ' (Soft)' : ''}`
+                : ''}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-amber-400/25 bg-[#0A3A25]/90 p-5 sm:p-7 flex flex-col gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-center">
+            <div className="flex flex-col items-center gap-2">
+              <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                {isDragonTiger ? 'DRAGON' : 'PLAYER'}{' '}
+                {sideAHand.length > 0
+                  ? `· ${isDragonTiger ? sideAHand[0].rank : calcBaccaratScore(sideAHand)}`
+                  : ''}
+              </div>
+              <div className="flex items-center justify-center gap-2 min-h-[112px]">
+                {sideAHand.length === 0 ? (
+                  <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-dashed border-sky-400/30 flex items-center justify-center text-xs text-sky-200/50">
+                    {isDragonTiger ? 'Dragon' : 'Player'}
+                  </div>
+                ) : (
+                  sideAHand.map((c, i) => <PlayingCardView key={i} card={c} />)
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col items-center gap-2">
+              <div className="text-xs font-bold uppercase tracking-wider text-rose-300">
+                {isDragonTiger ? 'TIGER' : 'BANKER'}{' '}
+                {sideBHand.length > 0
+                  ? `· ${isDragonTiger ? sideBHand[0].rank : calcBaccaratScore(sideBHand)}`
+                  : ''}
+              </div>
+              <div className="flex items-center justify-center gap-2 min-h-[112px]">
+                {sideBHand.length === 0 ? (
+                  <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-dashed border-rose-400/30 flex items-center justify-center text-xs text-rose-200/50">
+                    {isDragonTiger ? 'Tiger' : 'Banker'}
+                  </div>
+                ) : (
+                  sideBHand.map((c, i) => <PlayingCardView key={i} card={c} />)
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 max-w-lg mx-auto w-full">
+            {(
+              [
+                {
+                  id: 'sideA',
+                  label: isDragonTiger ? 'Dragon (1:1)' : 'Player (1:1)',
+                  activeCls: 'bg-sky-600 border-sky-400 text-white',
+                },
+                {
+                  id: 'tie',
+                  label: isDragonTiger ? 'Tie (11:1)' : 'Tie (8:1)',
+                  activeCls: 'bg-emerald-600 border-emerald-400 text-white',
+                },
+                {
+                  id: 'sideB',
+                  label: isDragonTiger ? 'Tiger (1:1)' : 'Banker (0.95:1)',
+                  activeCls: 'bg-rose-600 border-rose-400 text-white',
+                },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={baccDealing}
+                onClick={() => {
+                  casinoAudio.chip();
+                  setBaccPick(opt.id);
+                }}
+                className={`py-2.5 px-2 rounded-xl border text-xs font-bold cursor-pointer disabled:opacity-60 ${
+                  baccPick === opt.id
+                    ? opt.activeCls
+                    : 'bg-black/35 border-white/15 text-slate-200 hover:bg-black/50'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {statusMsg && (
+        <div
+          className={`px-3.5 py-2.5 rounded-lg text-xs font-bold flex flex-wrap items-center gap-2 ${
+            statusMsg.type === 'err'
+              ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
+              : statusMsg.type === 'ok'
+              ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
+              : 'bg-black/35 border border-white/15 text-slate-200'
+          }`}
+        >
+          <span>{statusMsg.text}</span>
+          {statusMsg.type === 'err' && (
+            <button
+              type="button"
+              onClick={onOpenWallet}
+              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+            >
+              Deposit M-Pesa
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Action Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-xs text-emerald-100 font-semibold mr-1">Bet (KES):</span>
+          {[50, 100, 250, 500, 1000].map((amt) => (
+            <button
+              key={amt}
+              type="button"
+              disabled={bjPhase === 'player' || bjPhase === 'dealer' || baccDealing}
+              onClick={() => {
+                casinoAudio.chip();
+                setStake(amt);
+              }}
+              className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-50 ${
+                stake === amt
+                  ? 'bg-amber-400 border-amber-300 text-slate-950'
+                  : 'bg-black/35 border-white/15 text-white'
+              }`}
+            >
+              {amt}
+            </button>
+          ))}
+        </div>
+
+        {isBlackjack ? (
+          bjPhase === 'player' ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleHit}
+                className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-black cursor-pointer"
+              >
+                HIT
+              </button>
+              <button
+                type="button"
+                onClick={handleStand}
+                className="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-sm font-black cursor-pointer"
+              >
+                STAND
+              </button>
+              {playerHand.length === 2 && (
+                <button
+                  type="button"
+                  onClick={handleDouble}
+                  className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-sm font-black cursor-pointer"
+                >
+                  DOUBLE (2x)
+                </button>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={bjPhase === 'dealer' || isPaused}
+              onClick={() => void startBlackjackDeal()}
+              className="px-7 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
+            >
+              {bjPhase === 'settled' ? (
+                <>
+                  <RotateCcw className="w-4 h-4" />
+                  New Hand · KSh {stake}
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4 fill-current" />
+                  Deal Hand · KSh {stake}
+                </>
+              )}
+            </button>
+          )
+        ) : (
+          <button
+            type="button"
+            disabled={baccDealing || isPaused}
+            onClick={() => void dealBaccaratOrDT()}
+            className="px-7 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
+          >
+            <Play className="w-4 h-4 fill-current" />
+            {baccDealing ? 'Dealing...' : `Deal · KSh ${stake}`}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};

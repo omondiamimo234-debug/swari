@@ -1,0 +1,387 @@
+// Server-authoritative synchronized Crash Game engine with smooth 60fps local interpolation
+// Predictions remain hidden on the server (crashPoint === null until phase === 'crashed').
+
+import {
+  fetchPublicCrashState,
+  getCachedPublicCasinoConfig,
+  isGamePausedInConfig,
+  ServerPublicCrashState,
+  verifyCrashedRoundServer,
+} from './casinoControlClient';
+
+export type CrashRoundPhase = 'waiting' | 'flying' | 'crashed';
+
+export interface CrashRoundSnapshot {
+  gameId: string;
+  roundKey: string; // unique across UTC day + round index, e.g. "aviator:20799:142"
+  roundIndex: number;
+  phase: CrashRoundPhase;
+  countdown: number; // integer seconds left when waiting
+  waitProgress: number; // 0..1 during waiting
+  multiplier: number; // 1.00 when waiting, e^(0.14*t) when flying, crashPoint when crashed
+  crashPoint: number | null; // null while waiting/flying from server so predictions never leak
+  history: number[]; // last 14 crashed multipliers (most recent first)
+  elapsedFlightSec: number;
+  paused?: boolean;
+  source?: 'server' | 'fallback';
+}
+
+const WAIT_MS = 2500;
+const CRASH_HOLD_MS = 2400;
+const GROWTH_RATE = 0.14;
+const DAY_MS = 86_400_000;
+
+const GAME_PHASE_SHIFTS: Record<string, number> = {
+  aviator: 0,
+  jetx: 2350,
+  spaceman: 4900,
+  'avionix-1': 7150,
+  jetx3: 9800,
+  aviatrix: 12100,
+  pepeta: 14650,
+  bazooka: 17200,
+  footballx: 19400,
+  balloon: 21950,
+  helicopterx: 24300,
+  cricketx: 26850,
+  aviarush: 29100,
+  aero: 31600,
+};
+
+let serverClockOffsetMs = 0;
+let syncStarted = false;
+
+interface CachedCrashEntry {
+  state: ServerPublicCrashState;
+  receivedPerfMs: number;
+}
+
+const serverCrashCache = new Map<string, CachedCrashEntry>();
+const inFlightCrashPolls = new Map<string, Promise<ServerPublicCrashState | null>>();
+const lastCrashPollMs = new Map<string, number>();
+const verifiedRoundCache = new Map<string, number | 'pending' | 'unknown'>();
+const MIN_CRASH_POLL_INTERVAL_MS = 1200;
+
+export async function pollServerCrashState(
+  gameId: string,
+  force = false
+): Promise<ServerPublicCrashState | null> {
+  if (!gameId || typeof window === 'undefined') return null;
+  if (typeof document !== 'undefined' && document.hidden && !force) {
+    return serverCrashCache.get(gameId)?.state ?? null;
+  }
+  const existing = inFlightCrashPolls.get(gameId);
+  if (existing) return existing;
+
+  const now = Date.now();
+  const prevPoll = lastCrashPollMs.get(gameId) || 0;
+  if (!force && now - prevPoll < MIN_CRASH_POLL_INTERVAL_MS) {
+    return serverCrashCache.get(gameId)?.state ?? null;
+  }
+  lastCrashPollMs.set(gameId, now);
+
+  const p = (async () => {
+    try {
+      const t0 = Date.now();
+      const state = await fetchPublicCrashState(gameId);
+      const t1 = Date.now();
+      if (state) {
+        serverClockOffsetMs = state.serverTime + (t1 - t0) / 2 - t1;
+        serverCrashCache.set(gameId, {
+          state,
+          receivedPerfMs: typeof performance !== 'undefined' ? performance.now() : t1,
+        });
+        if (state.phase === 'crashed' && typeof state.crashPoint === 'number') {
+          verifiedRoundCache.set(state.roundKey, state.crashPoint);
+        }
+        return state;
+      }
+    } catch {
+      // Ignore transient poll failures
+    } finally {
+      inFlightCrashPolls.delete(gameId);
+    }
+    return null;
+  })();
+
+  inFlightCrashPolls.set(gameId, p);
+  return p;
+}
+
+export function syncServerClock(): void {
+  if (syncStarted || typeof window === 'undefined') return;
+  syncStarted = true;
+
+  const sample = async () => {
+    try {
+      const t0 = Date.now();
+      const res = await fetch('/api/crash/sync', { cache: 'no-store' });
+      if (!res.ok) return;
+      const t1 = Date.now();
+      const { safeParseJson } = await import('./safeFetch');
+      const data = await safeParseJson<{ serverTime?: number }>(res);
+      if (data && typeof data.serverTime === 'number') {
+        const estimatedNow = data.serverTime + (t1 - t0) / 2;
+        serverClockOffsetMs = estimatedNow - t1;
+      }
+    } catch {
+      // Fall back silently to device UTC clock if offline
+    }
+  };
+
+  void sample();
+}
+
+export function getGlobalNowMs(): number {
+  return Date.now() + serverClockOffsetMs;
+}
+
+function hashSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function deterministicFloat(gameId: string, dayIndex: number, roundIndex: number): number {
+  let s = hashSeed(`${gameId}:${dayIndex}:${roundIndex}`);
+  s += 0x6d2b79f5;
+  let t = Math.imul(s ^ (s >>> 15), 1 | s);
+  t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+function sampleDeterministicCrash(gameId: string, dayIndex: number, roundIndex: number): number {
+  const r = deterministicFloat(gameId, dayIndex, roundIndex);
+  const r2 = deterministicFloat(`${gameId}:m`, dayIndex, roundIndex);
+  if (r < 0.09) return Number((1.0 + r2 * 0.07).toFixed(2));
+  if (r < 0.36) return Number((1.08 + r2 * 0.11).toFixed(2));
+  if (r < 0.56) return Number((1.2 + r2 * 0.79).toFixed(2));
+  if (r < 0.84) return Number((2.0 + r2 * 2.1).toFixed(2));
+  if (r < 0.94) return Number((4.1 + r2 * 5.4).toFixed(2));
+  return Number((9.5 + r2 * 20.5).toFixed(2));
+}
+
+interface DayRoundEntry {
+  roundIndex: number;
+  startOffsetMs: number;
+  endOffsetMs: number;
+  flightMs: number;
+  crashPoint: number;
+}
+
+const dayTableCache = new Map<string, DayRoundEntry[]>();
+
+function getDayTable(gameId: string, dayIndex: number): DayRoundEntry[] {
+  const key = `${gameId}:${dayIndex}`;
+  const cached = dayTableCache.get(key);
+  if (cached) return cached;
+
+  if (dayTableCache.size > 48) {
+    dayTableCache.clear();
+  }
+
+  const entries: DayRoundEntry[] = [];
+  let cursor = 0;
+  let idx = 0;
+  while (cursor < DAY_MS + 45_000) {
+    const crashPoint = sampleDeterministicCrash(gameId, dayIndex, idx);
+    const flightMs = Math.max(250, Math.round((Math.log(crashPoint) / GROWTH_RATE) * 1000));
+    const totalMs = WAIT_MS + flightMs + CRASH_HOLD_MS;
+    entries.push({
+      roundIndex: idx,
+      startOffsetMs: cursor,
+      endOffsetMs: cursor + totalMs,
+      flightMs,
+      crashPoint,
+    });
+    cursor += totalMs;
+    idx += 1;
+  }
+
+  dayTableCache.set(key, entries);
+  return entries;
+}
+
+function getGameShift(gameId: string): number {
+  if (gameId in GAME_PHASE_SHIFTS) return GAME_PHASE_SHIFTS[gameId];
+  return (hashSeed(gameId) % 28) * 1000;
+}
+
+export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs()): CrashRoundSnapshot {
+  const cached = serverCrashCache.get(gameId);
+  const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const publicPaused = isGamePausedInConfig(getCachedPublicCasinoConfig(), gameId);
+
+  if (cached && nowPerf - cached.receivedPerfMs < 4000) {
+    const st = cached.state;
+    const dtSec = Math.max(0, (nowPerf - cached.receivedPerfMs) / 1000);
+    const paused = Boolean(st.paused || publicPaused);
+
+    if (st.phase === 'waiting') {
+      const waitProgress = Math.min(0.99, st.waitProgress + dtSec / (WAIT_MS / 1000));
+      const countdown = Math.max(1, Math.ceil((1 - waitProgress) * (WAIT_MS / 1000)));
+      return {
+        gameId,
+        roundKey: st.roundKey,
+        roundIndex: st.roundIndex,
+        phase: 'waiting',
+        countdown,
+        waitProgress,
+        multiplier: 1.0,
+        crashPoint: null,
+        history: st.history,
+        elapsedFlightSec: 0,
+        paused,
+        source: 'server',
+      };
+    }
+
+    if (st.phase === 'flying') {
+      const elapsedFlightSec = st.elapsedFlightSec + dtSec;
+      const multiplier = Number(Math.pow(Math.E, GROWTH_RATE * elapsedFlightSec).toFixed(2));
+      return {
+        gameId,
+        roundKey: st.roundKey,
+        roundIndex: st.roundIndex,
+        phase: 'flying',
+        countdown: 0,
+        waitProgress: 1,
+        multiplier,
+        crashPoint: null,
+        history: st.history,
+        elapsedFlightSec,
+        paused,
+        source: 'server',
+      };
+    }
+
+    return {
+      gameId,
+      roundKey: st.roundKey,
+      roundIndex: st.roundIndex,
+      phase: 'crashed',
+      countdown: 0,
+      waitProgress: 1,
+      multiplier: st.crashPoint ?? st.multiplier,
+      crashPoint: st.crashPoint ?? st.multiplier,
+      history: st.history,
+      elapsedFlightSec: st.elapsedFlightSec,
+      paused,
+      source: 'server',
+    };
+  }
+
+  const shiftedNow = rawNowMs + getGameShift(gameId);
+  const dayIndex = Math.floor(shiftedNow / DAY_MS);
+  const offsetInDay = shiftedNow - dayIndex * DAY_MS;
+  const table = getDayTable(gameId, dayIndex);
+
+  let lo = 0;
+  let hi = table.length - 1;
+  let matched = table[0];
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const item = table[mid];
+    if (offsetInDay < item.startOffsetMs) {
+      hi = mid - 1;
+    } else if (offsetInDay >= item.endOffsetMs) {
+      lo = mid + 1;
+    } else {
+      matched = item;
+      break;
+    }
+  }
+
+  const localMs = Math.max(0, offsetInDay - matched.startOffsetMs);
+  let phase: CrashRoundPhase = 'waiting';
+  let countdown = 0;
+  let waitProgress = 0;
+  let multiplier = 1.0;
+  let elapsedFlightSec = 0;
+
+  if (localMs < WAIT_MS) {
+    phase = 'waiting';
+    countdown = Math.max(1, Math.ceil((WAIT_MS - localMs) / 1000));
+    waitProgress = localMs / WAIT_MS;
+    multiplier = 1.0;
+  } else if (localMs < WAIT_MS + matched.flightMs) {
+    phase = 'flying';
+    elapsedFlightSec = (localMs - WAIT_MS) / 1000;
+    multiplier = Math.min(
+      matched.crashPoint,
+      Number(Math.pow(Math.E, GROWTH_RATE * elapsedFlightSec).toFixed(2))
+    );
+  } else {
+    phase = 'crashed';
+    elapsedFlightSec = matched.flightMs / 1000;
+    multiplier = matched.crashPoint;
+  }
+
+  const history: number[] = [];
+  if (phase === 'crashed') {
+    history.push(matched.crashPoint);
+  }
+  for (let back = 1; history.length < 14; back += 1) {
+    const prevIdx = matched.roundIndex - back;
+    if (prevIdx >= 0) {
+      history.push(table[prevIdx].crashPoint);
+    } else {
+      history.push(sampleDeterministicCrash(gameId, dayIndex - 1, 5200 + prevIdx));
+    }
+  }
+
+  return {
+    gameId,
+    roundKey: `${gameId}:${dayIndex}:${matched.roundIndex}`,
+    roundIndex: matched.roundIndex,
+    phase,
+    countdown,
+    waitProgress,
+    multiplier,
+    crashPoint: phase === 'crashed' ? matched.crashPoint : null,
+    history,
+    elapsedFlightSec,
+    paused: publicPaused,
+    source: 'fallback',
+  };
+}
+
+export function getRoundCrashPointStatus(
+  roundKey: string
+): { status: 'resolved' | 'pending' | 'unknown'; crashPoint: number | null } {
+  const cached = verifiedRoundCache.get(roundKey);
+  if (typeof cached === 'number') {
+    return { status: 'resolved', crashPoint: cached };
+  }
+  if (cached === 'unknown') {
+    return { status: 'unknown', crashPoint: null };
+  }
+  if (cached !== 'pending' && typeof window !== 'undefined') {
+    verifiedRoundCache.set(roundKey, 'pending');
+    void verifyCrashedRoundServer(roundKey).then((cp) => {
+      if (typeof cp === 'number') {
+        verifiedRoundCache.set(roundKey, cp);
+      } else {
+        verifiedRoundCache.set(roundKey, 'unknown');
+      }
+    });
+  }
+  return { status: 'pending', crashPoint: null };
+}
+
+export function getRoundCrashPointByKey(roundKey: string): number | null {
+  const cached = verifiedRoundCache.get(roundKey);
+  if (typeof cached === 'number') return cached;
+  const parts = String(roundKey || '').split(':');
+  if (parts.length !== 3) return null;
+  const [gameId, dayStr, roundStr] = parts;
+  const dayIndex = Number(dayStr);
+  const roundIndex = Number(roundStr);
+  if (!gameId || !Number.isInteger(dayIndex) || !Number.isInteger(roundIndex) || roundIndex < 0) {
+    return null;
+  }
+  return sampleDeterministicCrash(gameId, dayIndex, roundIndex);
+}

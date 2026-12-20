@@ -9332,347 +9332,126 @@ async function startServer() {
     return { status: 'pending', resultDesc };
   }
 
-  // SasaPay asynchronous transaction result callback / IPN (verifies rawBody HMAC-SHA512 / SHA256 + fail-closed status-query fallback)
+  // SasaPay callback/IPN: treat notifications as hints only. Finalize only after
+  // an independent server-to-server status query confirms the exact amount and receipt.
   const handleSasaPayNotification = async (req: express.Request, res: express.Response) => {
-    const trustedSasaPayIps = new Set([
-      '47.129.43.141', '13.229.247.179', '13.215.155.141', '13.214.60.231',
-      '54.169.74.198', '18.142.226.87', '47.129.243.116', '13.250.110.3',
-      '155.12.30.40', '155.12.30.58',
-    ]);
-    const remoteIp = String(req.ip || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     const sasaCfg = getGatewayRuntimeConfig('sasapay');
+    const remoteIp = String(req.ip || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     const sigHeader = String(req.headers['x-sasapay-signature'] || req.headers['x-webhook-signature'] || '').trim();
     const rawPayload =
       (req as express.Request & { rawBody?: Buffer }).rawBody ||
       Buffer.from(JSON.stringify(req.body || {}));
-    const signingSecret = sasaCfg.webhookSecret || sasaCfg.secretKey;
-    const hmac512Valid =
-      signingSecret && sigHeader
-        ? safeHexCompare(sigHeader, crypto.createHmac('sha512', signingSecret).update(rawPayload).digest('hex'))
-        : false;
-    const hmac256Valid =
-      signingSecret && sigHeader
-        ? safeHexCompare(sigHeader, crypto.createHmac('sha256', signingSecret).update(rawPayload).digest('hex'))
-        : false;
-    const hmacValid = hmac512Valid || hmac256Valid;
 
-    if (sasaCfg.webhookSecret && sigHeader && !hmacValid) {
-      recordPaymentCallbackLog({
-        provider: 'sasapay',
-        reference: '',
-        sourceIp: remoteIp,
-        hmacValid: false,
-        outcome: 'rejected',
-        statusCode: 401,
-        note: 'Invalid X-SasaPay-Signature HMAC header.',
-      });
-      res.status(401).json({ ok: false, error: 'Invalid SasaPay HMAC signature.' });
-      return;
-    }
-
-    const rawBodyObj = (req.body || {}) as Record<string, unknown>;
-    const nestedData =
-      rawBodyObj.data && typeof rawBodyObj.data === 'object'
-        ? (rawBodyObj.data as Record<string, unknown>)
-        : {};
-    // Merge only non-empty top-level keys so blank/null fields never overwrite valid nested data.* fields
-    const body: Record<string, unknown> = { ...nestedData };
-    for (const [k, v] of Object.entries(rawBodyObj)) {
-      if (k !== 'data' && v !== undefined && v !== null && v !== '') {
-        body[k] = v;
-      }
-    }
-
-    const candidates = [
-      body.MerchantRequestID,
-      body.MerchantTransactionReference,
-      body.OriginatorConversationID,
-      body.CheckoutRequestID,
-      body.ConversationID,
-      body.InvoiceNumber,
-      body.BillRefNumber,
-      body.AccountReference,
-      nestedData.MerchantRequestID,
-      nestedData.CheckoutRequestID,
-      nestedData.AccountReference,
-    ]
-      .map((v) => String(v || '').trim())
-      .filter(Boolean);
-    const primaryRef = candidates[0] || '';
-    const entry = candidates.map((key) => paymentLedger.get(key)).find(Boolean);
-
-    const trustedSource = trustedSasaPayIps.has(remoteIp) || hmacValid;
-    if (!trustedSource) {
-      // Fail-closed: if the callback arrives behind a proxy or from a new SasaPay IP without HMAC,
-      // verify the transaction directly with SasaPay's status-query API before crediting anything.
-      if (!entry || entry.provider !== 'sasapay' || entry.status !== 'pending' || !sasaCfg.apiKey || !sasaCfg.secretKey) {
+    // Only validate a signature when a dedicated webhook secret was explicitly configured.
+    // Never substitute the OAuth Client Secret: SasaPay does not document that as a webhook key.
+    if (sasaCfg.webhookSecret) {
+      const expected256 = crypto.createHmac('sha256', sasaCfg.webhookSecret).update(rawPayload).digest('hex');
+      const expected512 = crypto.createHmac('sha512', sasaCfg.webhookSecret).update(rawPayload).digest('hex');
+      if (!sigHeader || (!safeHexCompare(sigHeader, expected256) && !safeHexCompare(sigHeader, expected512))) {
         recordPaymentCallbackLog({
-          provider: 'sasapay',
-          reference: primaryRef,
-          sourceIp: remoteIp,
-          hmacValid,
-          outcome: 'rejected',
-          statusCode: 401,
-          note: entry ? `Untrusted source for ${entry.status} tx` : 'Untrusted source & unknown reference',
+          provider: 'sasapay', reference: '', sourceIp: remoteIp, hmacValid: false,
+          outcome: 'rejected', statusCode: 401, note: 'Dedicated SasaPay webhook signature missing or invalid.',
         });
-        res.status(401).json({ ok: false, error: 'Untrusted SasaPay callback source.' });
+        res.status(401).json({ ok: false, error: 'Invalid or missing SasaPay webhook signature.' });
         return;
       }
-      try {
-        const verified = await querySasaPayTransactionStatus(
-          sasaCfg,
-          entry.providerRef || entry.reference,
-          entry.merchantCode || sasaCfg.paybillCode || sasaCfg.tillCode || sasaCfg.merchantCode
-        );
-        if (verified.status === 'completed') {
-          if (
-            verified.amount !== undefined &&
-            Number.isFinite(verified.amount) &&
-            Math.abs(verified.amount - entry.amount) >= 0.01
-          ) {
-            entry.status = 'failed';
-            entry.resultDesc = 'SasaPay callback amount did not match the requested amount.';
-            recordPaymentCallbackLog({
-              provider: 'sasapay',
-              reference: entry.reference,
-              sourceIp: remoteIp,
-              hmacValid,
-              outcome: 'failed',
-              statusCode: 200,
-              amount: verified.amount,
-              note: 'Status-query amount mismatch.',
-            });
-          } else {
-            entry.status = 'completed';
-            entry.receiptNumber = verified.receiptNumber || entry.receiptNumber || entry.providerRef || entry.reference;
-            entry.resultDesc = verified.resultDesc || 'SasaPay confirmed the transaction.';
-            recordPaymentCallbackLog({
-              provider: 'sasapay',
-              reference: entry.reference,
-              sourceIp: remoteIp,
-              hmacValid,
-              outcome: 'completed',
-              statusCode: 200,
-              amount: verified.amount ?? entry.amount,
-              note: `Verified via status-query API (${entry.receiptNumber}).`,
-            });
-          }
-          entry.updatedAt = Date.now();
-          finalizePaymentLedgerEntry(entry);
-          res.json({ ok: true, received: true, verifiedViaApi: true });
-          return;
-        }
-        if (verified.status === 'failed') {
-          entry.status = 'failed';
-          entry.resultDesc = verified.resultDesc || 'SasaPay transaction failed.';
-          entry.updatedAt = Date.now();
-          finalizePaymentLedgerEntry(entry);
-          recordPaymentCallbackLog({
-            provider: 'sasapay',
-            reference: entry.reference,
-            sourceIp: remoteIp,
-            hmacValid,
-            outcome: 'failed',
-            statusCode: 200,
-            note: entry.resultDesc,
-          });
-          res.json({ ok: true, received: true, verifiedViaApi: true });
-          return;
-        }
-      } catch {
-        // Fall through to 401 so we never credit unverified requests
-      }
-      recordPaymentCallbackLog({
-        provider: 'sasapay',
-        reference: entry.reference,
-        sourceIp: remoteIp,
-        hmacValid,
-        outcome: 'rejected',
-        statusCode: 401,
-        note: 'Unverified callback source; API status-query did not finalize.',
-      });
-      res.status(401).json({ ok: false, error: 'Untrusted SasaPay callback source.' });
-      return;
     }
 
-    const allowedMerchantCodes = new Set(
-      [sasaCfg.merchantCode, sasaCfg.paybillCode, sasaCfg.tillCode]
-        .map((c) => String(c || '').trim())
-        .filter(Boolean)
-    );
+    const root = (req.body || {}) as Record<string, unknown>;
+    const nested = root.data && typeof root.data === 'object'
+      ? root.data as Record<string, unknown> : {};
+    const body: Record<string, unknown> = { ...nested, ...root };
+    const candidates = [
+      body.MerchantRequestID, body.MerchantTransactionReference, body.OriginatorConversationID,
+      body.CheckoutRequestID, body.ConversationID, body.InvoiceNumber, body.BillRefNumber,
+      body.AccountReference, body.PaymentReference, body.TransactionReference, body.Reference,
+      body.AccountNumber, body.MerchantReference, body.ThirdPartyTransID,
+      nested.MerchantRequestID, nested.CheckoutRequestID, nested.AccountReference,
+      nested.PaymentReference, nested.TransactionReference, nested.Reference,
+    ].map(v => String(v ?? '').trim()).filter(Boolean);
+    const primaryRef = candidates[0] || '';
+    const entry = candidates.map(key => paymentLedger.get(key)).find(Boolean);
+
     if (!entry || entry.provider !== 'sasapay') {
       recordPaymentCallbackLog({
-        provider: 'sasapay',
-        reference: primaryRef,
-        sourceIp: remoteIp,
-        hmacValid,
-        outcome: 'unknown',
-        statusCode: 404,
-        note: 'Callback reference not found in ledger.',
+        provider: 'sasapay', reference: primaryRef, sourceIp: remoteIp, hmacValid: Boolean(sasaCfg.webhookSecret),
+        outcome: 'unknown', statusCode: 404, note: 'Callback reference not found in SwariBet payment ledger.',
       });
       res.status(404).json({ ok: false, error: 'Payment reference not found.' });
       return;
     }
     if (entry.status !== 'pending') {
       recordPaymentCallbackLog({
-        provider: 'sasapay',
-        reference: entry.reference,
-        sourceIp: remoteIp,
-        hmacValid,
-        outcome: 'duplicate',
-        statusCode: 200,
-        note: `Duplicate ignored; already ${entry.status}.`,
-      });
-      recordFinancialAudit({
-        event: 'callback_duplicate_ignored',
-        reference: entry.reference,
-        uid: entry.uid,
-        channel: entry.channel,
-        amount: entry.amount,
-        currency: entry.currency || 'KES',
-        status: entry.status,
-        note: `Duplicate callback ignored from ${remoteIp}; status already ${entry.status}.`,
+        provider: 'sasapay', reference: entry.reference, sourceIp: remoteIp, hmacValid: Boolean(sasaCfg.webhookSecret),
+        outcome: 'duplicate', statusCode: 200, note: `Duplicate ignored; already ${entry.status}.`,
       });
       res.json({ ok: true, received: true, duplicate: true });
       return;
     }
-    const resultCode = String(body.ResultCode ?? body.ResponseCode ?? '').trim();
-    const statusText = String(body.TransactionStatus ?? body.Status ?? body.status ?? '')
-      .trim()
-      .toLowerCase();
-    const isDeposit = entry.type === 'deposit';
-    const amount = parsePaymentAmount(
-      body.TransAmount ?? body.TransactionAmount ?? body.NetAmount ?? body.Amount
-    );
-    const amountMatches = Number.isFinite(amount) && Math.abs(amount - entry.amount) < 0.01;
-    const merchantCode = String(body.MerchantCode || body.BusinessShortCode || '').trim();
-    const merchantMatches =
-      !merchantCode ||
-      (entry.merchantCode ? merchantCode === entry.merchantCode : true) ||
-      allowedMerchantCodes.size === 0 ||
-      allowedMerchantCodes.has(merchantCode);
-    const isIpn =
-      !resultCode &&
-      Boolean(body.TransID || body.ThirdPartyTransID || body.TransactionCode || body.SasaPayTransactionCode) &&
-      String(body.TransactionType || 'C2B').toUpperCase().includes('C2B');
-    const paidFlag = body.Paid;
-    const paidExplicitlyTrue = paidFlag === true || String(paidFlag ?? '').toLowerCase() === 'true';
-    const paidExplicitlyFalse =
-      paidFlag === false || String(paidFlag ?? '').toLowerCase() === 'false';
-    const completedStatusWords = new Set(['success', 'successful', 'completed', 'paid', 'settled']);
-    const failedStatusWords = new Set([
-      'failed',
-      'fail',
-      'cancelled',
-      'canceled',
-      'expired',
-      'rejected',
-      'reversed',
-      'timeout',
-      'timed_out',
-    ]);
-    const succeeded =
-      (resultCode === '0' || isIpn || completedStatusWords.has(statusText) || paidExplicitlyTrue) &&
-      amountMatches &&
-      merchantMatches &&
-      !failedStatusWords.has(statusText) &&
-      (isIpn || !isDeposit || !paidExplicitlyFalse);
-    if (succeeded) {
-      entry.status = 'completed';
-      entry.receiptNumber =
-        String(
-          body.MpesaReceiptNumber ||
-            body.MPesaReceiptNumber ||
-            body.TransactionCode ||
-            body.SasaPayTransactionCode ||
-            body.TransID ||
-            ''
-        ) || undefined;
-      entry.resultDesc = 'SasaPay confirmed the transaction.';
+    if (!sasaCfg.apiKey || !sasaCfg.secretKey) {
       recordPaymentCallbackLog({
-        provider: 'sasapay',
-        reference: entry.reference,
-        sourceIp: remoteIp,
-        hmacValid,
-        outcome: 'completed',
-        statusCode: 200,
-        amount,
-        note: `Confirmed receipt ${entry.receiptNumber || entry.providerRef || entry.reference}.`,
+        provider: 'sasapay', reference: entry.reference, sourceIp: remoteIp, hmacValid: false,
+        outcome: 'pending', statusCode: 200, note: 'Callback received; API credentials are not configured for independent verification.',
       });
-    } else if (
-      (resultCode && resultCode !== '0') ||
-      failedStatusWords.has(statusText) ||
-      paidExplicitlyFalse ||
-      !merchantMatches
-    ) {
-      entry.status = 'failed';
-      entry.resultDesc = !merchantMatches
-        ? 'SasaPay merchant code did not match.'
-        : String(body.ResultDesc || body.ResponseDescription || 'SasaPay transaction failed or was cancelled.');
-      recordPaymentCallbackLog({
-        provider: 'sasapay',
-        reference: entry.reference,
-        sourceIp: remoteIp,
-        hmacValid,
-        outcome: 'failed',
-        statusCode: 200,
-        amount: Number.isFinite(amount) ? amount : undefined,
-        note: entry.resultDesc,
-      });
-    } else if (!amountMatches) {
-      entry.status = 'failed';
-      entry.resultDesc = 'SasaPay callback amount did not match the requested amount.';
-      recordPaymentCallbackLog({
-        provider: 'sasapay',
-        reference: entry.reference,
-        sourceIp: remoteIp,
-        hmacValid,
-        outcome: 'failed',
-        statusCode: 200,
-        amount: Number.isFinite(amount) ? amount : undefined,
-        note: `Expected ${entry.amount}, received ${Number.isFinite(amount) ? amount : 'invalid'}.`,
-      });
-    } else {
-      recordPaymentCallbackLog({
-        provider: 'sasapay',
-        reference: entry.reference,
-        sourceIp: remoteIp,
-        hmacValid,
-        outcome: 'pending',
-        statusCode: 200,
-        note: `Non-final callback received (code=${resultCode || 'none'}, status=${statusText || 'none'}).`,
-      });
+      res.json({ ok: true, received: true, status: 'pending' });
+      return;
     }
-    entry.updatedAt = Date.now();
-    finalizePaymentLedgerEntry(entry);
-    if (entry.status === 'completed') {
-      recordFinancialAudit({
-        event: entry.type === 'deposit' ? 'deposit_completed' : 'withdraw_completed',
-        reference: entry.reference,
-        uid: entry.uid,
-        channel: entry.channel,
-        networkCode: entry.networkCode,
-        amount: entry.amount,
-        fee: entry.fee,
-        currency: entry.currency || 'KES',
-        status: 'completed',
-        note: entry.resultDesc,
-      });
-    } else if (entry.status === 'failed') {
-      recordFinancialAudit({
-        event: entry.type === 'deposit' ? 'deposit_failed' : 'withdraw_failed_reversed',
-        reference: entry.reference,
-        uid: entry.uid,
-        channel: entry.channel,
-        networkCode: entry.networkCode,
-        amount: entry.amount,
-        fee: entry.fee,
-        currency: entry.currency || 'KES',
-        status: 'failed',
-        note: entry.resultDesc,
-      });
+
+    try {
+      const verified = await querySasaPayTransactionStatus(
+        sasaCfg,
+        entry.providerRef || entry.reference,
+        entry.merchantCode || sasaCfg.paybillCode || sasaCfg.tillCode || sasaCfg.merchantCode
+      );
+      if (verified.status === 'completed') {
+        const amountMatches =
+          verified.amount !== undefined &&
+          Number.isFinite(verified.amount) &&
+          Math.abs(verified.amount - entry.amount) < 0.01;
+        const receipt = String(verified.receiptNumber || '').trim();
+        if (!amountMatches || !receipt) {
+          recordPaymentCallbackLog({
+            provider: 'sasapay', reference: entry.reference, sourceIp: remoteIp, hmacValid: false,
+            outcome: 'pending', statusCode: 200, amount: verified.amount,
+            note: 'Status query indicated success but amount or transaction receipt was missing/mismatched; no wallet credit issued.',
+          });
+          res.json({ ok: true, received: true, status: 'pending', verified: false });
+          return;
+        }
+        entry.status = 'completed';
+        entry.receiptNumber = receipt;
+        entry.resultDesc = verified.resultDesc || 'SasaPay payment confirmed by server-to-server status query.';
+        entry.updatedAt = Date.now();
+        finalizePaymentLedgerEntry(entry);
+        recordPaymentCallbackLog({
+          provider: 'sasapay', reference: entry.reference, sourceIp: remoteIp, hmacValid: false,
+          outcome: 'completed', statusCode: 200, amount: verified.amount,
+          note: `Independently verified receipt ${receipt}; wallet ledger finalized.`,
+        });
+        res.json({ ok: true, received: true, status: 'completed', verified: true });
+        return;
+      }
+      if (verified.status === 'failed') {
+        entry.status = 'failed';
+        entry.resultDesc = verified.resultDesc || 'SasaPay transaction failed or was cancelled.';
+        entry.updatedAt = Date.now();
+        finalizePaymentLedgerEntry(entry);
+        recordPaymentCallbackLog({
+          provider: 'sasapay', reference: entry.reference, sourceIp: remoteIp, hmacValid: false,
+          outcome: 'failed', statusCode: 200, note: entry.resultDesc,
+        });
+        res.json({ ok: true, received: true, status: 'failed', verified: true });
+        return;
+      }
+    } catch {
+      // Provider callback is only a notification; transient query errors leave the payment pending.
     }
-    res.json({ ok: true, received: true });
+
+    recordPaymentCallbackLog({
+      provider: 'sasapay', reference: entry.reference, sourceIp: remoteIp, hmacValid: false,
+      outcome: 'pending', statusCode: 200, note: 'Callback acknowledged; SasaPay status query has not confirmed a final result.',
+    });
+    res.json({ ok: true, received: true, status: 'pending' });
   };
   app.get('/api/sasapay/callback', (_req, res) => {
     res.json({ ok: true, endpoint: 'sasapay-callback', status: 'ready' });

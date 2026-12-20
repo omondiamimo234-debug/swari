@@ -175,6 +175,23 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
         }
       }
     }
+    // If a dynamic module fails to fetch due to a server restart or updated bundle hash,
+    // reload cleanly once (guarded to avoid loops).
+    try {
+      const msg = String((lastError as Error)?.message || lastError || '');
+      const isChunkFetchErr =
+        /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(
+          msg
+        );
+      const lastReloadAt = Number(window.sessionStorage.getItem('swari_chunk_reload_at') || '0');
+      if (isChunkFetchErr && Date.now() - lastReloadAt > 15000) {
+        window.sessionStorage.setItem('swari_chunk_reload_at', String(Date.now()));
+        window.location.reload();
+        return await new Promise<{ default: T }>(() => {});
+      }
+    } catch {
+      // Ignore storage access errors
+    }
     throw lastError;
   });
 }

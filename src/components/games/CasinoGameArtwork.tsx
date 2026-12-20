@@ -9,12 +9,21 @@ function resolveGameCover(game: CasinoGame, customImageUrl?: string): string {
   return ASSETS.coverAviator;
 }
 
+function staggerDelaySec(id: string): number {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) {
+    hash = (hash * 31 + id.charCodeAt(i)) | 0;
+  }
+  return -(Math.abs(hash) % 16);
+}
+
 export const CasinoGameArtwork: React.FC<{ game: CasinoGame; customImageUrl?: string }> = ({
   game,
   customImageUrl,
 }) => {
   const [imgError, setImgError] = useState(false);
   const coverSrc = resolveGameCover(game, customImageUrl);
+  const delaySec = staggerDelaySec(game.id);
 
   return (
     <div
@@ -30,7 +39,8 @@ export const CasinoGameArtwork: React.FC<{ game: CasinoGame; customImageUrl?: st
           loading="lazy"
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+          style={{ animationDelay: `${delaySec}s` }}
+          className="w-full h-full object-cover animate-cinema-kenburns transition-transform duration-500 group-hover:scale-110"
         />
       ) : (
         <div className="w-full h-full flex items-center justify-center p-4 text-center">
@@ -39,7 +49,19 @@ export const CasinoGameArtwork: React.FC<{ game: CasinoGame; customImageUrl?: st
       )}
       <div
         aria-hidden="true"
-        className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent"
+        style={{ animationDelay: `${(delaySec % 6) - 1}s` }}
+        className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/15 to-transparent animate-cinema-sheen"
+      />
+      <div
+        aria-hidden="true"
+        style={{
+          background: `radial-gradient(circle at 50% 0%, ${game.accentColor}30, transparent 60%)`,
+        }}
+        className="pointer-events-none absolute inset-0"
+      />
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 bg-gradient-to-t from-black/88 via-black/15 to-transparent"
       />
       <div className="absolute bottom-2 left-2.5 right-2.5 flex items-end justify-between gap-2">
         <span className="truncate text-xs font-extrabold text-white drop-shadow">

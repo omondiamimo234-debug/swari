@@ -8,6 +8,7 @@ import { readActiveGameState, writeActiveGameState } from '../../utils/walletPer
 interface CardTableArenaProps {
   game: CasinoGame;
   userId?: string | null;
+  customImageUrl?: string;
   balance: number;
   isLoggedIn: boolean;
   isPaused?: boolean;
@@ -66,16 +67,16 @@ function calcBaccaratScore(hand: Card[]): number {
 const PlayingCardView: React.FC<{ card?: Card; faceDown?: boolean }> = ({ card, faceDown }) => {
   if (faceDown || !card) {
     return (
-      <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-emerald-400/50 bg-gradient-to-br from-emerald-900 to-slate-900 shadow-lg flex items-center justify-center">
-        <div className="w-10 h-16 rounded-lg border border-emerald-400/30 bg-emerald-950/60 flex items-center justify-center">
-          <Shield className="w-5 h-5 text-emerald-400/70" />
+      <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-amber-300/45 bg-gradient-to-br from-emerald-900 via-slate-900 to-emerald-950 shadow-[0_12px_24px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.2)] flex items-center justify-center animate-card-3d-deal">
+        <div className="w-10 h-16 rounded-lg border border-amber-300/30 bg-emerald-950/70 flex items-center justify-center">
+          <Shield className="w-5 h-5 text-amber-300/80" />
         </div>
       </div>
     );
   }
   const isRed = card.suit === '♥' || card.suit === '♦';
   return (
-    <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border border-slate-300 bg-white shadow-xl p-1.5 sm:p-2 flex flex-col justify-between select-none animate-card-deal">
+    <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border border-slate-200 bg-gradient-to-br from-white via-slate-50 to-slate-200 shadow-[0_14px_26px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,1)] p-1.5 sm:p-2 flex flex-col justify-between select-none animate-card-3d-deal">
       <div
         className={`text-xs sm:text-sm font-black leading-none flex items-center gap-0.5 ${
           isRed ? 'text-rose-600' : 'text-slate-900'
@@ -114,6 +115,7 @@ interface PersistedBlackjackState {
 export const CardTableArena: React.FC<CardTableArenaProps> = ({
   game,
   userId = null,
+  customImageUrl,
   balance,
   isLoggedIn,
   isPaused = false,
@@ -122,6 +124,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
   onOpenWallet,
   onLogin,
 }) => {
+  const stageBg = (customImageUrl || '').trim() || game.imageUrl;
   const isBlackjack = game.engine === 'blackjack';
   const isDragonTiger = game.themeKey === 'dragontiger';
 
@@ -688,7 +691,26 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
   };
 
   return (
-    <div className="rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-[#0F5132] via-[#0B2E20] to-[#081512] p-4 sm:p-6 shadow-2xl flex flex-col gap-5">
+    <div className="relative overflow-hidden rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#0F5132] via-[#0B2E20] to-[#081512] p-4 sm:p-6 shadow-2xl">
+      {/* Living Casino Studio Backdrop */}
+      {stageBg && (
+        <img
+          src={stageBg}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover opacity-35 pointer-events-none animate-cinema-kenburns"
+        />
+      )}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 pointer-events-none bg-gradient-to-br from-[#062417]/88 via-[#071F15]/78 to-[#06100D]/92"
+      />
+      <div
+        aria-hidden="true"
+        className="absolute inset-y-0 -left-1/3 w-1/2 pointer-events-none bg-gradient-to-r from-transparent via-amber-200/10 to-transparent animate-cinema-sheen"
+      />
+
+      <div className="relative z-10 flex flex-col gap-5">
       {/* Table Top Bar */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
@@ -716,7 +738,13 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
 
       {/* Felt Play Surface */}
       {isBlackjack ? (
-        <div className="rounded-xl border border-amber-400/25 bg-[#0A3A25]/90 p-5 sm:p-7 flex flex-col items-center gap-6">
+        <div
+          style={{
+            background:
+              'radial-gradient(ellipse at 50% 25%, rgba(16,120,76,0.58) 0%, rgba(8,52,33,0.92) 70%, rgba(5,26,18,0.96) 100%)',
+          }}
+          className="rounded-2xl border-2 border-amber-400/35 p-5 sm:p-7 flex flex-col items-center gap-6 shadow-[inset_0_0_45px_rgba(0,0,0,0.65),0_14px_30px_rgba(0,0,0,0.45)]"
+        >
           {/* Dealer Zone */}
           <div className="flex flex-col items-center gap-2">
             <div className="text-xs font-bold uppercase tracking-wider text-emerald-200">
@@ -760,7 +788,13 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
           </div>
         </div>
       ) : (
-        <div className="rounded-xl border border-amber-400/25 bg-[#0A3A25]/90 p-5 sm:p-7 flex flex-col gap-6">
+        <div
+          style={{
+            background:
+              'radial-gradient(ellipse at 50% 25%, rgba(16,120,76,0.58) 0%, rgba(8,52,33,0.92) 70%, rgba(5,26,18,0.96) 100%)',
+          }}
+          className="rounded-2xl border-2 border-amber-400/35 p-5 sm:p-7 flex flex-col gap-6 shadow-[inset_0_0_45px_rgba(0,0,0,0.65),0_14px_30px_rgba(0,0,0,0.45)]"
+        >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-center">
             <div className="flex flex-col items-center gap-2">
               <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
@@ -945,6 +979,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
             {baccDealing ? 'Dealing...' : `Deal · KSh ${stake}`}
           </button>
         )}
+      </div>
       </div>
     </div>
   );

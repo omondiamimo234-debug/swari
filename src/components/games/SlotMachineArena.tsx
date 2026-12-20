@@ -788,7 +788,17 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
           src={backdropCover}
           alt=""
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover opacity-30 pointer-events-none"
+          className={`absolute inset-0 w-full h-full object-cover opacity-40 pointer-events-none ${
+            isSpinning ? 'animate-cinema-flight' : 'animate-cinema-kenburns'
+          }`}
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none bg-gradient-to-b from-black/55 via-black/35 to-black/75"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-y-0 -left-1/3 w-1/2 pointer-events-none bg-gradient-to-r from-transparent via-white/10 to-transparent animate-cinema-sheen"
         />
         <div className="relative z-10">
         {/* Top Stage Bar */}
@@ -854,8 +864,16 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
           </div>
         )}
 
-        {/* 5x3 Animated Reel Window */}
-        <div className="relative rounded-xl bg-[#070B12]/90 border-2 border-white/15 p-2.5 sm:p-4 shadow-inner overflow-hidden">
+        {/* 5x3 Animated 3D Drum Reel Window */}
+        <div className="relative rounded-xl bg-[#060A12]/92 border-2 border-amber-300/25 p-2.5 sm:p-4 shadow-[inset_0_16px_30px_rgba(0,0,0,0.85),inset_0_-16px_30px_rgba(0,0,0,0.85),0_14px_35px_rgba(0,0,0,0.55)] overflow-hidden">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-5 z-10 bg-gradient-to-b from-black/75 to-transparent"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-5 z-10 bg-gradient-to-t from-black/75 to-transparent"
+          />
           {lastWin >= stake * 4 && !isSpinning && (
             <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20 px-4 py-1 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 font-black text-xs tracking-wider shadow-xl animate-win-pop">
               {lastWin >= stake * 15 ? 'MEGA WIN!' : 'BIG WIN!'} · KSh {lastWin.toLocaleString()}

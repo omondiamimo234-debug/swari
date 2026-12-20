@@ -20,6 +20,7 @@ interface PersistedPickBoxState {
 interface VirtualMatchArenaProps {
   game: CasinoGame;
   userId?: string | null;
+  customImageUrl?: string;
   balance: number;
   isLoggedIn: boolean;
   isPaused?: boolean;
@@ -39,6 +40,7 @@ const MATCHUPS = [
 export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
   game,
   userId = null,
+  customImageUrl,
   balance,
   isLoggedIn,
   isPaused = false,
@@ -47,6 +49,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
   onOpenWallet,
   onLogin,
 }) => {
+  const stageBg = (customImageUrl || '').trim() || game.imageUrl;
   const isPickABox = game.themeKey === 'pickabox';
   const savedBox = isPickABox
     ? readActiveGameState<PersistedPickBoxState>(userId, game.id)
@@ -445,7 +448,24 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
   const currentFixture = MATCHUPS[fixtureIdx];
 
   return (
-    <div className="rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-[#0B2A1E] via-[#0B111B] to-[#0F172A] p-4 sm:p-6 shadow-2xl flex flex-col gap-5">
+    <div className="relative overflow-hidden rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#0B2A1E] via-[#0B111B] to-[#0F172A] p-4 sm:p-6 shadow-2xl">
+      {/* Living Animated Stadium / Vault Studio Backdrop */}
+      {stageBg && (
+        <img
+          src={stageBg}
+          alt=""
+          referrerPolicy="no-referrer"
+          className={`absolute inset-0 w-full h-full object-cover opacity-35 pointer-events-none ${
+            matchRunning ? 'animate-cinema-flight' : 'animate-cinema-kenburns'
+          }`}
+        />
+      )}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 pointer-events-none bg-gradient-to-br from-[#071A12]/88 via-[#0A111D]/80 to-[#08101C]/92"
+      />
+
+      <div className="relative z-10 flex flex-col gap-5">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
           {isPickABox ? (
@@ -481,24 +501,30 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
                   type="button"
                   disabled={!boxPlaying}
                   onClick={() => openBox(i)}
-                  className={`aspect-square rounded-2xl border-2 flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                  className={`relative overflow-hidden aspect-square rounded-2xl border-2 flex flex-col items-center justify-center gap-1 transition-all duration-200 cursor-pointer shadow-[inset_0_2px_0_rgba(255,255,255,0.22),0_10px_22px_rgba(0,0,0,0.5)] ${
                     isMine
                       ? mult > 0
-                        ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 scale-105'
-                        : 'bg-rose-500/20 border-rose-400 text-rose-200'
+                        ? 'bg-gradient-to-b from-emerald-500/40 to-emerald-950/90 border-emerald-400 text-emerald-200 scale-105 shadow-emerald-500/35 animate-win-pop'
+                        : 'bg-gradient-to-b from-rose-500/30 to-rose-950/90 border-rose-400 text-rose-200'
                       : revealed
-                      ? 'bg-slate-900/70 border-slate-700 text-slate-400 opacity-75'
+                      ? 'bg-slate-900/75 border-slate-700 text-slate-400 opacity-75'
                       : boxPlaying
-                      ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400 text-amber-300 animate-pulse'
-                      : 'bg-slate-900 border-slate-800 text-slate-500'
+                      ? 'bg-gradient-to-b from-amber-400/25 via-amber-700/30 to-slate-950 hover:from-amber-400/40 border-amber-400 text-amber-200 hover:-translate-y-1 shadow-amber-500/25'
+                      : 'bg-gradient-to-b from-slate-800/90 to-slate-950 border-slate-700 text-slate-400'
                   }`}
                 >
+                  {boxPlaying && !revealed && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-amber-200/30 to-transparent animate-cinema-sheen"
+                    />
+                  )}
                   {revealed ? (
-                    <span className="font-mono text-lg sm:text-xl font-black">{mult}x</span>
+                    <span className="font-mono text-lg sm:text-xl font-black drop-shadow">{mult}×</span>
                   ) : (
                     <>
-                      <Gift className="w-7 h-7 sm:w-9 sm:h-9" />
-                      <span className="text-[10px] font-bold">Vault {i + 1}</span>
+                      <Gift className="w-7 h-7 sm:w-9 sm:h-9 drop-shadow-[0_4px_10px_rgba(245,158,11,0.5)]" />
+                      <span className="text-[10px] font-bold tracking-wide">Vault {i + 1}</span>
                     </>
                   )}
                 </button>
@@ -546,20 +572,54 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
               <span className="font-bold">{currentFixture.away}</span>
             </div>
 
-            {/* Pitch SVG Turf */}
-            <div className="relative h-44 rounded-lg border border-emerald-500/40 bg-gradient-to-br from-[#062317] via-[#071A12] to-[#04130D] overflow-hidden">
-              <svg viewBox="0 0 200 100" preserveAspectRatio="none" className="relative w-full h-full">
-                <rect x="4" y="4" width="192" height="92" fill="none" stroke="rgba(16,185,129,0.5)" strokeWidth="1" />
-                <line x1="100" y1="4" x2="100" y2="96" stroke="rgba(16,185,129,0.5)" strokeWidth="1" />
-                <circle cx="100" cy="50" r="16" fill="none" stroke="rgba(16,185,129,0.5)" strokeWidth="1" />
-                <rect x="4" y="28" width="22" height="44" fill="none" stroke="rgba(16,185,129,0.5)" strokeWidth="1" />
-                <rect x="174" y="28" width="22" height="44" fill="none" stroke="rgba(16,185,129,0.5)" strokeWidth="1" />
-              </svg>
+            {/* 3D Broadcast-Tilted Stadium Pitch */}
+            <div className="relative h-52 sm:h-56 rounded-xl border border-emerald-500/40 bg-gradient-to-b from-[#040E0A] via-[#062317] to-[#04130D] overflow-hidden shadow-[inset_0_0_40px_rgba(0,0,0,0.8)]">
+              {/* Animated Stadium Floodlight Cones */}
               <div
-                style={{ left: `${ballPos.x}%`, top: `${ballPos.y}%` }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-white border-2 border-slate-900 shadow-lg transition-all duration-200"
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-6 left-[12%] w-28 h-48 bg-gradient-to-b from-emerald-100/25 via-emerald-300/5 to-transparent blur-md animate-floodlight-sweep"
               />
-              <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px] font-mono text-emerald-200 bg-black/60 px-2.5 py-1 rounded">
+              <div
+                aria-hidden="true"
+                style={{ animationDelay: '-3s' }}
+                className="pointer-events-none absolute -top-6 right-[12%] w-28 h-48 bg-gradient-to-b from-amber-100/25 via-emerald-200/5 to-transparent blur-md animate-floodlight-sweep"
+              />
+
+              {/* 3D Perspective Grass Turf */}
+              <div
+                style={{
+                  transform: 'perspective(760px) rotateX(22deg) scale(0.96)',
+                  transformOrigin: 'center 62%',
+                }}
+                className="relative w-full h-[84%] mt-1"
+              >
+                <div
+                  className="absolute inset-0 rounded-md overflow-hidden border border-emerald-400/50 shadow-[0_14px_28px_rgba(0,0,0,0.75)]"
+                  style={{
+                    backgroundImage:
+                      'repeating-linear-gradient(90deg, rgba(16,185,129,0.22) 0 10%, rgba(6,78,59,0.34) 10% 20%)',
+                  }}
+                >
+                  <svg viewBox="0 0 200 100" preserveAspectRatio="none" className="relative w-full h-full">
+                    <rect x="4" y="4" width="192" height="92" fill="none" stroke="rgba(236,253,245,0.7)" strokeWidth="1.2" />
+                    <line x1="100" y1="4" x2="100" y2="96" stroke="rgba(236,253,245,0.7)" strokeWidth="1.2" />
+                    <circle cx="100" cy="50" r="16" fill="none" stroke="rgba(236,253,245,0.7)" strokeWidth="1.2" />
+                    <circle cx="100" cy="50" r="1.8" fill="#ECFDF5" />
+                    <rect x="4" y="26" width="24" height="48" fill="none" stroke="rgba(236,253,245,0.7)" strokeWidth="1.2" />
+                    <rect x="172" y="26" width="24" height="48" fill="none" stroke="rgba(236,253,245,0.7)" strokeWidth="1.2" />
+                  </svg>
+                  {/* Ball ground shadow + glowing 3D soccer ball */}
+                  <div
+                    style={{ left: `${ballPos.x}%`, top: `${ballPos.y}%` }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 transition-all duration-200"
+                  >
+                    <div className="absolute -inset-2 rounded-full bg-emerald-300/35 blur-sm" />
+                    <div className="relative w-4 h-4 rounded-full bg-gradient-to-br from-white via-slate-100 to-slate-400 border border-slate-900 shadow-[0_6px_10px_rgba(0,0,0,0.8)]" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px] font-mono text-emerald-200 bg-black/75 border border-emerald-500/25 px-2.5 py-1 rounded">
                 <span className="truncate">{commentary}</span>
                 <span className="inline-flex items-center gap-1 shrink-0 ml-2 text-amber-300 font-bold">
                   <Timer className="w-3 h-3" /> {minute}&apos;
@@ -646,6 +706,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
           )}
         </div>
       )}
+      </div>
     </div>
   );
 };

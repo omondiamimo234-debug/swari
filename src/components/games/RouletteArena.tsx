@@ -4,6 +4,7 @@ import { CasinoGame } from '../../types/sportsbook';
 import { casinoAudio, isCasinoMuted, setCasinoMuted } from '../../utils/casinoAudio';
 import { requestCasinoOutcome } from '../../utils/casinoControlClient';
 import { readActiveGameState, writeActiveGameState } from '../../utils/walletPersistence';
+import { RouletteWheel3D } from './three/RouletteWheel3D';
 
 interface PersistedRouletteSpin {
   bets: Record<string, number>;
@@ -16,6 +17,7 @@ interface PersistedRouletteSpin {
 interface RouletteArenaProps {
   game: CasinoGame;
   userId?: string | null;
+  customImageUrl?: string;
   balance: number;
   isLoggedIn: boolean;
   isPaused?: boolean;
@@ -62,6 +64,7 @@ const CHIP_VALUES = [20, 50, 100, 500, 1000];
 export const RouletteArena: React.FC<RouletteArenaProps> = ({
   game,
   userId = null,
+  customImageUrl,
   balance,
   isLoggedIn,
   isPaused = false,
@@ -71,6 +74,7 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
   onLogin,
 }) => {
   const isLightning = game.themeKey === 'lightning';
+  const stageBg = (customImageUrl || '').trim() || game.imageUrl;
 
   const [selectedChip, setSelectedChip] = useState<number>(50);
   const [bets, setBets] = useState<Record<string, number>>({});
@@ -373,7 +377,22 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
   };
 
   return (
-    <div className="rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-[#0B291E] via-[#0A1914] to-[#080F17] p-4 sm:p-6 shadow-2xl flex flex-col gap-5">
+    <div className="relative overflow-hidden rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-[#0B291E] via-[#0A1914] to-[#080F17] p-4 sm:p-6 shadow-2xl flex flex-col gap-5">
+      {stageBg && (
+        <>
+          <img
+            src={stageBg}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 w-full h-full object-cover opacity-25 animate-cinema-kenburns pointer-events-none"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-br from-[#081A14]/88 via-[#071310]/82 to-[#060B12]/90 pointer-events-none"
+          />
+        </>
+      )}
+      <div className="relative z-10 flex flex-col gap-5">
       {/* Header Strip */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
@@ -421,82 +440,21 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
 
       {/* Wheel + Betting Table */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-center">
-        {/* Animated SVG European Roulette Wheel */}
+        {/* Real 3D Three.js European / Lightning Roulette Wheel */}
         <div className="xl:col-span-5 flex flex-col items-center justify-center gap-3">
-          <div className="relative w-64 h-64 sm:w-72 sm:h-72">
-            <svg viewBox="-150 -150 300 300" className="w-full h-full drop-shadow-2xl">
-              {/* Outer Mahogany Rim */}
-              <circle r="146" fill="#451A03" stroke="#D97706" strokeWidth="3" />
-              <circle r="132" fill="#0F172A" stroke="#92400E" strokeWidth="2" />
-
-              {/* Rotating Wheel Pockets */}
-              <g transform={`rotate(${wheelAngle})`}>
-                {WHEEL_ORDER.map((num, idx) => {
-                  const slice = 360 / WHEEL_ORDER.length;
-                  const a1 = ((idx - 0.5) * slice - 90) * (Math.PI / 180);
-                  const a2 = ((idx + 0.5) * slice - 90) * (Math.PI / 180);
-                  const rOuter = 114;
-                  const rInner = 64;
-                  const x1 = Math.cos(a1) * rOuter;
-                  const y1 = Math.sin(a1) * rOuter;
-                  const x2 = Math.cos(a2) * rOuter;
-                  const y2 = Math.sin(a2) * rOuter;
-                  const x3 = Math.cos(a2) * rInner;
-                  const y3 = Math.sin(a2) * rInner;
-                  const x4 = Math.cos(a1) * rInner;
-                  const y4 = Math.sin(a1) * rInner;
-                  const col = getNumberColor(num);
-                  const fill =
-                    col === 'green' ? '#059669' : col === 'red' ? '#DC2626' : '#111827';
-                  const textAngle = idx * slice;
-
-                  return (
-                    <g key={num}>
-                      <path
-                        d={`M ${x1} ${y1} A ${rOuter} ${rOuter} 0 0 1 ${x2} ${y2} L ${x3} ${y3} A ${rInner} ${rInner} 0 0 0 ${x4} ${y4} Z`}
-                        fill={fill}
-                        stroke="#F59E0B"
-                        strokeWidth="0.6"
-                      />
-                      <text
-                        x="0"
-                        y="-99"
-                        textAnchor="middle"
-                        dominantBaseline="middle"
-                        fill="#FFFFFF"
-                        fontSize="7.5"
-                        fontWeight="bold"
-                        transform={`rotate(${textAngle})`}
-                      >
-                        {num}
-                      </text>
-                    </g>
-                  );
-                })}
-                {/* Inner Turret */}
-                <circle r="64" fill="#1E293B" stroke="#F59E0B" strokeWidth="2" />
-                <circle r="20" fill="#D97706" />
-                <line x1="-45" y1="0" x2="45" y2="0" stroke="#FBBF24" strokeWidth="3" />
-                <line x1="0" y1="-45" x2="0" y2="45" stroke="#FBBF24" strokeWidth="3" />
-              </g>
-
-              {/* Orbiting Ivory Ball */}
-              <g transform={`rotate(${ballAngle})`}>
-                <circle
-                  cx="0"
-                  cy={-ballRadius}
-                  r="6"
-                  fill="#FFFFFF"
-                  stroke="#CBD5E1"
-                  strokeWidth="1"
-                />
-              </g>
-            </svg>
+          <div className="relative w-full max-w-[340px]">
+            <RouletteWheel3D
+              wheelAngle={wheelAngle}
+              ballAngle={ballAngle}
+              ballRadius={ballRadius}
+              spinning={spinning}
+              isLightning={isLightning}
+            />
 
             {winningNumber !== null && !spinning && (
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <div className="absolute top-2 right-2 flex items-center justify-center pointer-events-none">
                 <div
-                  className={`w-16 h-16 rounded-full border-2 border-amber-300 shadow-xl flex flex-col items-center justify-center ${
+                  className={`w-14 h-14 rounded-full border-2 border-amber-300 shadow-xl flex flex-col items-center justify-center animate-win-pop ${
                     getNumberColor(winningNumber) === 'green'
                       ? 'bg-emerald-600'
                       : getNumberColor(winningNumber) === 'red'
@@ -504,10 +462,10 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
                       : 'bg-slate-900'
                   }`}
                 >
-                  <span className="font-mono text-xl font-black text-white leading-none">
+                  <span className="font-mono text-lg font-black text-white leading-none">
                     {winningNumber}
                   </span>
-                  <span className="text-[9px] font-bold uppercase text-white/90">
+                  <span className="text-[8px] font-bold uppercase text-white/90">
                     {getNumberColor(winningNumber)}
                   </span>
                 </div>
@@ -729,6 +687,7 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
             </div>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

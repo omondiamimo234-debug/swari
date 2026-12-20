@@ -131,6 +131,7 @@ export const CasinoGamePlayView: React.FC<CasinoGamePlayViewProps> = ({
         <RouletteArena
           game={game}
           userId={userId}
+          customImageUrl={customImageUrl}
           balance={balance}
           isLoggedIn={isLoggedIn}
           isPaused={isPausedByAdmin}
@@ -145,6 +146,7 @@ export const CasinoGamePlayView: React.FC<CasinoGamePlayViewProps> = ({
         <CardTableArena
           game={game}
           userId={userId}
+          customImageUrl={customImageUrl}
           balance={balance}
           isLoggedIn={isLoggedIn}
           isPaused={isPausedByAdmin}
@@ -162,6 +164,7 @@ export const CasinoGamePlayView: React.FC<CasinoGamePlayViewProps> = ({
         <InstantGamesArena
           game={game}
           userId={userId}
+          customImageUrl={customImageUrl}
           balance={balance}
           isLoggedIn={isLoggedIn}
           isPaused={isPausedByAdmin}
@@ -176,6 +179,7 @@ export const CasinoGamePlayView: React.FC<CasinoGamePlayViewProps> = ({
         <VirtualMatchArena
           game={game}
           userId={userId}
+          customImageUrl={customImageUrl}
           balance={balance}
           isLoggedIn={isLoggedIn}
           isPaused={isPausedByAdmin}

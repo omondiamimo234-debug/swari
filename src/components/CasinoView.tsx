@@ -139,7 +139,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                 src={heroBgUrl}
                 alt="SwariBet Native Casino"
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover object-center opacity-90"
+                className="absolute inset-0 w-full h-full object-cover object-center opacity-90 animate-cinema-kenburns"
               />
             )}
             <div
@@ -198,7 +198,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
         {['aviator', 'jetx', 'spaceman', 'sweet-bonanza', 'gates-olympus', 'swari-roulette']
           .map((id) => CASINO_GAMES.find((g) => g.id === id))
           .filter((g): g is CasinoGame => Boolean(g))
-          .map((fg) => (
+          .map((fg, idx) => (
             <button
               key={fg.id}
               type="button"
@@ -209,11 +209,17 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                 src={(casinoGameImages?.[fg.id] || '').trim() || fg.imageUrl}
                 alt={fg.title}
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                style={{ animationDelay: `${-(idx * 3)}s` }}
+                className="w-full h-full object-cover animate-cinema-kenburns transition-transform duration-500 group-hover:scale-110"
               />
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent"
+                style={{ animationDelay: `${-(idx * 1.1)}s` }}
+                className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/15 to-transparent animate-cinema-sheen"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent"
               />
               <div className="absolute inset-x-2.5 bottom-2 flex items-end justify-between gap-1">
                 <div className="min-w-0">

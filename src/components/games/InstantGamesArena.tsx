@@ -14,6 +14,7 @@ import { CasinoGame } from '../../types/sportsbook';
 import { casinoAudio, isCasinoMuted, setCasinoMuted } from '../../utils/casinoAudio';
 import { requestCasinoOutcome } from '../../utils/casinoControlClient';
 import { readActiveGameState, writeActiveGameState } from '../../utils/walletPersistence';
+import { InstantHero3D } from './three/InstantHero3D';
 
 interface PersistedMinesState {
   stake: number;
@@ -27,6 +28,7 @@ interface PersistedMinesState {
 interface InstantGamesArenaProps {
   game: CasinoGame;
   userId?: string | null;
+  customImageUrl?: string;
   balance: number;
   isLoggedIn: boolean;
   isPaused?: boolean;
@@ -91,6 +93,7 @@ const WHEEL_SEGMENTS = [
 export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
   game,
   userId = null,
+  customImageUrl,
   balance,
   isLoggedIn,
   isPaused = false,
@@ -99,6 +102,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
   onOpenWallet,
   onLogin,
 }) => {
+  const stageBg = (customImageUrl || '').trim() || game.imageUrl;
   const savedMines =
     game.engine === 'mines'
       ? readActiveGameState<PersistedMinesState>(userId, game.id)
@@ -674,7 +678,29 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
   };
 
   return (
-    <div className="rounded-2xl border border-slate-700/70 bg-gradient-to-br from-[#0F172A] via-[#0B111B] to-[#111827] p-4 sm:p-6 shadow-2xl flex flex-col gap-5">
+    <div className="relative overflow-hidden rounded-2xl border border-slate-700/70 bg-gradient-to-br from-[#0F172A] via-[#0B111B] to-[#111827] p-4 sm:p-6 shadow-2xl">
+      {/* Living Animated Casino Stage Backdrop */}
+      {stageBg && (
+        <img
+          src={stageBg}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover opacity-30 pointer-events-none animate-cinema-kenburns"
+        />
+      )}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 pointer-events-none bg-gradient-to-br from-[#070B14]/90 via-[#0B111B]/80 to-[#090E1A]/92"
+      />
+      <div
+        aria-hidden="true"
+        style={{
+          background: `radial-gradient(circle at 70% 25%, ${game.accentColor}26, transparent 62%)`,
+        }}
+        className="absolute inset-0 pointer-events-none"
+      />
+
+      <div className="relative z-10 flex flex-col gap-5">
       {/* Header */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
@@ -780,7 +806,15 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
             )}
           </div>
 
-          <div className="lg:col-span-7 flex flex-col items-center">
+          <div className="lg:col-span-7 flex flex-col items-center gap-3">
+            <div className="w-full max-w-md rounded-xl border border-emerald-500/20 bg-[#080E1A]/85 overflow-hidden">
+              <InstantHero3D
+                mode="mines"
+                active={minesActive}
+                accentColor={game.accentColor}
+                heightClass="h-28 sm:h-32"
+              />
+            </div>
             <div className="grid grid-cols-5 gap-2 sm:gap-2.5 w-full max-w-md">
               {Array.from({ length: 25 }, (_, i) => {
                 const isRevealed = revealedTiles.has(i);
@@ -792,22 +826,26 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     type="button"
                     disabled={!minesActive || isRevealed}
                     onClick={() => clickMineTile(i)}
-                    className={`aspect-square rounded-xl border-2 flex items-center justify-center transition-all duration-150 cursor-pointer ${
+                    className={`aspect-square rounded-xl border-2 flex items-center justify-center transition-all duration-150 cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_4px_10px_rgba(0,0,0,0.45)] ${
                       isRevealed && isBomb
-                        ? 'bg-rose-600/30 border-rose-500 text-rose-400 scale-95'
+                        ? 'bg-rose-600/35 border-rose-400 text-rose-300 scale-95 shadow-lg shadow-rose-500/30'
                         : isRevealed
-                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 shadow-lg shadow-emerald-500/20'
+                        ? 'bg-emerald-500/25 border-emerald-400 text-emerald-300 shadow-lg shadow-emerald-500/30'
                         : showAll && isBomb
-                        ? 'bg-rose-950/50 border-rose-500/40 text-rose-400/70'
+                        ? 'bg-rose-950/60 border-rose-500/40 text-rose-400/75'
                         : showAll
-                        ? 'bg-slate-900/60 border-slate-800 text-emerald-400/35'
+                        ? 'bg-slate-900/70 border-slate-800 text-emerald-400/35'
                         : minesActive
-                        ? 'bg-slate-800 hover:bg-slate-700 border-slate-600 hover:border-emerald-400/60'
-                        : 'bg-slate-900 border-slate-800 opacity-75'
+                        ? 'bg-gradient-to-b from-slate-700 to-slate-800 hover:from-slate-600 hover:to-slate-700 border-slate-500/80 hover:border-emerald-400/70 hover:-translate-y-0.5'
+                        : 'bg-slate-900/90 border-slate-800 opacity-75'
                     }`}
                   >
                     {(isRevealed || showAll) &&
-                      (isBomb ? <Bomb className="w-6 h-6" /> : <Gem className="w-6 h-6" />)}
+                      (isBomb ? (
+                        <Bomb className="w-6 h-6 drop-shadow-[0_0_8px_rgba(244,63,94,0.8)]" />
+                      ) : (
+                        <Gem className="w-6 h-6 drop-shadow-[0_0_10px_rgba(16,185,129,0.85)]" />
+                      ))}
                   </button>
                 );
               })}
@@ -891,8 +929,27 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
             )}
           </div>
 
-          <div className="lg:col-span-8 flex flex-col items-center rounded-xl bg-slate-950/90 border border-slate-800 p-4 overflow-x-auto">
+          <div className="lg:col-span-8 flex flex-col items-center rounded-xl bg-slate-950/90 border border-pink-500/25 p-4 overflow-x-auto shadow-[inset_0_0_40px_rgba(236,72,153,0.12)]">
             <svg viewBox="0 0 360 250" className="w-full max-w-md">
+              <defs>
+                <radialGradient id="plinkoPegGrad" cx="35%" cy="30%" r="70%">
+                  <stop offset="0%" stopColor="#FFFFFF" />
+                  <stop offset="55%" stopColor="#CBD5E1" />
+                  <stop offset="100%" stopColor="#475569" />
+                </radialGradient>
+                <radialGradient id="plinkoBallGrad" cx="35%" cy="30%" r="65%">
+                  <stop offset="0%" stopColor="#FEF08A" />
+                  <stop offset="45%" stopColor="#EC4899" />
+                  <stop offset="100%" stopColor="#9D174D" />
+                </radialGradient>
+                <filter id="plinkoBallGlow" x="-60%" y="-60%" width="220%" height="220%">
+                  <feGaussianBlur stdDeviation="3.5" result="blur" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+              </defs>
               {/* Pyramid Pegs */}
               {Array.from({ length: PLINKO_ROWS }, (_, row) => {
                 const pinsInRow = row + 3;
@@ -903,23 +960,32 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     key={`${row}-${p}`}
                     cx={startX + p * 26}
                     cy={y}
-                    r="3.2"
-                    fill="#94A3B8"
+                    r="3.4"
+                    fill="url(#plinkoPegGrad)"
                   />
                 ));
               })}
 
-              {/* Animated Ball */}
+              {/* Animated Glowing 3D Ball */}
               {(droppingBall.active || droppingBall.hitBucket !== null) && (
-                <circle
-                  cx={180 + (droppingBall.colOffset - droppingBall.row / 2) * 26}
-                  cy={14 + droppingBall.row * 19}
-                  r="7"
-                  fill="#EC4899"
-                  stroke="#FDE047"
-                  strokeWidth="2"
-                  className="transition-all duration-100"
-                />
+                <g filter="url(#plinkoBallGlow)">
+                  <circle
+                    cx={180 + (droppingBall.colOffset - droppingBall.row / 2) * 26}
+                    cy={14 + droppingBall.row * 19}
+                    r="11"
+                    fill="rgba(236,72,153,0.28)"
+                    className="transition-all duration-100"
+                  />
+                  <circle
+                    cx={180 + (droppingBall.colOffset - droppingBall.row / 2) * 26}
+                    cy={14 + droppingBall.row * 19}
+                    r="7.5"
+                    fill="url(#plinkoBallGrad)"
+                    stroke="#FDE047"
+                    strokeWidth="1.6"
+                    className="transition-all duration-100"
+                  />
+                </g>
               )}
 
               {/* Multiplier Buckets */}
@@ -968,49 +1034,19 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       {game.engine === 'wheel' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
           <div className="lg:col-span-5 flex flex-col items-center">
-            <div className="relative w-64 h-64 sm:w-72 sm:h-72">
-              {/* Top Pointer */}
-              <div className="absolute -top-2 left-1/2 -translate-x-1/2 z-20 w-0 h-0 border-l-[10px] border-r-[10px] border-t-[18px] border-l-transparent border-r-transparent border-t-amber-400 drop-shadow" />
-              <svg viewBox="-140 -140 280 280" className="w-full h-full drop-shadow-2xl">
-                <g transform={`rotate(${wheelAngle})`}>
-                  {WHEEL_SEGMENTS.map((seg, idx) => {
-                    const slice = 360 / WHEEL_SEGMENTS.length;
-                    const a1 = ((idx - 0.5) * slice - 90) * (Math.PI / 180);
-                    const a2 = ((idx + 0.5) * slice - 90) * (Math.PI / 180);
-                    const r = 130;
-                    const x1 = Math.cos(a1) * r;
-                    const y1 = Math.sin(a1) * r;
-                    const x2 = Math.cos(a2) * r;
-                    const y2 = Math.sin(a2) * r;
-                    return (
-                      <g key={idx}>
-                        <path
-                          d={`M 0 0 L ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2} Z`}
-                          fill={seg.color}
-                          stroke="#0F172A"
-                          strokeWidth="1.5"
-                        />
-                        <text
-                          x="0"
-                          y="-95"
-                          textAnchor="middle"
-                          dominantBaseline="middle"
-                          fill={seg.text}
-                          fontSize="12"
-                          fontWeight="900"
-                          transform={`rotate(${idx * slice})`}
-                        >
-                          {seg.val}x
-                        </text>
-                      </g>
-                    );
-                  })}
-                  <circle r="30" fill="#0F172A" stroke="#F59E0B" strokeWidth="3" />
-                  <text x="0" y="4" textAnchor="middle" fill="#FBBF24" fontSize="11" fontWeight="900">
-                    {wheelResult ? `${wheelResult}x` : 'SPIN'}
-                  </text>
-                </g>
-              </svg>
+            <div className="relative w-full max-w-[300px] rounded-2xl border border-amber-500/25 bg-[#090D18]/85 overflow-hidden">
+              <InstantHero3D
+                mode="wheel"
+                active={wheelSpinning}
+                wheelAngle={wheelAngle}
+                accentColor={game.accentColor}
+                heightClass="h-64 sm:h-72"
+              />
+              {wheelResult !== null && !wheelSpinning && (
+                <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-[#090D16] border border-amber-400/70 font-mono text-sm font-black text-amber-300 shadow-lg animate-win-pop">
+                  HIT {wheelResult}×
+                </div>
+              )}
             </div>
           </div>
 
@@ -1076,14 +1112,22 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       {/* ================= DICE & LIMBO UI ================= */}
       {game.engine === 'dice' && (
         <div className="flex flex-col gap-5">
-          <div className="rounded-xl bg-slate-950 border border-slate-800 p-6 flex flex-col items-center gap-4">
-            <div className="font-mono text-5xl font-black text-white tabular-nums">
+          <div className="rounded-xl bg-[#070B14]/90 border border-slate-800 p-4 sm:p-6 flex flex-col items-center gap-4">
+            <div className="w-full max-w-md rounded-xl overflow-hidden bg-[#0A1020]/80 border border-white/10">
+              <InstantHero3D
+                mode={isLimbo ? 'limbo' : 'dice'}
+                active={diceRolling}
+                accentColor={game.accentColor}
+                heightClass="h-44 sm:h-48"
+              />
+            </div>
+            <div className="font-mono text-5xl font-black text-white tabular-nums drop-shadow-[0_4px_18px_rgba(56,189,248,0.35)]">
               {diceRollValue !== null
                 ? isLimbo
-                  ? `${diceRollValue.toFixed(2)}x`
+                  ? `${diceRollValue.toFixed(2)}×`
                   : diceRollValue.toFixed(2)
                 : isLimbo
-                ? `${limboTarget.toFixed(2)}x`
+                ? `${limboTarget.toFixed(2)}×`
                 : '50.00'}
             </div>
 
@@ -1198,6 +1242,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
           )}
         </div>
       )}
+      </div>
     </div>
   );
 };

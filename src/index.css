@@ -225,19 +225,128 @@
   animation: splashProgressBar 1.15s cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
+@keyframes cinemaKenBurns {
+  0% {
+    transform: scale(1.04) translate3d(0%, 0%, 0);
+  }
+  50% {
+    transform: scale(1.13) translate3d(-2%, -1.5%, 0);
+  }
+  100% {
+    transform: scale(1.04) translate3d(0%, 0%, 0);
+  }
+}
+
+@keyframes cinemaFlight {
+  0% {
+    transform: scale(1.06) translate3d(0%, 0%, 0);
+  }
+  50% {
+    transform: scale(1.18) translate3d(-3.5%, 2%, 0);
+  }
+  100% {
+    transform: scale(1.06) translate3d(0%, 0%, 0);
+  }
+}
+
+@keyframes cinemaStreak {
+  0% {
+    transform: translateX(-110%) skewX(-24deg);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateX(220%) skewX(-24deg);
+    opacity: 0;
+  }
+}
+
+@keyframes cinemaSheen {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  35%, 100% {
+    transform: translateX(240%) skewX(-22deg);
+  }
+}
+
+@keyframes card3dFlip {
+  0% {
+    transform: perspective(600px) translateY(-18px) rotateX(22deg) rotateY(-68deg) scale(0.86);
+    opacity: 0;
+  }
+  70% {
+    transform: perspective(600px) translateY(2px) rotateX(0deg) rotateY(8deg) scale(1.02);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(600px) translateY(0) rotateX(0deg) rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes floodlightSweep {
+  0%, 100% {
+    transform: rotate(-8deg) scaleY(1);
+    opacity: 0.28;
+  }
+  50% {
+    transform: rotate(8deg) scaleY(1.08);
+    opacity: 0.45;
+  }
+}
+
+.animate-cinema-kenburns {
+  animation: cinemaKenBurns 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-cinema-flight {
+  animation: cinemaFlight 9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-cinema-streak {
+  animation: cinemaStreak 1.35s linear infinite;
+  will-change: transform, opacity;
+}
+
+.animate-cinema-sheen {
+  animation: cinemaSheen 6.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-card-3d-deal {
+  animation: card3dFlip 0.38s cubic-bezier(0.22, 1.15, 0.36, 1) forwards;
+}
+
+.animate-floodlight-sweep {
+  animation: floodlightSweep 6s ease-in-out infinite;
+  transform-origin: top center;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-sunburst,
   .animate-propeller,
   .animate-slot-drop,
   .animate-slot-scroll,
   .animate-card-deal,
+  .animate-card-3d-deal,
   .animate-win-pop,
   .animate-splash-crest,
   .animate-splash-orbit,
   .animate-splash-pulse,
   .animate-splash-word,
-  .animate-splash-bar {
+  .animate-splash-bar,
+  .animate-cinema-kenburns,
+  .animate-cinema-flight,
+  .animate-cinema-streak,
+  .animate-cinema-sheen,
+  .animate-floodlight-sweep {
     animation: none !important;
   }
 }
+
 

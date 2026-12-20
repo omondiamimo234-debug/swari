@@ -877,7 +877,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                                   ? 'text-emerald-600 dark:text-emerald-400'
                                   : legStatus === 'lost'
                                   ? 'text-rose-500'
-                                  : legStatus === 'live'
+                                  : legStatus === 'live' || legStatus === 'awaiting_result'
                                   ? 'text-amber-500'
                                   : 'text-slate-500 dark:text-slate-400'
                               }`}
@@ -887,6 +887,8 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                               <span>
                                 {legStatus === 'live'
                                   ? `Live ${evLeg?.liveMinute || ''}`
+                                  : legStatus === 'awaiting_result'
+                                  ? 'Awaiting Result'
                                   : legStatus}
                               </span>
                             </span>
@@ -911,6 +913,8 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                             <div className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
                               {hasScore
                                 ? `Score ${evLeg?.homeScore} - ${evLeg?.awayScore}`
+                                : legStatus === 'awaiting_result'
+                                ? 'Waiting official FT'
                                 : endLabel
                                 ? `Ends ${endLabel}`
                                 : 'Pending'}

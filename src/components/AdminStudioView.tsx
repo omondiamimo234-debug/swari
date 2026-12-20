@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FileUploaderRegular } from '@uploadcare/react-uploader';
 import '@uploadcare/react-uploader/core.css';
 import { AdminSasaPayPanel } from './admin/AdminSasaPayPanel';
+import { AdminClientBetsPanel } from './admin/AdminClientBetsPanel';
 import type { NotificationMessageItem } from './NotificationsInboxModal';
 import {
   collection,
@@ -36,6 +37,7 @@ import {
   Plug,
   Plus,
   Power,
+  Receipt,
   RefreshCw,
   Search,
   Send,
@@ -243,8 +245,9 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   onSaveUploads,
 }) => {
   const [tab, setTab] = useState<
-    'slideshow' | 'adverts' | 'flash' | 'casino' | 'players' | 'support' | 'branding' | 'integrations' | 'notifications'
+    'slideshow' | 'adverts' | 'flash' | 'casino' | 'players' | 'bets' | 'support' | 'branding' | 'integrations' | 'notifications'
   >('slideshow');
+  const [betsSearchSeed, setBetsSearchSeed] = useState('');
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -1902,6 +1905,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               { id: 'casino', label: 'Casino Control', icon: Gamepad2 },
               { id: 'integrations', label: 'API Integrations', icon: Plug },
               { id: 'players', label: 'Monitor Players', icon: Users },
+              { id: 'bets', label: 'Client Bets', icon: Receipt },
               {
                 id: 'support',
                 label: unreadCount > 0 ? `Support Inbox (${unreadCount})` : 'Support Inbox',
@@ -1951,6 +1955,11 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
 
       {/* TAB: CASINO CONTROL & LIVE PREDICTIONS */}
       {tab === 'casino' && <AdminCasinoControlPanel onStatus={setStatusMsg} />}
+
+      {/* TAB: CLIENT BETS (EDIT WON/LOST/OPEN & DELETE) */}
+      {tab === 'bets' && (
+        <AdminClientBetsPanel onStatus={setStatusMsg} initialQuery={betsSearchSeed} />
+      )}
 
       {/* TAB: MONITOR PLAYERS */}
       {tab === 'players' && (
@@ -2128,9 +2137,15 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                       {p.recentBets.length > 0 && (
                         <div className="flex flex-col gap-1 pt-1.5 border-t border-slate-200/70 dark:border-slate-800">
                           {p.recentBets.slice(0, 3).map((b, idx) => (
-                            <div
+                            <button
                               key={`${p.uid}-b-${idx}`}
-                              className="flex items-center justify-between text-[11px] font-mono"
+                              type="button"
+                              onClick={() => {
+                                setBetsSearchSeed(b.ticketCode);
+                                setTab('bets');
+                              }}
+                              className="flex items-center justify-between text-[11px] font-mono hover:bg-slate-200/50 dark:hover:bg-slate-800/60 rounded px-1 py-0.5 cursor-pointer text-left"
+                              title="Edit or delete this bet in Client Bets"
                             >
                               <span className="text-slate-600 dark:text-slate-300 truncate">
                                 {b.ticketCode} · {b.type}
@@ -2146,7 +2161,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                               >
                                 KES {b.stake.toLocaleString()} ({b.status})
                               </span>
-                            </div>
+                            </button>
                           ))}
                         </div>
                       )}

@@ -1145,14 +1145,27 @@ service cloud.firestore {
 
         allow update: if isValidId(userId) &&
           isValidId(betId) &&
-          isOwner(userId) &&
-          resource.data.status == 'open' &&
           isValidBetRecord(request.resource.data, userId, betId) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cashoutValue', 'updatedAt']) &&
-          request.resource.data.status in ['won', 'lost', 'cashed_out'] &&
-          request.resource.data.updatedAt == request.time;
+          request.resource.data.id == resource.data.id &&
+          request.resource.data.userId == resource.data.userId &&
+          request.resource.data.ticketCode == resource.data.ticketCode &&
+          request.resource.data.createdAt == resource.data.createdAt &&
+          request.resource.data.updatedAt == request.time &&
+          (
+            (
+              isOwner(userId) &&
+              resource.data.status == 'open' &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cashoutValue', 'updatedAt']) &&
+              request.resource.data.status in ['won', 'lost', 'cashed_out']
+            ) ||
+            (
+              isAdmin() &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cashoutValue', 'updatedAt']) &&
+              request.resource.data.status in ['open', 'won', 'lost', 'cashed_out']
+            )
+          );
 
-        allow delete: if false;
+        allow delete: if isValidId(userId) && isValidId(betId) && isAdmin();
       }
 
       match /betMeta/{betId} {
@@ -1164,7 +1177,9 @@ service cloud.firestore {
           isValidBetMeta(request.resource.data, userId, betId) &&
           request.resource.data.createdAt == request.time;
 
-        allow update, delete: if false;
+        allow update: if false;
+
+        allow delete: if isValidId(userId) && isValidId(betId) && isAdmin();
       }
 
       match /transactions/{transactionId} {

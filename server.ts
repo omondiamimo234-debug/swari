@@ -2720,11 +2720,24 @@ async function startServer() {
     resolvedAt: number;
   }
 
+  interface AdminBetOverride {
+    uid: string;
+    betId: string;
+    ticketCode?: string;
+    status: 'open' | 'won' | 'lost' | 'cashed_out';
+    deleted?: boolean;
+    note?: string;
+    adminEmail?: string;
+    updatedAtMs: number;
+  }
+
   const betMetaFile = path.join(dataDir, 'bet_metadata.json');
   const resolvedFixturesFile = path.join(dataDir, 'resolved_fixtures.json');
+  const adminBetOverridesFile = path.join(dataDir, 'admin_bet_overrides.json');
 
   const betMetadataStore = new Map<string, StoredBetMeta>();
   const resolvedFixtureStore = new Map<string, ResolvedFixtureScore>();
+  const adminBetOverridesStore = new Map<string, AdminBetOverride>();
 
   try {
     if (fs.existsSync(betMetaFile)) {
@@ -2747,6 +2760,16 @@ async function startServer() {
         }
       }
     }
+    if (fs.existsSync(adminBetOverridesFile)) {
+      const parsed = JSON.parse(fs.readFileSync(adminBetOverridesFile, 'utf8')) as AdminBetOverride[];
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item?.uid && item?.betId) {
+            adminBetOverridesStore.set(`${item.uid}:${item.betId}`, item);
+          }
+        }
+      }
+    }
   } catch {
     // Ignore corrupted cache on startup
   }
@@ -2765,6 +2788,10 @@ async function startServer() {
         fs.writeFileSync(
           resolvedFixturesFile,
           JSON.stringify(Array.from(resolvedFixtureStore.entries()).slice(-3000))
+        );
+        fs.writeFileSync(
+          adminBetOverridesFile,
+          JSON.stringify(Array.from(adminBetOverridesStore.values()).slice(-3000))
         );
       } catch {
         // Non-fatal disk write error
@@ -2917,15 +2944,17 @@ async function startServer() {
     lastFinishedSyncAt = Date.now();
     const sportsCfg = getSportsConfig();
     try {
+      const twoDaysAgoIso = getNairobiDateISO(-2);
       const yesterdayIso = getNairobiDateISO(-1);
       const todayIso = getNairobiDateISO(0);
       for (const sport of SPORTSCORE_SPORTS) {
-        const [liveRows, todayRows, yestRows] = await Promise.all([
+        const [liveRows, todayRows, yestRows, prevRows] = await Promise.all([
           fetchSportScoreEndpoint(resolveSportsEndpointPath(sportsCfg.liveEndpoint, sport), sportsCfg),
           getSportScoreFixturesForDay(sport, todayIso),
           getSportScoreFixturesForDay(sport, yesterdayIso),
+          getSportScoreFixturesForDay(sport, twoDaysAgoIso),
         ]);
-        for (const r of [...liveRows, ...todayRows, ...yestRows]) {
+        for (const r of [...liveRows, ...todayRows, ...yestRows, ...prevRows]) {
           recordSportScoreOutcome(sport, r);
         }
       }
@@ -3015,6 +3044,7 @@ async function startServer() {
         ? String(b.type)
         : 'single') as 'single' | 'multi' | 'jackpot';
       const stored = betMetadataStore.get(`${authUser.uid}:${betId}`);
+      const adminOverride = adminBetOverridesStore.get(`${authUser.uid}:${betId}`);
       const clientMeta =
         b.meta && typeof b.meta === 'object' ? (b.meta as Record<string, unknown>) : undefined;
       const clientMetaLegs = Array.isArray(clientMeta?.legs) ? clientMeta.legs : undefined;
@@ -3030,10 +3060,14 @@ async function startServer() {
       const legs: StoredBetLeg[] = rawLegs
         ? rawLegs.slice(0, 25).map((l: Record<string, unknown>) => {
             const sport = String(l.sport || 'football');
-            const startTimeMs = Number.isFinite(Number(l.startTimeMs)) ? Number(l.startTimeMs) : now;
-            const endTimeMs = Number.isFinite(Number(l.endTimeMs))
-              ? Number(l.endTimeMs)
-              : startTimeMs + getSportDurationMs(sport);
+            const parsedStart = Number(l.startTimeMs);
+            const startTimeMs =
+              Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : now + 30 * 60_000;
+            const parsedEnd = Number(l.endTimeMs);
+            const endTimeMs =
+              Number.isFinite(parsedEnd) && parsedEnd > startTimeMs
+                ? parsedEnd
+                : startTimeMs + getSportDurationMs(sport);
             return {
               matchId: String(l.matchId || '').slice(0, 120),
               matchLabel: String(l.matchLabel || 'Fixture').slice(0, 140),
@@ -3080,10 +3114,14 @@ async function startServer() {
         const effectiveStart = scMatch ? scMatch.startTimeMs : leg.startTimeMs;
         const effectiveEnd = scMatch ? scMatch.endTimeMs : leg.endTimeMs;
 
+        // STRICT REAL OUTCOME ONLY: only mark won/lost when SportScore reports a verified
+        // finished match with real numeric final scores. Never invent simulated scores!
         if (
           scMatch?.status === 'finished' &&
           scMatch.homeScore !== undefined &&
-          scMatch.awayScore !== undefined
+          Number.isFinite(scMatch.homeScore) &&
+          scMatch.awayScore !== undefined &&
+          Number.isFinite(scMatch.awayScore)
         ) {
           const passed = gradePickFromFinalScore(
             leg.marketLabel,
@@ -3142,35 +3180,23 @@ async function startServer() {
           };
         }
 
-        // Only after real endTimeMs + 2m grace window has elapsed, grade deterministically
-        const seedKey = `${leg.matchId || leg.matchLabel}:${effectiveStart}`;
-        const finalScore = deterministicFinalScore(
-          seedKey,
-          leg.odds,
-          leg.pickLabel,
-          leg.sport
-        );
-        const passed = gradePickFromFinalScore(
-          leg.marketLabel,
-          leg.pickLabel,
-          finalScore.homeScore,
-          finalScore.awayScore
-        );
+        // Scheduled end time has passed, but official full-time score has NOT arrived yet.
+        // Keep ticket open and clearly marked awaiting_result until the real result is posted
+        // or an Admin manually settles the ticket.
         return {
           ...leg,
           startTimeMs: effectiveStart,
           endTimeMs: effectiveEnd,
           startTimeLabel: formatNairobiDateTime(effectiveStart),
           endTimeLabel: formatNairobiDateTime(effectiveEnd),
-          legStatus: (passed ? 'won' : 'lost') as 'won' | 'lost',
-          homeScore: finalScore.homeScore,
-          awayScore: finalScore.awayScore,
-          liveMinute: 'FT',
+          legStatus: 'awaiting_result' as const,
+          liveMinute: 'Awaiting FT',
         };
       });
 
       const wonCount = evaluatedLegs.filter((l) => l.legStatus === 'won').length;
       const lostCount = evaluatedLegs.filter((l) => l.legStatus === 'lost').length;
+      const awaitingResultCount = evaluatedLegs.filter((l) => l.legStatus === 'awaiting_result').length;
       const totalCount = evaluatedLegs.length;
 
       const jpPoolId =
@@ -3185,22 +3211,51 @@ async function startServer() {
         stored?.jackpotFinishTimeMs ||
         (type === 'jackpot' ? Math.max(...evaluatedLegs.map((l) => l.endTimeMs)) : undefined);
 
+      // Respect explicit Admin overrides — auto-evaluation never overwrites Admin decisions
+      if (adminOverride && !adminOverride.deleted) {
+        return {
+          betId,
+          ticketStatus:
+            adminOverride.status === 'won'
+              ? 'won'
+              : adminOverride.status === 'lost'
+              ? 'lost'
+              : 'open',
+          wonCount: adminOverride.status === 'won' ? totalCount : wonCount,
+          lostCount: adminOverride.status === 'lost' ? Math.max(1, lostCount) : lostCount,
+          awaitingResultCount,
+          totalCount,
+          verifiedByFeed: false,
+          manualOverride: true,
+          jackpotPoolId: jpPoolId,
+          jackpotFinishTimeMs: jpFinishMs,
+          jackpotFinishLabel: jpFinishMs ? formatNairobiDateTime(jpFinishMs) : undefined,
+          legs: evaluatedLegs,
+          evaluatedAtMs: now,
+        };
+      }
+
       let ticketStatus: 'open' | 'won' | 'lost' = 'open';
+      let verifiedByFeed = false;
       if (type === 'jackpot') {
-        // Real jackpot rule: NEVER settle or credit winnings before final fixture end time
+        // Real jackpot rule: NEVER settle or credit winnings before final fixture end time AND verified results
         if (jpFinishMs && now >= jpFinishMs + 120_000) {
           if (lostCount >= 1) {
             ticketStatus = 'lost';
+            verifiedByFeed = true;
           } else if (wonCount === totalCount && totalCount > 0) {
             ticketStatus = 'won';
+            verifiedByFeed = true;
           }
         }
       } else {
-        // Real Betika accumulator rule: 1 failed leg = entire ticket lost; pass all legs = won
+        // Real accumulator rule: 1 verified failed leg = lost; ALL legs verified won = won
         if (lostCount >= 1) {
           ticketStatus = 'lost';
+          verifiedByFeed = true;
         } else if (wonCount === totalCount && totalCount > 0) {
           ticketStatus = 'won';
+          verifiedByFeed = true;
         }
       }
 
@@ -3209,7 +3264,10 @@ async function startServer() {
         ticketStatus,
         wonCount,
         lostCount,
+        awaitingResultCount,
         totalCount,
+        verifiedByFeed,
+        manualOverride: false,
         jackpotPoolId: jpPoolId,
         jackpotFinishTimeMs: jpFinishMs,
         jackpotFinishLabel: jpFinishMs ? formatNairobiDateTime(jpFinishMs) : undefined,
@@ -3823,7 +3881,8 @@ async function startServer() {
       | 'depositAccounts'
       | 'walletUpdate'
       | 'casinoControl'
-      | 'notification',
+      | 'notification'
+      | 'betUpdated',
     payload?: unknown
   ) {
     if (realtimeSseClients.size === 0) return;
@@ -5830,6 +5889,395 @@ async function startServer() {
   app.get('/api/admin/payouts', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, payouts: adminPayoutsStore.slice(0, 120) });
+  });
+
+  // -------------------------------------------------------------------------
+  // Admin: View, Edit (Won / Lost / Open / Cashed Out), and Delete Client Bets
+  // -------------------------------------------------------------------------
+  const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+  app.get('/api/admin/bets', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    type AdminBetRow = {
+      betId: string;
+      uid: string;
+      playerName: string;
+      playerEmail?: string;
+      playerPhone: string;
+      ticketCode: string;
+      type: 'single' | 'multi' | 'jackpot';
+      selections: Array<{
+        matchLabel: string;
+        marketLabel: string;
+        pickLabel: string;
+        odds: number;
+      }>;
+      stake: number;
+      totalOdds: number;
+      potentialWin: number;
+      status: 'open' | 'won' | 'lost' | 'cashed_out';
+      placedAt: string;
+      createdAtMs: number;
+      manualOverride: boolean;
+      source: 'firestore' | 'server_meta';
+    };
+
+    const betsMap = new Map<string, AdminBetRow>();
+    const playerInfoMap = new Map<string, { name: string; email?: string; phone: string }>();
+
+    for (const p of playersMonitorStore.values()) {
+      playerInfoMap.set(p.uid, {
+        name: p.displayName || 'SwariBet Player',
+        email: p.email,
+        phone: p.phoneNumber || '',
+      });
+    }
+
+    let firestoreAvailable = false;
+    try {
+      await getPrimaryAdminDb();
+      const dbEntries = getAdminDbEntries();
+      for (const entry of dbEntries) {
+        const usersSnap = await entry.db.collection('users').limit(200).get();
+        if (!usersSnap.empty) firestoreAvailable = true;
+        for (const uDoc of usersSnap.docs) {
+          const ud = uDoc.data() as Record<string, unknown>;
+          const uid = String(ud.uid || uDoc.id);
+          if (!playerInfoMap.has(uid)) {
+            playerInfoMap.set(uid, {
+              name: String(ud.displayName || 'SwariBet Player'),
+              email: ud.email ? String(ud.email) : undefined,
+              phone: String(ud.phoneNumber || ''),
+            });
+          }
+          try {
+            const betsSnap = await entry.db
+              .collection('users')
+              .doc(uid)
+              .collection('bets')
+              .limit(100)
+              .get();
+            const pInfo = playerInfoMap.get(uid) || { name: 'SwariBet Player', phone: '' };
+            for (const bDoc of betsSnap.docs) {
+              const bd = bDoc.data() as Record<string, unknown>;
+              const betId = String(bd.id || bDoc.id);
+              const override = adminBetOverridesStore.get(`${uid}:${betId}`);
+              if (override?.deleted) continue;
+              const createdAtVal = bd.createdAt as { toMillis?: () => number } | undefined;
+              const createdAtMs =
+                createdAtVal && typeof createdAtVal.toMillis === 'function'
+                  ? createdAtVal.toMillis()
+                  : Date.now();
+              const rawStatus = String(override?.status || bd.status || 'open');
+              const status: AdminBetRow['status'] =
+                rawStatus === 'won' ||
+                rawStatus === 'lost' ||
+                rawStatus === 'cashed_out'
+                  ? rawStatus
+                  : 'open';
+              const rawType = String(bd.type || 'single');
+              const type: AdminBetRow['type'] =
+                rawType === 'multi' || rawType === 'jackpot' ? rawType : 'single';
+              betsMap.set(`${uid}:${betId}`, {
+                betId,
+                uid,
+                playerName: pInfo.name,
+                playerEmail: pInfo.email,
+                playerPhone: pInfo.phone,
+                ticketCode: String(bd.ticketCode || betId.slice(-8)).slice(0, 24),
+                type,
+                selections: Array.isArray(bd.selections)
+                  ? (bd.selections as AdminBetRow['selections'])
+                  : [],
+                stake: Number(bd.stake) || 0,
+                totalOdds: Number(bd.totalOdds) || 1,
+                potentialWin: Number(bd.potentialWin) || 0,
+                status,
+                placedAt: String(bd.placedAt || ''),
+                createdAtMs,
+                manualOverride: Boolean(override && !override.deleted),
+                source: 'firestore',
+              });
+            }
+          } catch {
+            // Skip unreadable subcollection
+          }
+        }
+      }
+    } catch {
+      // Fallback to server metadata store
+    }
+
+    // Merge any bets present in server betMetadataStore (e.g. Starter Tier without Admin IAM)
+    for (const meta of betMetadataStore.values()) {
+      const key = `${meta.uid}:${meta.betId}`;
+      const override = adminBetOverridesStore.get(key);
+      if (override?.deleted || betsMap.has(key)) continue;
+      const pInfo = playerInfoMap.get(meta.uid) || { name: 'SwariBet Player', phone: '' };
+      const totalOdds = Number(
+        meta.legs.reduce((acc, l) => acc * (Number(l.odds) || 1), 1).toFixed(2)
+      );
+      const rawStatus = String(override?.status || 'open');
+      const status: AdminBetRow['status'] =
+        rawStatus === 'won' || rawStatus === 'lost' || rawStatus === 'cashed_out'
+          ? rawStatus
+          : 'open';
+      betsMap.set(key, {
+        betId: meta.betId,
+        uid: meta.uid,
+        playerName: pInfo.name,
+        playerEmail: pInfo.email,
+        playerPhone: pInfo.phone,
+        ticketCode: meta.ticketCode,
+        type: meta.type,
+        selections: meta.legs.map((l) => ({
+          matchLabel: l.matchLabel,
+          marketLabel: l.marketLabel,
+          pickLabel: l.pickLabel,
+          odds: l.odds,
+        })),
+        stake: 0,
+        totalOdds,
+        potentialWin: 0,
+        status,
+        placedAt: formatNairobiDateTime(meta.createdAt || Date.now()),
+        createdAtMs: meta.createdAt || Date.now(),
+        manualOverride: Boolean(override && !override.deleted),
+        source: 'server_meta',
+      });
+    }
+
+    const bets = Array.from(betsMap.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
+    res.json({ ok: true, firestoreAvailable, bets });
+  });
+
+  app.patch('/api/admin/bets/:uid/:betId', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const targetUid = String(req.params.uid || '').trim();
+    const betId = String(req.params.betId || '').trim();
+    if (!SAFE_DOC_ID_RE.test(targetUid) || !SAFE_DOC_ID_RE.test(betId)) {
+      res.status(400).json({ ok: false, error: 'Invalid player UID or bet ID.' });
+      return;
+    }
+
+    const nextStatusRaw = String(req.body?.status || '').trim();
+    if (!['open', 'won', 'lost', 'cashed_out'].includes(nextStatusRaw)) {
+      res.status(400).json({ ok: false, error: 'Status must be open, won, lost, or cashed_out.' });
+      return;
+    }
+    const nextStatus = nextStatusRaw as 'open' | 'won' | 'lost' | 'cashed_out';
+    const prevStatusRaw = String(req.body?.previousStatus || 'open').trim();
+    const adjustWallet = req.body?.adjustWallet === true;
+    const potentialWin = Math.max(0, Number(req.body?.potentialWin) || 0);
+    const ticketCode = String(req.body?.ticketCode || betId.slice(-8)).slice(0, 24);
+    const note = String(req.body?.note || '').trim().slice(0, 140);
+
+    adminBetOverridesStore.set(`${targetUid}:${betId}`, {
+      uid: targetUid,
+      betId,
+      ticketCode,
+      status: nextStatus,
+      deleted: false,
+      note: note || `Admin set ticket ${ticketCode} to ${nextStatus.toUpperCase()}.`,
+      adminEmail: authUser.email,
+      updatedAtMs: Date.now(),
+    });
+    schedulePersistStores();
+
+    // Update Firestore Admin DBs when available
+    let firestoreUpdated = false;
+    try {
+      const { FieldValue } = await import('firebase-admin/firestore');
+      await getPrimaryAdminDb();
+      const dbEntries = getAdminDbEntries();
+      for (const entry of dbEntries) {
+        try {
+          const betRef = entry.db.collection('users').doc(targetUid).collection('bets').doc(betId);
+          const snap = await betRef.get();
+          if (snap.exists) {
+            await betRef.update({
+              status: nextStatus,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+            firestoreUpdated = true;
+          }
+        } catch {
+          // Best-effort mirror update
+        }
+      }
+    } catch {
+      // Admin client SDK handles Firestore update when IAM is unavailable
+    }
+
+    // Update playersMonitorStore recentBets
+    const mon = playersMonitorStore.get(targetUid);
+    if (mon && Array.isArray(mon.recentBets)) {
+      mon.recentBets = mon.recentBets.map((rb) =>
+        rb.ticketCode === ticketCode ? { ...rb, status: nextStatus } : rb
+      );
+      mon.openBetsCount = mon.recentBets.filter((rb) => rb.status === 'open').length;
+      mon.updatedAtIso = new Date().toISOString();
+      playersMonitorStore.set(targetUid, mon);
+      persistPlayersMonitorSync();
+    }
+
+    // Optional server wallet payout / reversal when Admin explicitly toggles adjustWallet
+    let walletDelta = 0;
+    if (adjustWallet && potentialWin > 0 && prevStatusRaw !== nextStatus) {
+      if (nextStatus === 'won' && prevStatusRaw !== 'won') {
+        walletDelta = potentialWin;
+      } else if (prevStatusRaw === 'won' && nextStatus !== 'won') {
+        walletDelta = -potentialWin;
+      }
+      if (walletDelta !== 0) {
+        const adjId = `adj_bet_${betId}_${Date.now().toString(36)}`;
+        applyServerWalletChange({
+          uid: targetUid,
+          delta: Number(walletDelta.toFixed(2)),
+          kind: 'real',
+          label:
+            walletDelta > 0
+              ? `Admin Marked Won: ${ticketCode}`
+              : `Admin Reversed Win: ${ticketCode}`,
+          opId: adjId,
+          status: 'synced',
+          adminAdjustment: {
+            id: adjId,
+            uid: targetUid,
+            kind: 'real',
+            delta: Number(walletDelta.toFixed(2)),
+            note: note || `Admin changed ${ticketCode} (${prevStatusRaw} → ${nextStatus}).`,
+            adminEmail: authUser.email || 'admin',
+            createdAtIso: new Date().toISOString(),
+            appliedToFirestore: false,
+          },
+        });
+      }
+    }
+
+    broadcastRealtimeEvent('betUpdated', {
+      uid: targetUid,
+      betId,
+      ticketCode,
+      status: nextStatus,
+      deleted: false,
+    });
+
+    res.json({
+      ok: true,
+      betId,
+      uid: targetUid,
+      status: nextStatus,
+      walletDelta,
+      firestoreUpdated,
+      message: `Ticket ${ticketCode} updated to ${nextStatus.toUpperCase()}${
+        walletDelta !== 0
+          ? ` (wallet ${walletDelta > 0 ? '+' : ''}KES ${walletDelta.toLocaleString()})`
+          : ''
+      }.`,
+    });
+  });
+
+  app.delete('/api/admin/bets/:uid/:betId', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const targetUid = String(req.params.uid || '').trim();
+    const betId = String(req.params.betId || '').trim();
+    if (!SAFE_DOC_ID_RE.test(targetUid) || !SAFE_DOC_ID_RE.test(betId)) {
+      res.status(400).json({ ok: false, error: 'Invalid player UID or bet ID.' });
+      return;
+    }
+
+    const refundStake = req.body?.refundStake === true || req.query.refundStake === 'true';
+    const stake = Math.max(0, Number(req.body?.stake ?? req.query.stake) || 0);
+    const ticketCode = String(req.body?.ticketCode || req.query.ticketCode || betId.slice(-8)).slice(0, 24);
+
+    betMetadataStore.delete(`${targetUid}:${betId}`);
+    adminBetOverridesStore.set(`${targetUid}:${betId}`, {
+      uid: targetUid,
+      betId,
+      ticketCode,
+      status: 'lost',
+      deleted: true,
+      note: `Deleted by admin ${authUser.email || ''}.`,
+      adminEmail: authUser.email,
+      updatedAtMs: Date.now(),
+    });
+    schedulePersistStores();
+
+    let firestoreDeleted = false;
+    try {
+      await getPrimaryAdminDb();
+      const dbEntries = getAdminDbEntries();
+      for (const entry of dbEntries) {
+        try {
+          await entry.db.collection('users').doc(targetUid).collection('bets').doc(betId).delete();
+          await entry.db
+            .collection('users')
+            .doc(targetUid)
+            .collection('betMeta')
+            .doc(betId)
+            .delete()
+            .catch(() => {});
+          firestoreDeleted = true;
+        } catch {
+          // Admin client SDK handles delete when IAM is unavailable
+        }
+      }
+    } catch {
+      // Best-effort
+    }
+
+    const mon = playersMonitorStore.get(targetUid);
+    if (mon && Array.isArray(mon.recentBets)) {
+      mon.recentBets = mon.recentBets.filter((rb) => rb.ticketCode !== ticketCode);
+      mon.totalBetsCount = Math.max(0, (mon.totalBetsCount || 0) - 1);
+      mon.openBetsCount = mon.recentBets.filter((rb) => rb.status === 'open').length;
+      mon.updatedAtIso = new Date().toISOString();
+      playersMonitorStore.set(targetUid, mon);
+      persistPlayersMonitorSync();
+    }
+
+    let refundedAmount = 0;
+    if (refundStake && stake > 0) {
+      refundedAmount = Number(stake.toFixed(2));
+      const adjId = `adj_del_${betId}_${Date.now().toString(36)}`;
+      applyServerWalletChange({
+        uid: targetUid,
+        delta: refundedAmount,
+        kind: 'real',
+        label: `Admin Refund (Deleted Ticket ${ticketCode})`,
+        opId: adjId,
+        status: 'synced',
+        adminAdjustment: {
+          id: adjId,
+          uid: targetUid,
+          kind: 'real',
+          delta: refundedAmount,
+          note: `Stake refunded after deleting ticket ${ticketCode}.`,
+          adminEmail: authUser.email || 'admin',
+          createdAtIso: new Date().toISOString(),
+          appliedToFirestore: false,
+        },
+      });
+    }
+
+    broadcastRealtimeEvent('betUpdated', {
+      uid: targetUid,
+      betId,
+      ticketCode,
+      deleted: true,
+    });
+
+    res.json({
+      ok: true,
+      betId,
+      uid: targetUid,
+      firestoreDeleted,
+      refundedAmount,
+      message: `Ticket ${ticketCode} deleted${
+        refundedAmount > 0 ? ` and KES ${refundedAmount.toLocaleString()} refunded.` : '.'
+      }`,
+    });
   });
 
   // Admin: Direct Real-Money Payout to Client Real Bank / Mobile Money / Paybill / Till

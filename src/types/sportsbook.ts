@@ -208,7 +208,7 @@ export interface BetSelection {
   endTimeLabel?: string;
 }
 
-export type BetLegStatus = 'upcoming' | 'live' | 'won' | 'lost';
+export type BetLegStatus = 'upcoming' | 'live' | 'awaiting_result' | 'won' | 'lost';
 
 export interface BetLegMetadata {
   matchId: string;
@@ -236,7 +236,10 @@ export interface BetEvaluationResult {
   ticketStatus: 'open' | 'won' | 'lost';
   wonCount: number;
   lostCount: number;
+  awaitingResultCount?: number;
   totalCount: number;
+  verifiedByFeed?: boolean;
+  manualOverride?: boolean;
   jackpotPoolId?: string;
   jackpotFinishTimeMs?: number;
   jackpotFinishLabel?: string;

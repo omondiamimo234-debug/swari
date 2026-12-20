@@ -2957,6 +2957,51 @@ export default function App() {
             window.dispatchEvent(new CustomEvent('swaribet:casino-control-updated'));
           }
         });
+        evtSource.addEventListener('betUpdated', (ev) => {
+          if (!active || !firebaseUser) return;
+          try {
+            const payload = JSON.parse((ev as MessageEvent).data) as {
+              uid?: string;
+              betId?: string;
+              ticketCode?: string;
+              status?: 'open' | 'won' | 'lost' | 'cashed_out';
+              deleted?: boolean;
+            };
+            if (!payload?.uid || payload.uid !== firebaseUser.uid || !payload.betId) return;
+            if (payload.deleted) {
+              setPlacedBets((prev) =>
+                prev.filter(
+                  (b) =>
+                    b.id !== payload.betId &&
+                    (!payload.ticketCode || b.ticketCode !== payload.ticketCode)
+                )
+              );
+              setBetEvaluations((prev) => {
+                if (!(payload.betId! in prev)) return prev;
+                const next = { ...prev };
+                delete next[payload.betId!];
+                return next;
+              });
+            } else if (
+              payload.status === 'open' ||
+              payload.status === 'won' ||
+              payload.status === 'lost' ||
+              payload.status === 'cashed_out'
+            ) {
+              setPlacedBets((prev) =>
+                prev.map((b) =>
+                  b.id === payload.betId ||
+                  (payload.ticketCode && b.ticketCode === payload.ticketCode)
+                    ? { ...b, status: payload.status! }
+                    : b
+                )
+              );
+            }
+            void reconcileWalletWithServer(firebaseUser);
+          } catch {
+            // Ignore malformed betUpdated event
+          }
+        });
       } catch {
         evtSource = null;
       }
@@ -5559,10 +5604,15 @@ export default function App() {
       for (const bet of placedBets) {
         if (bet.status !== 'open') continue;
         const ev = map[bet.id];
-        if (!ev) continue;
-        if (ev.ticketStatus === 'won') {
+        if (!ev || ev.manualOverride || !ev.verifiedByFeed) continue;
+        if (
+          ev.ticketStatus === 'won' &&
+          ev.totalCount > 0 &&
+          ev.wonCount === ev.totalCount &&
+          ev.lostCount === 0
+        ) {
           await handleSettleBet(bet.id, true);
-        } else if (ev.ticketStatus === 'lost') {
+        } else if (ev.ticketStatus === 'lost' && ev.lostCount >= 1) {
           await handleSettleBet(bet.id, false);
         }
       }

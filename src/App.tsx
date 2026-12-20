@@ -6068,6 +6068,16 @@ export default function App() {
               <VirtualsView
                 selections={selections}
                 onToggleSelection={handleToggleSelection}
+                balance={balance}
+                isLoggedIn={isLoggedIn}
+                onPlaceBet={handlePlaceBet}
+                onOpenBetSlip={() => {
+                  setSlipTab('slip');
+                  setMobileSlipOpen(true);
+                }}
+                onOpenWallet={() => openWalletModal('deposit')}
+                onLogin={() => navigateTo('login', null)}
+                onClearSlip={() => setSelections([])}
                 heroBgUrl={siteConfig.virtualsBgUrl}
                 heroBgType={siteConfig.virtualsBgType}
               />

@@ -5216,6 +5216,7 @@ async function startServer() {
     const audience = await collectAutomationAudience('all');
     const { key: geminiKey } = await resolveGeminiApiKey();
     const eatNow = getNairobiDateAndHour();
+    const pushCfg = await getPushConfig();
     res.json({
       ok: true,
       settings: {
@@ -5231,6 +5232,12 @@ async function startServer() {
       },
       gmail,
       geminiConfigured: Boolean(geminiKey),
+      envStatus: {
+        gmailUser: Boolean(String(process.env.GMAIL_USER || '').trim()),
+        gmailAppPassword: Boolean(String(process.env.GMAIL_APP_PASSWORD || '').trim()),
+        vapidPublicKey: Boolean(pushCfg.vapidPublicKey),
+        firebaseServiceAccount: Boolean(String(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim()),
+      },
       audience: {
         totalPlayers: audience.uids.length,
         deliverableEmails: audience.totalEmailCount,

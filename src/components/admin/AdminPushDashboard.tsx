@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
+  ExternalLink,
   KeyRound,
   Loader2,
   RefreshCw,
@@ -382,8 +383,28 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
             </span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-            In Firebase Console → Project <strong>swaribet</strong> → Project Settings → Cloud Messaging → Web Push certificates, copy the public Key pair and paste it below. Private keys remain strictly server-side in <span className="font-mono">private/firebase-service-account.json</span>.
+            In Firebase Console → Project <strong>swaribet</strong> → Project Settings → Cloud Messaging → Web Push certificates, copy the public Key pair and paste it below. Private keys remain strictly server-side in your server Secrets.
           </p>
+          <div className="flex flex-wrap gap-2">
+            <a
+              href="https://console.firebase.google.com/project/swaribet/settings/cloudmessaging"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-500 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              <span>Open Firebase Cloud Messaging</span>
+              <ExternalLink className="w-3 h-3 text-emerald-500" />
+            </a>
+            <a
+              href="https://console.firebase.google.com/project/swaribet/settings/serviceaccounts/adminsdk"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-500 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              <span>Open Service Accounts</span>
+              <ExternalLink className="w-3 h-3 text-emerald-500" />
+            </a>
+          </div>
           <div className="flex flex-col sm:flex-row gap-2">
             <input
               type="text"

@@ -650,7 +650,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
             <div className="flex items-center gap-1.5 flex-wrap">
               {[20, 50, 100, 500].map((v) => (
                 <button
@@ -658,7 +658,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
                   type="button"
                   disabled={matchRunning}
                   onClick={() => setStake(v)}
-                  className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
+                  className={`px-3 py-2 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
                     stake === v
                       ? 'bg-emerald-500 border-emerald-400 text-slate-950'
                       : 'bg-slate-900 border-slate-700 text-white'
@@ -667,15 +667,27 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
                   KSh {v}
                 </button>
               ))}
+              <input
+                type="number"
+                min={game.minBet}
+                step={10}
+                disabled={matchRunning}
+                value={stake}
+                onChange={(e) => setStake(Math.max(game.minBet, Number(e.target.value) || game.minBet))}
+                aria-label="Stake amount in KSh"
+                className="w-24 min-h-[36px] px-2.5 rounded-lg bg-slate-900 border border-slate-700 font-mono text-xs font-bold text-white text-right"
+              />
             </div>
             <button
               type="button"
               disabled={matchRunning || isPaused}
               onClick={() => void kickoffMatch()}
-              className="px-7 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
+              className="w-full sm:w-auto min-h-[48px] px-7 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-sm font-black inline-flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current" />
-              {matchRunning ? `Playing (${minute}')` : `Kickoff Match · KSh ${stake}`}
+              {matchRunning
+                ? `Match Live (${minute}')`
+                : `Place Bet & Kickoff · KSh ${stake.toLocaleString('en-KE')}`}
             </button>
           </div>
         </div>

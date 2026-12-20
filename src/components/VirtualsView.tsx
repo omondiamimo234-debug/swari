@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Play, Timer, Trophy } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, Play, Receipt, Timer, Trophy, Wallet } from 'lucide-react';
 import { BetSelection, MatchItem, OddsOption } from '../types/sportsbook';
 import { SLIDESHOW_AI_ART } from '../data/featuredSlides';
 import { TeamCrest } from './TeamCrest';
@@ -8,6 +8,18 @@ import { VirtualStadium3D } from './games/three/VirtualStadium3D';
 interface VirtualsViewProps {
   selections: BetSelection[];
   onToggleSelection: (match: MatchItem, option: OddsOption) => void;
+  balance?: number;
+  isLoggedIn?: boolean;
+  onPlaceBet?: (
+    stake: number,
+    bonusAmount: number,
+    potentialWin: number,
+    overrideSelections?: BetSelection[]
+  ) => string | null;
+  onOpenBetSlip?: () => void;
+  onOpenWallet?: () => void;
+  onLogin?: () => void;
+  onClearSlip?: () => void;
   heroBgUrl?: string;
   heroBgType?: 'image' | 'video';
 }
@@ -181,6 +193,13 @@ const VIRTUAL_FIXTURES: MatchItem[] = [
 export const VirtualsView: React.FC<VirtualsViewProps> = ({
   selections,
   onToggleSelection,
+  balance = 0,
+  isLoggedIn = false,
+  onPlaceBet,
+  onOpenBetSlip,
+  onOpenWallet,
+  onLogin,
+  onClearSlip,
   heroBgUrl,
   heroBgType,
 }) => {
@@ -188,12 +207,37 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
   const activeLeague = VIRTUAL_LEAGUES.find((l) => l.id === leagueId) || VIRTUAL_LEAGUES[0];
   const [matchMinute, setMatchMinute] = useState(34);
   const [score, setScore] = useState({ home: 1, away: 0 });
+  const [stake, setStake] = useState(50);
+  const [betFeedback, setBetFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [ball, setBall] = useState({
     x: 64,
     y: 46,
     player: 'M. Olunga #9',
     eventText: 'M. Olunga #9 drives down the right flank past the full-back',
   });
+
+  // Featured live fixture synced to the selected virtual league
+  const featuredLiveMatch: MatchItem = useMemo(
+    () => ({
+      ...VIRTUAL_FIXTURES[0],
+      id: `vf-live-${activeLeague.id}`,
+      league: activeLeague.label,
+      homeTeam: activeLeague.homeTeam,
+      awayTeam: activeLeague.awayTeam,
+      liveMinute: `${matchMinute}'`,
+      homeScore: score.home,
+      awayScore: score.away,
+      markets: {
+        ...VIRTUAL_FIXTURES[0].markets,
+        '1X2': [
+          { id: `vf-live-${activeLeague.id}-1`, label: `${activeLeague.homeTeam} (1)`, shortLabel: '1', odds: 1.88, market: '1X2' },
+          { id: `vf-live-${activeLeague.id}-X`, label: 'Draw (X)', shortLabel: 'X', odds: 3.35, market: '1X2' },
+          { id: `vf-live-${activeLeague.id}-2`, label: `${activeLeague.awayTeam} (2)`, shortLabel: '2', odds: 4.05, market: '1X2' },
+        ],
+      },
+    }),
+    [activeLeague, matchMinute, score.away, score.home]
+  );
 
   // Real-time animated 3D virtual match loop with named player commentary
   useEffect(() => {
@@ -260,6 +304,61 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
   const isSelected = (matchId: string, optionId: string) =>
     selections.some((s) => s.id === `${matchId}:${optionId}`);
 
+  const totalOdds = useMemo(
+    () =>
+      selections.length > 0
+        ? Number(selections.reduce((acc, s) => acc * s.odds, 1).toFixed(2))
+        : 0,
+    [selections]
+  );
+
+  const potentialWin = useMemo(
+    () => Math.round(Math.max(0, stake) * totalOdds),
+    [stake, totalOdds]
+  );
+
+  const handleQuickPlaceBet = () => {
+    setBetFeedback(null);
+    if (selections.length === 0) {
+      // Auto-select Home Win on the live 3D virtual match so phone users can bet in 1 tap
+      onToggleSelection(featuredLiveMatch, featuredLiveMatch.markets['1X2'][0]);
+      setBetFeedback({
+        type: 'ok',
+        text: `Selected ${featuredLiveMatch.homeTeam} (1) @ ${featuredLiveMatch.markets['1X2'][0].odds.toFixed(2)}. Tap Place Bet again to confirm!`,
+      });
+      return;
+    }
+    if (!isLoggedIn) {
+      setBetFeedback({ type: 'err', text: 'Sign in first to place your Virtual Football bet.' });
+      onLogin?.();
+      return;
+    }
+    if (stake < 10) {
+      setBetFeedback({ type: 'err', text: 'Minimum stake is KSh 10.' });
+      return;
+    }
+    if (balance < stake) {
+      setBetFeedback({
+        type: 'err',
+        text: `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
+      });
+      return;
+    }
+    if (!onPlaceBet) {
+      onOpenBetSlip?.();
+      return;
+    }
+    const err = onPlaceBet(stake, 0, potentialWin, selections);
+    if (err) {
+      setBetFeedback({ type: 'err', text: err });
+      return;
+    }
+    setBetFeedback({
+      type: 'ok',
+      text: `Bet placed! Stake KSh ${stake.toLocaleString('en-KE')} · Potential Win KSh ${potentialWin.toLocaleString('en-KE')}.`,
+    });
+  };
+
   const isBgVideo =
     heroBgType === 'video' ||
     Boolean(
@@ -268,7 +367,7 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
     );
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-5 pb-36 xl:pb-6">
       {/* Virtual League Header & Animated Pitch */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[#0B111B] overflow-hidden">
         <div className="relative p-5 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 overflow-hidden">
@@ -369,6 +468,31 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
                 {ball.eventText}
               </div>
             </div>
+
+            {/* Instant 1X2 Quick Pick directly on the live 3D match */}
+            <div className="grid grid-cols-3 gap-2">
+              {featuredLiveMatch.markets['1X2'].map((opt) => {
+                const active = isSelected(featuredLiveMatch.id, opt.id);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setBetFeedback(null);
+                      onToggleSelection(featuredLiveMatch, opt);
+                    }}
+                    className={`min-h-[44px] rounded-lg border text-xs flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-emerald-500 border-emerald-400 text-slate-950 font-extrabold shadow-md shadow-emerald-500/25'
+                        : 'bg-slate-900 border-slate-700 text-slate-100 hover:border-emerald-500/60'
+                    }`}
+                  >
+                    <span className="text-[10px] opacity-85">{opt.shortLabel}</span>
+                    <span className="font-mono font-bold tabular-nums">{opt.odds.toFixed(2)}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Real 3D Broadcast Stadium with 15 Articulated Human Players & Cheering Crowd */}
@@ -386,10 +510,118 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
               isPlaying={true}
               eventText={ball.eventText}
               activePlayer={ball.player}
-              heightClass="h-64 sm:h-72 lg:h-80"
+              heightClass="h-60 sm:h-72 lg:h-80"
             />
           </div>
         </div>
+      </div>
+
+      {/* Inline Mobile / Quick Virtual Place Bet Panel */}
+      <div className="rounded-xl border border-emerald-500/30 bg-white dark:bg-[#121A27] p-4 flex flex-col gap-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">
+            <Receipt className="w-4 h-4 text-emerald-500" />
+            <span>
+              {selections.length > 0
+                ? `Virtual Bet Ticket (${selections.length} pick${selections.length > 1 ? 's' : ''} · ${totalOdds.toFixed(2)}x)`
+                : 'Quick Virtual Bet — Tap any odd below or hit Place Bet'}
+            </span>
+          </div>
+          {selections.length > 0 && onClearSlip && (
+            <button
+              type="button"
+              onClick={() => {
+                setBetFeedback(null);
+                onClearSlip();
+              }}
+              className="text-[11px] font-bold text-slate-500 hover:text-rose-500 cursor-pointer"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {[20, 50, 100, 500].map((v) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => {
+                setBetFeedback(null);
+                setStake(v);
+              }}
+              className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
+                stake === v
+                  ? 'bg-emerald-600 border-emerald-500 text-white'
+                  : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100'
+              }`}
+            >
+              KSh {v}
+            </button>
+          ))}
+          <div className="flex items-center gap-1.5 ml-auto">
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Stake</span>
+            <input
+              type="number"
+              min={10}
+              step={10}
+              value={stake}
+              onChange={(e) => {
+                setBetFeedback(null);
+                setStake(Math.max(10, Number(e.target.value) || 10));
+              }}
+              aria-label="Virtual bet stake in KSh"
+              className="w-24 min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-xs font-bold text-slate-900 dark:text-white text-right"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleQuickPlaceBet}
+            className="flex-1 min-h-[46px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 cursor-pointer"
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>
+              {selections.length > 0
+                ? `Place Bet · KSh ${stake.toLocaleString('en-KE')} (Win KSh ${potentialWin.toLocaleString('en-KE')})`
+                : `Quick Bet ${activeLeague.homeTeam} · KSh ${stake.toLocaleString('en-KE')}`}
+            </span>
+          </button>
+          {onOpenBetSlip && (
+            <button
+              type="button"
+              onClick={onOpenBetSlip}
+              className="min-h-[46px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-emerald-500 text-slate-800 dark:text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Receipt className="w-4 h-4 text-amber-500" />
+              <span>Bet Slip ({selections.length})</span>
+            </button>
+          )}
+        </div>
+
+        {betFeedback && (
+          <div
+            className={`px-3 py-2 rounded-lg text-xs font-semibold flex flex-wrap items-center justify-between gap-2 ${
+              betFeedback.type === 'ok'
+                ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                : 'bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-rose-300'
+            }`}
+          >
+            <span>{betFeedback.text}</span>
+            {betFeedback.type === 'err' && isLoggedIn && onOpenWallet && (
+              <button
+                type="button"
+                onClick={onOpenWallet}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+              >
+                <Wallet className="w-3 h-3" />
+                Deposit M-Pesa
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Virtual Fixtures Odds Table */}
@@ -397,7 +629,7 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
             <Trophy className="w-4 h-4 text-emerald-500" />
-            <span>Virtual Matchday Coupons (Click odds to add to Bet Slip)</span>
+            <span>Virtual Matchday Coupons (Tap odds then Place Bet)</span>
           </div>
           <span className="text-xs font-mono text-slate-500">Instant Results</span>
         </div>
@@ -431,7 +663,10 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => onToggleSelection(match, opt)}
+                      onClick={() => {
+                        setBetFeedback(null);
+                        onToggleSelection(match, opt);
+                      }}
                       className={`h-11 rounded-lg border text-xs flex flex-col items-center justify-center transition-colors cursor-pointer ${
                         active
                           ? 'bg-emerald-600 border-emerald-500 text-white font-semibold'
@@ -448,6 +683,41 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
               </div>
             </div>
           ))}
+        </div>
+      </div>
+
+      {/* Always-Visible Mobile Sticky Place Bet Bar (above bottom nav) */}
+      <div className="xl:hidden fixed left-3 right-3 bottom-[72px] z-30">
+        <div className="rounded-2xl border border-emerald-500/40 bg-[#0B111B]/95 backdrop-blur-md px-3 py-2.5 shadow-2xl flex items-center gap-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 truncate">
+              {selections.length > 0
+                ? `${selections.length} Pick${selections.length > 1 ? 's' : ''} · ${totalOdds.toFixed(2)}x Odds`
+                : 'Virtual Football'}
+            </div>
+            <div className="text-xs font-mono font-extrabold text-white truncate">
+              {selections.length > 0
+                ? `Win KSh ${potentialWin.toLocaleString('en-KE')}`
+                : `Stake KSh ${stake.toLocaleString('en-KE')}`}
+            </div>
+          </div>
+          {onOpenBetSlip && selections.length > 0 && (
+            <button
+              type="button"
+              onClick={onOpenBetSlip}
+              className="min-h-[42px] px-3 rounded-xl border border-slate-700 bg-slate-900 text-slate-100 text-xs font-bold cursor-pointer shrink-0"
+            >
+              Slip
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleQuickPlaceBet}
+            className="min-h-[42px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 shadow-lg shadow-emerald-500/25 cursor-pointer shrink-0"
+          >
+            <CheckCircle2 className="w-4 h-4" />
+            <span>Place Bet · KSh {stake}</span>
+          </button>
         </div>
       </div>
     </div>

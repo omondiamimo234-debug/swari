@@ -3,6 +3,9 @@ import {
   Bot,
   CheckCircle2,
   Clock,
+  Copy,
+  ExternalLink,
+  KeyRound,
   Loader2,
   Mail,
   RefreshCw,
@@ -51,6 +54,12 @@ interface AiAutomationStatusResponse {
     reason?: string;
   };
   geminiConfigured: boolean;
+  envStatus?: {
+    gmailUser: boolean;
+    gmailAppPassword: boolean;
+    vapidPublicKey: boolean;
+    firebaseServiceAccount: boolean;
+  };
   audience: {
     totalPlayers: number;
     deliverableEmails: number;
@@ -83,9 +92,20 @@ export const AdminAiAutomationPanel: React.FC<{
     lastNewClientRunEatDate: '',
   });
 
+  const [copiedVar, setCopiedVar] = useState<string | null>(null);
+
   const notify = (ok: boolean, text: string) => {
     setLocalMsg({ ok, text });
     onStatus?.({ ok, text });
+  };
+
+  const copyEnvKey = (keyName: string) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(keyName).then(() => {
+        setCopiedVar(keyName);
+        window.setTimeout(() => setCopiedVar((prev) => (prev === keyName ? null : prev)), 1800);
+      });
+    }
   };
 
   const loadStatus = useCallback(async () => {
@@ -258,11 +278,120 @@ export const AdminAiAutomationPanel: React.FC<{
         </div>
       </div>
 
-      {!data?.gmail.configured && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300">
-          To enable real Gmail sending, add <code className="font-mono font-bold">GMAIL_USER</code> and a Google App Password as <code className="font-mono font-bold">GMAIL_APP_PASSWORD</code> in your server environment variables (Render / Secrets).
+      {/* Guided Gmail & Push Setup Checklist with Direct Official Links */}
+      <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 dark:bg-[#0D1420] p-4 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">
+            <KeyRound className="w-4 h-4 text-amber-500 shrink-0" />
+            <span>Gmail &amp; Push Setup Guide (Official Quick Links)</span>
+          </div>
+          <span
+            className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
+              data?.gmail.configured
+                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+            }`}
+          >
+            {data?.gmail.configured ? 'Gmail Connected' : 'Setup Needed'}
+          </span>
         </div>
-      )}
+
+        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+          Follow the steps below using the direct links. For security, private credentials (<code className="font-mono font-bold">GMAIL_USER</code>, <code className="font-mono font-bold">GMAIL_APP_PASSWORD</code>, <code className="font-mono font-bold">FIREBASE_SERVICE_ACCOUNT_JSON</code>) stay strictly in your server <strong>Secrets / Environment Variables</strong>. You can paste your public <strong>Web Push VAPID Key</strong> directly in the Firebase Cloud Messaging box right below.
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+          <a
+            href="https://myaccount.google.com/signinoptions/two-step-verification"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-500 transition-colors"
+          >
+            <div className="min-w-0">
+              <div className="font-bold text-slate-900 dark:text-white">1. Turn on 2-Step Verification</div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">Required on sender Gmail account</div>
+            </div>
+            <ExternalLink className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+          </a>
+
+          <a
+            href="https://myaccount.google.com/apppasswords"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-500 transition-colors"
+          >
+            <div className="min-w-0">
+              <div className="font-bold text-slate-900 dark:text-white">2. Create 16-Char App Password</div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">Paste into GMAIL_APP_PASSWORD Secret</div>
+            </div>
+            <ExternalLink className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+          </a>
+
+          <a
+            href="https://console.firebase.google.com/project/swaribet/settings/cloudmessaging"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-500 transition-colors"
+          >
+            <div className="min-w-0">
+              <div className="font-bold text-slate-900 dark:text-white">3. Copy Firebase Web Push VAPID Key</div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">Paste in Firebase Cloud Messaging box below</div>
+            </div>
+            <ExternalLink className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+          </a>
+
+          <a
+            href="https://console.firebase.google.com/project/swaribet/settings/serviceaccounts/adminsdk"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-500 transition-colors"
+          >
+            <div className="min-w-0">
+              <div className="font-bold text-slate-900 dark:text-white">4. Firebase Service Account JSON</div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">Optional for external hosts (Render / VPS)</div>
+            </div>
+            <ExternalLink className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+          </a>
+        </div>
+
+        {/* Exact Server Secret Names + Live Status */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          {(
+            [
+              { key: 'GMAIL_USER', label: 'Sender Gmail', ready: Boolean(data?.envStatus?.gmailUser) },
+              { key: 'GMAIL_APP_PASSWORD', label: '16-Char App Password', ready: Boolean(data?.envStatus?.gmailAppPassword) },
+              { key: 'FIREBASE_VAPID_KEY', label: 'Web Push VAPID Key', ready: Boolean(data?.envStatus?.vapidPublicKey) },
+              { key: 'FIREBASE_SERVICE_ACCOUNT_JSON', label: 'Service Account (Optional)', ready: Boolean(data?.envStatus?.firebaseServiceAccount) },
+            ] as const
+          ).map((item) => (
+            <div
+              key={item.key}
+              className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-950/70"
+            >
+              <div className="min-w-0">
+                <div className="font-mono text-[10px] font-bold text-slate-800 dark:text-slate-200 truncate">
+                  {item.key}
+                </div>
+                <div className="flex items-center gap-1.5 mt-0.5">
+                  <span className={`text-[9px] font-bold uppercase ${item.ready ? 'text-emerald-500' : 'text-amber-500'}`}>
+                    {item.ready ? 'Ready' : 'Not Set'}
+                  </span>
+                  <span className="text-[9px] text-slate-400 truncate">· {item.label}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => copyEnvKey(item.key)}
+                title={`Copy ${item.key}`}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+              >
+                <Copy className="w-3 h-3" />
+                <span>{copiedVar === item.key ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
 
       {localMsg && (
         <div

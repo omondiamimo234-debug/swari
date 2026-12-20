@@ -1,6 +1,0 @@
-{
-  "name": "SwariBet",
-  "description": "SwariBet — Kenya's fast sportsbook, live in-play betting, Mega Jackpots, and Aviator crash casino with instant M-Pesa payouts.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

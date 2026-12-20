@@ -37,6 +37,8 @@ export interface SasaPayLimitsAndFees {
   maxDeposit: number;
   minWithdraw: number;
   maxWithdraw: number;
+  depositFeeFlat: number;
+  depositFeePct: number;
   withdrawFeeFlat: number;
   withdrawFeePct: number;
   requireManualApprovalAbove: number;
@@ -208,6 +210,22 @@ export function normalizeSasaPayPhone(
   };
 }
 
+export function computeDepositFee(amount: number, limits: SasaPayLimitsAndFees): {
+  creditAmount: number;
+  fee: number;
+  chargeAmount: number;
+} {
+  const safeCredit = Math.max(0, Math.round(amount));
+  const flat = Math.max(0, Number(limits.depositFeeFlat) || 0);
+  const pct = Math.max(0, Math.min(20, Number(limits.depositFeePct) || 0));
+  const fee = Math.round(flat + (safeCredit * pct) / 100);
+  return {
+    creditAmount: safeCredit,
+    fee,
+    chargeAmount: safeCredit + fee,
+  };
+}
+
 export function computeWithdrawalFee(amount: number, limits: SasaPayLimitsAndFees): {
   fee: number;
   totalDebit: number;
@@ -216,11 +234,11 @@ export function computeWithdrawalFee(amount: number, limits: SasaPayLimitsAndFee
   const safeAmt = Math.max(0, Math.round(amount));
   const flat = Math.max(0, Number(limits.withdrawFeeFlat) || 0);
   const pct = Math.max(0, Math.min(20, Number(limits.withdrawFeePct) || 0));
-  const fee = Math.round(flat + (safeAmt * pct) / 100);
+  const fee = Math.min(safeAmt, Math.round(flat + (safeAmt * pct) / 100));
   return {
     fee,
-    totalDebit: safeAmt + fee,
-    netPayout: safeAmt,
+    totalDebit: safeAmt,
+    netPayout: Math.max(0, safeAmt - fee),
   };
 }
 
@@ -245,8 +263,10 @@ export function defaultSasaPaySettings(): SasaPayMerchantSettings {
       maxDeposit: 250000,
       minWithdraw: 150,
       maxWithdraw: 150000,
+      depositFeeFlat: 0,
+      depositFeePct: 10,
       withdrawFeeFlat: 0,
-      withdrawFeePct: 0,
+      withdrawFeePct: 10,
       requireManualApprovalAbove: 50000,
       indicativeUsdToKesRate: 129,
     },
@@ -265,9 +285,9 @@ export function sanitizeSasaPaySettings(
     if (!Number.isFinite(n)) return def;
     return Math.min(max, Math.max(min, n));
   };
-  const minDeposit = Math.round(clampNum(lim.minDeposit, fallback.limits.minDeposit, 10, 100000));
+  const minDeposit = Math.round(clampNum(lim.minDeposit, fallback.limits.minDeposit, 1, 100000));
   const maxDeposit = Math.round(clampNum(lim.maxDeposit, fallback.limits.maxDeposit, minDeposit, 1000000));
-  const minWithdraw = Math.round(clampNum(lim.minWithdraw, fallback.limits.minWithdraw, 10, 100000));
+  const minWithdraw = Math.round(clampNum(lim.minWithdraw, fallback.limits.minWithdraw, 1, 100000));
   const maxWithdraw = Math.round(clampNum(lim.maxWithdraw, fallback.limits.maxWithdraw, minWithdraw, 1000000));
   return {
     environment: input?.environment === 'production' ? 'production' : input?.environment === 'sandbox' ? 'sandbox' : fallback.environment,
@@ -292,6 +312,8 @@ export function sanitizeSasaPaySettings(
       maxDeposit,
       minWithdraw,
       maxWithdraw,
+      depositFeeFlat: Math.round(clampNum(lim.depositFeeFlat, fallback.limits.depositFeeFlat, 0, 5000)),
+      depositFeePct: Number(clampNum(lim.depositFeePct, fallback.limits.depositFeePct, 0, 20).toFixed(2)),
       withdrawFeeFlat: Math.round(clampNum(lim.withdrawFeeFlat, fallback.limits.withdrawFeeFlat, 0, 5000)),
       withdrawFeePct: Number(clampNum(lim.withdrawFeePct, fallback.limits.withdrawFeePct, 0, 20).toFixed(2)),
       requireManualApprovalAbove: Math.round(
@@ -966,4 +988,178 @@ export function verifySasaPayWebhookSignature(params: {
     reason: 'Webhook HMAC signature verified.',
   };
 }
+
+// ---------------------------------------------------------------------------
+// SasaPay Merchant Balance & B2C Payout Float Pre-Flight Helpers
+// ---------------------------------------------------------------------------
+
+/** Conservative estimate of SasaPay B2C provider charges (KES 7 tx + KES 1 SMS). */
+export const DEFAULT_SASAPAY_B2C_PROVIDER_FEE_KES = 8;
+
+export interface SasaPayBalanceAccount {
+  label: string;
+  balance: number;
+}
+
+export interface SasaPayMerchantBalance {
+  ok: true;
+  currency: string;
+  orgAccountBalance: number;
+  accounts: SasaPayBalanceAccount[];
+  primaryPayoutBalance: number;
+  primaryPayoutLabel: string;
+  checkedAtIso: string;
+}
+
+export interface SasaPayPayoutFloatCheck {
+  sufficient: boolean;
+  availableBalance: number;
+  netPayout: number;
+  estimatedProviderFee: number;
+  requiredTotal: number;
+  shortfall: number;
+  reason: string;
+}
+
+const MERCHANT_FLOAT_ERROR_RE =
+  /insufficient\s*balance|insufficient\s*funds|transaction\s*cost|sms\s*cost|collection\s*cost|merchant\s*(account|balance|float)|working\s*account|bulk\s*payment|utility\s*account|float|liquidity/i;
+
+export function isSasaPayMerchantFloatError(message: string): boolean {
+  return MERCHANT_FLOAT_ERROR_RE.test(String(message || ''));
+}
+
+export function parseSasaPayBalanceResponse(rawInput: unknown): SasaPayMerchantBalance | null {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+    return null;
+  }
+  const root = rawInput as Record<string, unknown>;
+  const dataRaw = root.data ?? root.Data ?? root;
+  const data =
+    dataRaw && typeof dataRaw === 'object' && !Array.isArray(dataRaw)
+      ? (dataRaw as Record<string, unknown>)
+      : root;
+
+  const currency = String(
+    data.CurrencyCode ?? data.currencyCode ?? data.Currency ?? data.currency ?? 'KES'
+  )
+    .trim()
+    .toUpperCase() || 'KES';
+
+  const accountsRaw = data.Accounts ?? data.accounts;
+  const accounts: SasaPayBalanceAccount[] = [];
+  if (Array.isArray(accountsRaw)) {
+    for (const item of accountsRaw) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const label = String(rec.account_label ?? rec.AccountLabel ?? rec.label ?? rec.name ?? '').trim();
+      const bal = parseNumericAmount(rec.account_balance ?? rec.AccountBalance ?? rec.balance ?? rec.amount);
+      if (label && bal !== undefined) {
+        accounts.push({ label, balance: Number(bal.toFixed(2)) });
+      }
+    }
+  }
+
+  let orgAccountBalance = parseNumericAmount(
+    data.OrgAccountBalance ??
+      data.orgAccountBalance ??
+      data.AccountBalance ??
+      data.MerchantBalance ??
+      data.TotalBalance ??
+      data.AvailableBalance ??
+      data.Balance ??
+      root.OrgAccountBalance ??
+      root.AccountBalance ??
+      root.MerchantBalance ??
+      root.Balance
+  );
+
+  if (orgAccountBalance === undefined) {
+    if (accounts.length > 0) {
+      orgAccountBalance = accounts.reduce((sum, acc) => sum + acc.balance, 0);
+    } else {
+      return null;
+    }
+  }
+
+  orgAccountBalance = Number(orgAccountBalance.toFixed(2));
+
+  // Prefer explicit payout wallets if funded; otherwise reflect org total so admins
+  // can see whether funds sit in Working Account vs Utility/Bulk Payment.
+  const payoutPriority = ['bulk payment', 'utility account', 'working account'];
+  let primaryPayoutLabel = 'Merchant Balance';
+  let primaryPayoutBalance = orgAccountBalance;
+
+  if (accounts.length > 0) {
+    let highestFunded: SasaPayBalanceAccount | null = null;
+    for (const key of payoutPriority) {
+      const match = accounts.find((a) => a.label.toLowerCase().includes(key));
+      if (match && match.balance > 0) {
+        primaryPayoutLabel = match.label;
+        primaryPayoutBalance = match.balance;
+        highestFunded = match;
+        break;
+      }
+    }
+    if (!highestFunded) {
+      const maxAcc = accounts.reduce<SasaPayBalanceAccount | null>(
+        (best, cur) => (!best || cur.balance > best.balance ? cur : best),
+        null
+      );
+      if (maxAcc && maxAcc.balance > 0) {
+        primaryPayoutLabel = maxAcc.label;
+        primaryPayoutBalance = maxAcc.balance;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    currency,
+    orgAccountBalance,
+    accounts,
+    primaryPayoutBalance: Number(primaryPayoutBalance.toFixed(2)),
+    primaryPayoutLabel,
+    checkedAtIso: new Date().toISOString(),
+  };
+}
+
+export function evaluateSasaPayPayoutFloat(params: {
+  balance: SasaPayMerchantBalance;
+  netPayout: number;
+  estimatedProviderFee?: number;
+}): SasaPayPayoutFloatCheck {
+  const netPayout = Math.max(0, Number(params.netPayout) || 0);
+  const estimatedProviderFee = Math.max(
+    0,
+    params.estimatedProviderFee !== undefined
+      ? Number(params.estimatedProviderFee) || 0
+      : DEFAULT_SASAPAY_B2C_PROVIDER_FEE_KES
+  );
+  const requiredTotal = Number((netPayout + estimatedProviderFee).toFixed(2));
+  const maxSubAccount = params.balance.accounts.reduce(
+    (max, acc) => (acc.balance > max ? acc.balance : max),
+    0
+  );
+  // Use the highest reported balance (OrgAccountBalance or top sub-account) to avoid
+  // false blocks when a merchant auto-draws from Working Account vs Utility/Bulk Payment.
+  const availableBalance = Number(
+    Math.max(params.balance.orgAccountBalance, maxSubAccount).toFixed(2)
+  );
+  const shortfall = Number(Math.max(0, requiredTotal - availableBalance).toFixed(2));
+  const sufficient = availableBalance + 0.001 >= requiredTotal;
+  const currency = params.balance.currency || 'KES';
+
+  return {
+    sufficient,
+    availableBalance,
+    netPayout: Number(netPayout.toFixed(2)),
+    estimatedProviderFee: Number(estimatedProviderFee.toFixed(2)),
+    requiredTotal,
+    shortfall,
+    reason: sufficient
+      ? `Merchant balance (${currency} ${availableBalance.toFixed(2)}) covers payout ${currency} ${netPayout.toFixed(2)} + est. SasaPay charges ${currency} ${estimatedProviderFee.toFixed(2)}.`
+      : `Insufficient SasaPay merchant balance: available ${currency} ${availableBalance.toFixed(2)}, need ~${currency} ${requiredTotal.toFixed(2)} (${netPayout.toFixed(2)} payout + ~${estimatedProviderFee.toFixed(2)} provider tx/SMS fee). Short by ${currency} ${shortfall.toFixed(2)}.`,
+  };
+}
+
 

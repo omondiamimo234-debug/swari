@@ -686,6 +686,8 @@ export interface SasaPayLimitsAndFees {
   maxDeposit: number;
   minWithdraw: number;
   maxWithdraw: number;
+  depositFeeFlat: number;
+  depositFeePct: number;
   withdrawFeeFlat: number;
   withdrawFeePct: number;
   requireManualApprovalAbove: number;

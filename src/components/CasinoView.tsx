@@ -193,6 +193,41 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
         </div>
       </section>
 
+      {/* Flagship Studio Spotlight (6 Distinct Redesigned Games) */}
+      <section aria-label="Featured casino games" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        {['aviator', 'jetx', 'spaceman', 'sweet-bonanza', 'gates-olympus', 'swari-roulette']
+          .map((id) => CASINO_GAMES.find((g) => g.id === id))
+          .filter((g): g is CasinoGame => Boolean(g))
+          .map((fg) => (
+            <button
+              key={fg.id}
+              type="button"
+              onClick={() => launchGame(fg)}
+              className="group relative aspect-[16/9] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 hover:border-amber-500/70 transition-colors cursor-pointer text-left bg-[#0B111B]"
+            >
+              <img
+                src={(casinoGameImages?.[fg.id] || '').trim() || fg.imageUrl}
+                alt={fg.title}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent"
+              />
+              <div className="absolute inset-x-2.5 bottom-2 flex items-end justify-between gap-1">
+                <div className="min-w-0">
+                  <div className="text-[10px] text-slate-300 truncate">{fg.provider}</div>
+                  <div className="text-xs font-extrabold text-white truncate leading-tight">
+                    {fg.title}
+                  </div>
+                </div>
+                <Play className="w-3.5 h-3.5 text-amber-400 fill-current shrink-0 mb-0.5" />
+              </div>
+            </button>
+          ))}
+      </section>
+
       {/* Filters & Search */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3 sm:p-4 flex flex-col gap-3">
         <div className="flex flex-wrap gap-1.5">
@@ -201,7 +236,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               key={item.id}
               type="button"
               onClick={() => setCategory(item.id)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 category === item.id
                   ? 'bg-emerald-600 text-white'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
@@ -270,18 +305,13 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] hover:border-emerald-500/60 transition-colors group cursor-pointer flex flex-col"
             >
               <div className="relative aspect-[4/3] bg-slate-950 overflow-hidden">
-                <div className="w-full h-full group-hover:scale-105 transition-transform duration-300">
-                  <CasinoGameArtwork game={game} customImageUrl={casinoGameImages?.[game.id]} />
-                </div>
-                <span className="absolute left-2 top-2 rounded bg-slate-950/85 px-2 py-0.5 text-[10px] font-bold text-emerald-300 uppercase tracking-wide">
-                  {CATEGORY_LABEL[game.category]}
-                </span>
+                <CasinoGameArtwork game={game} customImageUrl={casinoGameImages?.[game.id]} />
               </div>
 
               <div className="p-3 flex flex-col flex-1 justify-between gap-2.5">
                 <div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {game.provider} · RTP {game.rtp}
+                    {CATEGORY_LABEL[game.category]} · {game.provider} · RTP {game.rtp}
                   </div>
                   <h3 className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white leading-snug truncate">
                     {game.title}

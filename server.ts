@@ -12,14 +12,19 @@ import { ServerCasinoControlEngine } from './serverCasinoEngine';
 import {
   SasaPayChannelId,
   FinancialAuditLogEntry,
+  SasaPayMerchantBalance,
   SasaPayStatusQueryParsed,
   SasaPayVerificationChecks,
   SasaPayVerificationResult,
+  computeDepositFee,
   computeWithdrawalFee,
   createSasaPaySettingsStore,
+  evaluateSasaPayPayoutFloat,
   evaluateSasaPayVerification,
   extractSasaPayStatusResult,
+  isSasaPayMerchantFloatError,
   normalizeSasaPayPhone,
+  parseSasaPayBalanceResponse,
   parseSasaPayCallbackPayload,
   resolveSasaPayNetworkCode,
   verifySasaPayWebhookSignature,
@@ -940,6 +945,7 @@ interface PaymentLedgerEntry {
     | 'daraja-stk'
     | 'daraja-b2c';
   amount: number;
+  creditedAmount?: number;
   fee?: number;
   totalDebit?: number;
   channel?: string;
@@ -3840,7 +3846,27 @@ async function startServer() {
     variant: 'default' | 'deposit' | 'alert';
     createdAtIso: string;
   }
+  const NOTIFICATIONS_INBOX_FILE = path.join(dataDir, 'notifications_inbox.json');
   const recentBroadcastNotifications: BroadcastNotificationRecord[] = [];
+  try {
+    if (fs.existsSync(NOTIFICATIONS_INBOX_FILE)) {
+      const saved = JSON.parse(fs.readFileSync(NOTIFICATIONS_INBOX_FILE, 'utf8'));
+      if (Array.isArray(saved)) {
+        recentBroadcastNotifications.push(...saved.slice(0, 50));
+      }
+    }
+  } catch {
+    // Start fresh if unreadable
+  }
+  const persistNotificationsInboxSync = () => {
+    try {
+      const tmp = `${NOTIFICATIONS_INBOX_FILE}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(recentBroadcastNotifications.slice(0, 50), null, 2));
+      fs.renameSync(tmp, NOTIFICATIONS_INBOX_FILE);
+    } catch {
+      // Non-fatal
+    }
+  };
 
   const casinoEngine = new ServerCasinoControlEngine(dataDir, (publicCfg) => {
     broadcastRealtimeEvent('casinoControl', publicCfg);
@@ -4276,11 +4302,152 @@ async function startServer() {
       createdAtIso: new Date().toISOString(),
     };
     recentBroadcastNotifications.unshift(record);
-    if (recentBroadcastNotifications.length > 10) {
-      recentBroadcastNotifications.length = 10;
+    if (recentBroadcastNotifications.length > 50) {
+      recentBroadcastNotifications.length = 50;
     }
+    persistNotificationsInboxSync();
     broadcastRealtimeEvent('notification', record);
     res.json({ ok: true, notification: record, deliveredClients: realtimeSseClients.size });
+  });
+
+  // Admin AI Notification Composer (Gemini gemini-helium using server-side key)
+  app.post('/api/admin/notifications/ai-generate', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    const prompt = String(req.body?.prompt || '').trim().slice(0, 500);
+    const tone = String(req.body?.tone || 'exciting').trim().slice(0, 40);
+    if (!prompt) {
+      res.status(400).json({ ok: false, error: 'Enter a short topic or offer for AI to write.' });
+      return;
+    }
+    const { key: apiKey } = await resolveGeminiApiKey();
+    if (!apiKey) {
+      res.status(503).json({
+        ok: false,
+        error: 'Gemini API key is not configured. Add it in Admin Studio first.',
+      });
+      return;
+    }
+    const gamesList = CASINO_GAMES.map((g) => g.title).slice(0, 20).join(', ');
+    const limits = sasaPayStore.getSettings().limits;
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: `Write a crisp Kenyan betting notification message for SwariBet.\nTopic: ${prompt}\nTone: ${tone}`,
+        system_instruction: `You write short, high-converting push notifications for SwariBet (Kenya, licensed BCLB 42098). Current deposit min is KES ${limits.minDeposit}, withdraw min is KES ${limits.minWithdraw}. Popular games on SwariBet include: ${gamesList}. Never promise guaranteed wins. Return valid JSON matching the schema with title (max 70 chars), body (max 210 chars), url (one of "/", "/live", "/jackpot", "/casino", "/mybets"), and variant ("alert", "deposit", or "default").`,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              body: { type: 'string' },
+              url: { type: 'string' },
+              variant: { type: 'string' },
+            },
+            required: ['title', 'body', 'url', 'variant'],
+          },
+        },
+      });
+      const raw = interaction.output_text?.trim() || '{}';
+      const parsed = JSON.parse(raw) as { title?: string; body?: string; url?: string; variant?: string };
+      const title = String(parsed.title || 'SwariBet Update').trim().slice(0, 80);
+      const body = String(parsed.body || '').trim().slice(0, 240);
+      const allowedUrls = new Set(['/', '/live', '/jackpot', '/casino', '/mybets']);
+      const url = allowedUrls.has(String(parsed.url || '/')) ? String(parsed.url) : '/';
+      const variant: 'alert' | 'deposit' | 'default' =
+        parsed.variant === 'deposit' ? 'deposit' : parsed.variant === 'default' ? 'default' : 'alert';
+      if (!body) {
+        res.status(502).json({ ok: false, error: 'AI returned an empty message. Try a clearer prompt.' });
+        return;
+      }
+      res.json({ ok: true, title, body, url, variant });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? `AI generator error: ${err.message}` : 'Could not generate message.',
+      });
+    }
+  });
+
+  // Dynamic PNG app icon endpoint (supports ?maskable=1 safe-zone padding for Android WebAPK)
+  app.get('/api/app-icon.png', async (req, res) => {
+    const rawSize = Number(req.query.size || 192);
+    const size = Math.min(512, Math.max(48, Number.isFinite(rawSize) ? Math.round(rawSize) : 192));
+    const isMaskable = String(req.query.maskable || '') === '1';
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    try {
+      const iconCandidate = String(siteConfig.appLogoUrl || siteConfig.faviconUrl || siteConfig.logoUrl || '').trim();
+      if (iconCandidate) {
+        const buf = await loadOgImageBuffer(iconCandidate);
+        if (buf) {
+          if (isMaskable) {
+            const innerSize = Math.round(size * 0.72);
+            const inner = await sharp(buf)
+              .resize(innerSize, innerSize, { fit: 'contain', background: { r: 11, g: 17, b: 27, alpha: 0 } })
+              .png()
+              .toBuffer();
+            const padded = await sharp({
+              create: {
+                width: size,
+                height: size,
+                channels: 4,
+                background: { r: 11, g: 17, b: 27, alpha: 1 },
+              },
+            })
+              .composite([{ input: inner, gravity: 'center' }])
+              .png()
+              .toBuffer();
+            res.send(padded);
+            return;
+          }
+          const png = await sharp(buf)
+            .resize(size, size, { fit: 'cover', position: 'centre' })
+            .png()
+            .toBuffer();
+          res.send(png);
+          return;
+        }
+      }
+    } catch {
+      // Fallback to branded SVG badge below
+    }
+    const radius = isMaskable ? 0 : Math.round(size * 0.22);
+    const fontSize = Math.round(size * (isMaskable ? 0.44 : 0.56));
+    const fallbackSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#10B981"/>
+          <stop offset="100%" stop-color="#F97316"/>
+        </linearGradient>
+      </defs>
+      <rect width="${size}" height="${size}" rx="${radius}" ry="${radius}" fill="url(#bg)"/>
+      <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#0B111B" font-family="Arial, sans-serif" font-weight="900" font-size="${fontSize}">S</text>
+    </svg>`;
+    const fallbackPng = await sharp(Buffer.from(fallbackSvg)).png().toBuffer();
+    res.send(fallbackPng);
+  });
+
+  // Monochrome transparent silhouette badge PNG required by Android notifications (prevents Chrome globe fallback)
+  app.get('/api/app-badge.png', async (req, res) => {
+    const rawSize = Number(req.query.size || 96);
+    const size = Math.min(256, Math.max(48, Number.isFinite(rawSize) ? Math.round(rawSize) : 96));
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    const pad = Math.round(size * 0.14);
+    const stroke = Math.max(2, Math.round(size * 0.06));
+    const fontSize = Math.round(size * 0.52);
+    const badgeSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+      <rect x="${pad}" y="${pad}" width="${size - pad * 2}" height="${size - pad * 2}" rx="${Math.round(size * 0.22)}" fill="none" stroke="#FFFFFF" stroke-width="${stroke}"/>
+      <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#FFFFFF" font-family="Arial, sans-serif" font-weight="900" font-size="${fontSize}">S</text>
+    </svg>`;
+    const badgePng = await sharp(Buffer.from(badgeSvg)).png().toBuffer();
+    res.send(badgePng);
   });
 
   // ---------------------------------------------------------------------------
@@ -4289,7 +4456,7 @@ async function startServer() {
   setPushIconResolver(() => {
     const rawIcon = String(siteConfig.appLogoUrl || siteConfig.faviconUrl || siteConfig.logoUrl || '').trim();
     const versioned = rawIcon ? appendAssetVersion(rawIcon, siteConfig.updatedAtIso || '') : '';
-    if (!versioned) return `${PUSH_DOMAIN}/assets/logo-192.png`;
+    if (!versioned) return `${PUSH_DOMAIN}/api/app-icon.png?size=192`;
     if (versioned.startsWith('https://') || versioned.startsWith('http://')) return versioned;
     return `${PUSH_DOMAIN}${versioned.startsWith('/') ? '' : '/'}${versioned}`;
   });
@@ -4967,12 +5134,18 @@ async function startServer() {
     if (inFlightDepositCredits.has(entry.reference)) return;
     inFlightDepositCredits.add(entry.reference);
 
+    const walletCreditAmount = Number(
+      (entry.creditedAmount !== undefined && Number.isFinite(entry.creditedAmount)
+        ? entry.creditedAmount
+        : entry.amount
+      ).toFixed(2)
+    );
     const existing = getOrInitServerWallet(entry.uid);
     const alreadyInServerWallet = existing.creditedPaymentRefs.includes(entry.reference);
     if (!alreadyInServerWallet) {
       const updated = applyServerWalletChange({
         uid: entry.uid,
-        delta: entry.amount,
+        delta: walletCreditAmount,
         kind: 'real',
         label: `Deposit ${entry.receiptNumber || entry.reference} (${entry.provider.toUpperCase()})`,
         opId: `srv_dep_${entry.reference}`,
@@ -4990,7 +5163,7 @@ async function startServer() {
         fakeBalance: updated.fakeBalance,
         updatedAtMs: updated.updatedAtMs,
         depositConfirmed: true,
-        amount: entry.amount,
+        amount: walletCreditAmount,
         currency: entry.currency || 'KES',
         reference: entry.receiptNumber || entry.reference,
       });
@@ -4998,7 +5171,7 @@ async function startServer() {
       void sendVerifiedDepositNotification({
         uid: entry.uid,
         reference: entry.reference,
-        amount: entry.amount,
+        amount: walletCreditAmount,
         currency: entry.currency || 'KES',
         receiptNumber: entry.receiptNumber,
       }).catch(() => {});
@@ -5018,7 +5191,7 @@ async function startServer() {
       uid: entry.uid,
       reference: entry.reference,
       receiptNumber: entry.receiptNumber,
-      amount: entry.amount,
+      amount: walletCreditAmount,
       currency: entry.currency || 'KES',
       countryCode: entry.countryCode || 'KE',
       phone: entry.phone,
@@ -6083,19 +6256,37 @@ async function startServer() {
     odds: {
       name: 'Leo · Sports & Odds AI',
       systemInstruction:
-        'You are Leo, a crisp, helpful Kenyan sportsbook specialist on SwariBet. Explain 1X2, Double Chance, BTTS, Over/Under 2.5, accumulator tickets (1 loss fails the multibet; tickets settle strictly after the real final whistle), real start/end kickoff times in EAT, Daily & Mega Jackpots, and ticket codes concisely in plain language.',
+        'You are Leo, a crisp, helpful Kenyan sportsbook specialist on SwariBet.',
     },
     mpesa: {
       name: 'Amani · M-Pesa & Wallet AI',
       systemInstruction:
-        'You are Amani, the SwariBet M-Pesa and wallet specialist. Help players with instant M-Pesa STK Push deposits (min KES 50), withdrawals (min KES 150), checking pending M-Pesa prompts, referral rewards (KES 10 each for referrer and invited friend), and responsible daily limits. Never mention hidden backend rules or internal taxes; keep responses concise and clear.',
+        'You are Amani, the SwariBet SasaPay/M-Pesa and wallet specialist.',
     },
     casino: {
       name: 'Zuri · Casino & Jackpots AI',
       systemInstruction:
-        'You are Zuri, SwariBet Crash & Casino concierge. Guide players on Aviator, JetX, Spaceman, Mines, Plinko, European & Lightning Roulette, VIP Blackjack, Baccarat, and Video Slots (RTP, min KES 10 stakes, instant cashouts, and fair RNG rounds). Keep replies crisp and friendly.',
+        'You are Zuri, SwariBet Crash, Casino & All-Games concierge.',
     },
   };
+
+  function buildSupportSystemInstruction(channel: Exclude<SupportChannel, 'admin'>): string {
+    const limits = sasaPayStore.getSettings().limits;
+    const gameCatalog = CASINO_GAMES.map(
+      (g) => `${g.title} (${g.category}, RTP ${g.rtp}, min stake KES ${g.minBet})`
+    ).join('; ');
+    const baseRole = AI_SUPPORT_AGENTS[channel].systemInstruction;
+    return `${baseRole}
+Official SwariBet facts (always use these exact values):
+- Brand: ${siteConfig.siteName || 'SwariBet'} (swaribet.shop), licensed and regulated in Kenya by BCLB under license **BCLB 42098** (18+ only, play responsibly).
+- Support email: support@swaribet.shop.
+- Payments (SasaPay): M-PESA (NetworkCode 63902), Airtel Money (63903), SasaPay Wallet (0).
+- Live limits: Minimum Deposit KES ${limits.minDeposit}, Maximum Deposit KES ${limits.maxDeposit.toLocaleString()}. Minimum Withdrawal KES ${limits.minWithdraw}, Maximum Withdrawal KES ${limits.maxWithdraw.toLocaleString()}.
+- Fees (transparently shown before confirmation): Deposit fee ${limits.depositFeePct}%${limits.depositFeeFlat > 0 ? ` + KES ${limits.depositFeeFlat}` : ''}; Withdrawal fee ${limits.withdrawFeePct}%${limits.withdrawFeeFlat > 0 ? ` + KES ${limits.withdrawFeeFlat}` : ''} (deducted from payout amount).
+- Sports & Jackpots: Live & pre-match Football, Basketball, Tennis, and Cricket (1X2, Double Chance, BTTS, Over/Under, Accumulators/Multibets settled after the official final whistle), Daily Jackpot, Mega Jackpot, and Virtual Sports Leagues.
+- Complete Casino & Crash Games Catalog: ${gameCatalog}.
+Keep replies warm, accurate, concise (2–4 sentences unless listing games), and never invent games or promise guaranteed winnings. If a player has a stuck payment or needs account-level action, invite them to switch to the **Live Admin Support** tab.`;
+  }
 
   async function resolveSupportCaller(req: express.Request): Promise<{
     threadId: string;
@@ -6311,10 +6502,13 @@ async function startServer() {
         apiKey,
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
+      const promptInput = historyLines
+        ? `${historyLines}\nPlayer: ${text}`.slice(-6000)
+        : `Player: ${text}`;
       const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
-        input: historyLines || text,
-        system_instruction: agent.systemInstruction,
+        model: 'gemini-helium',
+        input: promptInput,
+        system_instruction: buildSupportSystemInstruction(channelRaw),
         store: false,
       });
 
@@ -6423,9 +6617,9 @@ async function startServer() {
         .join('\n');
 
       const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
-        input: historyLines || text,
-        system_instruction: agent.systemInstruction,
+        model: 'gemini-helium',
+        input: historyLines ? `${historyLines}\nPlayer: ${text}`.slice(-6000) : `Player: ${text}`,
+        system_instruction: buildSupportSystemInstruction(channel),
         store: false,
       });
 
@@ -7506,6 +7700,96 @@ async function startServer() {
     return result.token;
   }
 
+  async function fetchSasaPayMerchantBalance(
+    cfg: ReturnType<typeof getGatewayRuntimeConfig>
+  ): Promise<
+    | { ok: true; environment: 'sandbox' | 'production'; merchantCodeMasked: string; balance: SasaPayMerchantBalance }
+    | { ok: false; environment: 'sandbox' | 'production'; status: number; error: string }
+  > {
+    const cleanId = sanitizeGatewayCredential(cfg.apiKey);
+    const cleanSecret = sanitizeGatewayCredential(cfg.secretKey);
+    const effectiveMerchantCode = sanitizeGatewayCredential(
+      (cfg.defaultMerchantType === 'till'
+        ? cfg.tillCode || cfg.paybillCode
+        : cfg.paybillCode || cfg.tillCode) || cfg.merchantCode
+    );
+    const v1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
+    const environment: 'sandbox' | 'production' = v1Base.includes('sandbox.sasapay.app')
+      ? 'sandbox'
+      : 'production';
+    const merchantCodeMasked = effectiveMerchantCode
+      ? `${effectiveMerchantCode.slice(0, 2)}•••${effectiveMerchantCode.slice(-2)}`
+      : '';
+
+    if (!cleanId || !cleanSecret || !effectiveMerchantCode) {
+      return {
+        ok: false,
+        environment,
+        status: 400,
+        error: 'SasaPay Client ID, Client Secret, and Merchant Code are required to check merchant balance.',
+      };
+    }
+
+    const v2Base = v1Base.replace(/\/api\/v1$/, '/api/v2');
+    const queryCandidates = [
+      `${v1Base}/payments/check-balance/?MerchantCode=${encodeURIComponent(effectiveMerchantCode)}`,
+      `${v2Base}/waas/merchant-balances/?merchantCode=${encodeURIComponent(effectiveMerchantCode)}`,
+    ];
+
+    const callWithToken = async (url: string, forceRefresh: boolean) => {
+      const token = await getSasaPayToken(v1Base, cleanId, cleanSecret, forceRefresh);
+      return fetch(url, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+    };
+
+    let lastStatus = 502;
+    let lastError = 'Could not read SasaPay merchant balance.';
+    try {
+      for (const url of queryCandidates) {
+        let resp = await callWithToken(url, false);
+        if (resp.status === 401) {
+          resp = await callWithToken(url, true);
+        }
+        lastStatus = resp.status;
+        const json = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+        if (resp.ok && json) {
+          const parsed = parseSasaPayBalanceResponse(json);
+          if (parsed) {
+            return { ok: true, environment, merchantCodeMasked, balance: parsed };
+          }
+          lastError = String(
+            json.detail || json.message || json.ResponseDescription || 'Unexpected SasaPay balance response format.'
+          );
+          continue;
+        }
+        if (json) {
+          lastError = String(
+            json.detail || json.message || json.ResponseDescription || `SasaPay balance check HTTP ${resp.status}.`
+          );
+        } else {
+          lastError = `SasaPay balance check returned HTTP ${resp.status}.`;
+        }
+        if (resp.status !== 404 && resp.status !== 405) {
+          break;
+        }
+      }
+      return { ok: false, environment, status: lastStatus, error: lastError };
+    } catch (err) {
+      return {
+        ok: false,
+        environment,
+        status: 502,
+        error: err instanceof Error ? err.message : 'SasaPay merchant balance check timed out.',
+      };
+    }
+  }
+
   async function getOAuthClientToken(baseUrl: string, clientId: string, clientSecret: string, label: string): Promise<string> {
     const cleanRoot = baseUrl.replace(/\/api\/v1\/?$/, '');
     const authUrl = `${cleanRoot}/oauth/v1/generate?grant_type=client_credentials`;
@@ -8306,6 +8590,26 @@ async function startServer() {
     });
   });
 
+  app.get('/api/admin/sasapay/balance', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getGatewayRuntimeConfig('sasapay');
+    const balRes = await fetchSasaPayMerchantBalance(cfg);
+    if (!balRes.ok) {
+      res.status(balRes.status >= 400 && balRes.status < 600 ? balRes.status : 502).json({
+        ok: false,
+        environment: balRes.environment,
+        error: balRes.error,
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      environment: balRes.environment,
+      merchantCodeMasked: balRes.merchantCodeMasked,
+      balance: balRes.balance,
+    });
+  });
+
   app.post('/api/admin/sasapay/test-callback', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const cfg = getGatewayRuntimeConfig('sasapay');
@@ -8411,27 +8715,72 @@ async function startServer() {
       const networkCode = entry.networkCode || resolveSasaPayNetworkCode(entry.channel, norm.localKe);
       const sasaV1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
       const callback = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/sasapay/callback', req);
-      try {
-        const token = await getSasaPayToken(sasaV1Base, cleanClientId, cleanClientSecret, false);
-        const resp = await fetch(`${sasaV1Base}${cfg.withdrawPath}`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            MerchantCode: effectiveMerchantCode,
-            MerchantTransactionReference: entry.reference,
-            Amount: entry.amount.toFixed(2),
-            Currency: 'KES',
-            ReceiverNumber: norm.normalizedSasaPay,
-            Channel: networkCode,
-            Reason: 'SwariBet wallet withdrawal (approved)',
-            CallBackURL: callback,
-          }),
-          signal: AbortSignal.timeout(15000),
+      const netPayout = Math.max(
+        0,
+        Number((Number(entry.amount) - Number(entry.fee || 0)).toFixed(2))
+      );
+      if (netPayout < 1) {
+        res.status(400).json({ ok: false, error: 'Net payout after withdrawal fee must be at least KES 1.' });
+        return;
+      }
+
+      // Pre-flight live SasaPay merchant balance check before attempting disbursement
+      const balCheck = await fetchSasaPayMerchantBalance(cfg);
+      if (balCheck.ok) {
+        const floatStatus = evaluateSasaPayPayoutFloat({
+          balance: balCheck.balance,
+          netPayout,
         });
+        if (!floatStatus.sufficient) {
+          recordFinancialAudit({
+            event: 'withdraw_manual_review',
+            reference: entry.reference,
+            uid: entry.uid,
+            actorEmail: authUser.email,
+            channel: entry.channel,
+            networkCode,
+            amount: entry.amount,
+            fee: entry.fee,
+            currency: entry.currency || 'KES',
+            status: 'pending_review',
+            note: `Approval paused — ${floatStatus.reason}`,
+          });
+          res.status(409).json({
+            ok: false,
+            error: floatStatus.reason,
+            merchantBalance: balCheck.balance,
+          });
+          return;
+        }
+      }
+
+      try {
+        const sendApprovedB2c = async (forceRefresh: boolean) => {
+          const token = await getSasaPayToken(sasaV1Base, cleanClientId, cleanClientSecret, forceRefresh);
+          return fetch(`${sasaV1Base}${cfg.withdrawPath}`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              MerchantCode: effectiveMerchantCode,
+              MerchantTransactionReference: entry.reference,
+              Amount: netPayout.toFixed(2),
+              Currency: 'KES',
+              ReceiverNumber: norm.normalizedSasaPay,
+              Channel: networkCode,
+              Reason: 'SwariBet wallet withdrawal (approved)',
+              CallBackURL: callback,
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+        };
+        let resp = await sendApprovedB2c(false);
+        if (resp.status === 401) {
+          resp = await sendApprovedB2c(true);
+        }
         const data = (await resp.json().catch(() => ({}))) as {
           status?: boolean;
           detail?: string;
@@ -8694,7 +9043,10 @@ async function startServer() {
       }
     }
 
-    const creditedAmount = Number(amount.toFixed(2));
+    const depositQuote = computeDepositFee(amount, sasaSettings.limits);
+    const creditedAmount = Number(depositQuote.creditAmount.toFixed(2));
+    const depositFee = depositQuote.fee;
+    const chargeAmount = Number(depositQuote.chargeAmount.toFixed(2));
     const cfg = getGatewayRuntimeConfig('sasapay');
     prunePaymentLedger();
 
@@ -8743,7 +9095,9 @@ async function startServer() {
       flow: isHostedCheckout ? 'sasapay-checkout' : 'sasapay-c2b',
       channel,
       ...(networkCode ? { networkCode } : {}),
-      amount: creditedAmount,
+      amount: chargeAmount,
+      creditedAmount,
+      fee: depositFee,
       phone: localPhone,
       currency: isHostedCheckout && requestedCurrency === 'USD' ? 'USD' : 'KES',
       countryCode: isHostedCheckout ? requestedCountry : 'KE',
@@ -8807,7 +9161,7 @@ async function startServer() {
         const hostedPayload = {
           MerchantCode: effectiveMerchantCode,
           Currency: requestedCurrency === 'USD' ? 'USD' : 'KES',
-          Amount: creditedAmount.toFixed(2),
+          Amount: chargeAmount.toFixed(2),
           AccountReference: reference,
           TransactionDesc: 'SwariBet wallet deposit',
           CallBackURL: callback,
@@ -8881,10 +9235,11 @@ async function startServer() {
           uid: authUser.uid,
           actorEmail: authUser.email,
           channel,
-          amount: creditedAmount,
+          amount: chargeAmount,
+          fee: depositFee,
           currency: hostedPayload.Currency,
           status: 'pending',
-          note: 'SasaPay hosted checkout link generated.',
+          note: `SasaPay hosted checkout link generated (credit ${creditedAmount}, fee ${depositFee}, charged ${chargeAmount}).`,
         });
         res.json({
           ok: true,
@@ -8893,6 +9248,8 @@ async function startServer() {
           checkoutRequestId: reference,
           authorizationUrl: checkoutUrl,
           creditedAmount,
+          chargeAmount,
+          fee: depositFee,
           message: 'Complete your payment securely on SasaPay Hosted Checkout. Your wallet credits only after server verification.',
         });
         return;
@@ -8922,7 +9279,7 @@ async function startServer() {
             MerchantCode: effectiveMerchantCode,
             NetworkCode: networkCode,
             Currency: 'KES',
-            Amount: creditedAmount.toFixed(2),
+            Amount: chargeAmount.toFixed(2),
             CallBackURL: callback,
             PhoneNumber: internationalPhone,
             TransactionDesc: 'SwariBet wallet deposit',
@@ -9002,10 +9359,11 @@ async function startServer() {
         actorEmail: authUser.email,
         channel,
         networkCode,
-        amount: creditedAmount,
+        amount: chargeAmount,
+        fee: depositFee,
         currency: 'KES',
         status: 'pending',
-        note: `SasaPay C2B initiated to ${internationalPhone} (NetworkCode ${networkCode}).`,
+        note: `SasaPay C2B initiated to ${internationalPhone} (NetworkCode ${networkCode}; credit KES ${creditedAmount}, fee KES ${depositFee}, charged KES ${chargeAmount}).`,
       });
       res.json({
         ok: true,
@@ -9015,10 +9373,12 @@ async function startServer() {
         normalizedPhone: internationalPhone,
         networkCode,
         creditedAmount,
+        chargeAmount,
+        fee: depositFee,
         message:
           data.detail ||
           data.CustomerMessage ||
-          `SasaPay prompt sent to ${internationalPhone} (${networkCode}). Enter your PIN to complete.`,
+          `SasaPay prompt sent to ${internationalPhone} (${networkCode}) for KES ${chargeAmount.toLocaleString()}. Enter your PIN to complete.`,
       });
       return;
 
@@ -9119,6 +9479,13 @@ async function startServer() {
     }
 
     const { fee, totalDebit, netPayout } = computeWithdrawalFee(amount, sasaSettings.limits);
+    if (netPayout < 1) {
+      res.status(400).json({
+        ok: false,
+        error: 'Net payout after the withdrawal fee must be at least KES 1.',
+      });
+      return;
+    }
     const walletRec = playersWalletStore.get(authUser.uid);
     const seenPendingWithdrawRefs = new Set<string>();
     let pendingWithdrawTotal = 0;
@@ -9143,10 +9510,10 @@ async function startServer() {
           fakeBal > 0 && realBal >= totalDebit && availableForWithdraw < totalDebit
             ? `You already have reserved/pending withdrawals totaling KES ${pendingWithdrawTotal.toLocaleString()}. Available real balance: KES ${availableForWithdraw.toLocaleString()}.`
             : fakeBal > 0
-            ? `Insufficient real balance. Promo/bonus balance (KES ${fakeBal.toLocaleString()}) cannot be withdrawn. Need KES ${totalDebit.toLocaleString()} (incl. KES ${fee} fee). Available: KES ${availableForWithdraw.toLocaleString()}.`
+            ? `Insufficient real balance. Promo/bonus balance (KES ${fakeBal.toLocaleString()}) cannot be withdrawn. Need KES ${totalDebit.toLocaleString()}. Available: KES ${availableForWithdraw.toLocaleString()}.`
             : pendingWithdrawTotal > 0
             ? `Insufficient available balance. Reserved pending withdrawals: KES ${pendingWithdrawTotal.toLocaleString()}. Available: KES ${availableForWithdraw.toLocaleString()}.`
-            : `Insufficient balance. Need KES ${totalDebit.toLocaleString()} (KES ${amount.toLocaleString()} + KES ${fee} fee). Available: KES ${availableForWithdraw.toLocaleString()}.`,
+            : `Insufficient balance. Need KES ${totalDebit.toLocaleString()}. Available: KES ${availableForWithdraw.toLocaleString()}.`,
       });
       return;
     }
@@ -9228,6 +9595,40 @@ async function startServer() {
       const sasaV1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
       const callback = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/sasapay/callback', req);
 
+      // Pre-flight check against live SasaPay merchant account balance before calling B2C
+      const balCheck = await fetchSasaPayMerchantBalance(cfg);
+      if (balCheck.ok) {
+        const floatStatus = evaluateSasaPayPayoutFloat({
+          balance: balCheck.balance,
+          netPayout,
+        });
+        if (!floatStatus.sufficient) {
+          const accountBreakdown = balCheck.balance.accounts
+            .map((a) => `${a.label}: ${balCheck.balance.currency} ${a.balance.toFixed(2)}`)
+            .join(', ');
+          recordFinancialAudit({
+            event: 'withdraw_failed_reversed',
+            reference,
+            uid: authUser.uid,
+            actorEmail: authUser.email,
+            channel,
+            networkCode,
+            amount,
+            fee,
+            currency: 'KES',
+            status: 'failed',
+            note: `Pre-flight balance check blocked B2C before debit — ${floatStatus.reason}${
+              accountBreakdown ? ` [${accountBreakdown}]` : ''
+            }`,
+          });
+          res.status(503).json({
+            ok: false,
+            error: 'Withdrawals are temporarily delayed. Please try again shortly or contact support.',
+          });
+          return;
+        }
+      }
+
       const sendB2c = async (forceRefresh: boolean) => {
         const token = await getSasaPayToken(sasaV1Base, cfg.apiKey, cfg.secretKey, forceRefresh);
         return fetch(`${sasaV1Base}${cfg.withdrawPath}`, {
@@ -9262,6 +9663,10 @@ async function startServer() {
       };
       if (!response.ok || data.status === false || (data.ResponseCode && data.ResponseCode !== '0')) {
         const errMsg = data.detail || data.message || data.ResponseDescription || 'SasaPay payout could not be initiated.';
+        const isMerchantInternalErr = isSasaPayMerchantFloatError(errMsg);
+        const playerErrorMsg = isMerchantInternalErr
+          ? 'Withdrawals are temporarily delayed. Please try again shortly or contact support.'
+          : errMsg;
         recordFinancialAudit({
           event: 'withdraw_failed_reversed',
           reference,
@@ -9273,9 +9678,12 @@ async function startServer() {
           fee,
           currency: 'KES',
           status: 'failed',
-          note: `SasaPay rejected payout before debit: ${errMsg}`,
+          note: `SasaPay rejected payout before debit (raw provider message): ${errMsg}`,
         });
-        res.status(response.status >= 400 ? response.status : 502).json({ ok: false, error: errMsg });
+        res.status(isMerchantInternalErr ? 503 : response.status >= 400 ? response.status : 502).json({
+          ok: false,
+          error: playerErrorMsg,
+        });
         return;
       }
       const entry: PaymentLedgerEntry = {
@@ -9329,6 +9737,8 @@ async function startServer() {
       return;
 
     } catch (err) {
+      const rawErr = err instanceof Error ? err.message : 'SasaPay disbursement failed before debit.';
+      const isMerchantInternalErr = isSasaPayMerchantFloatError(rawErr);
       recordFinancialAudit({
         event: 'withdraw_failed_reversed',
         reference,
@@ -9340,11 +9750,13 @@ async function startServer() {
         fee,
         currency: 'KES',
         status: 'failed',
-        note: err instanceof Error ? err.message : 'SasaPay disbursement failed before debit.',
+        note: rawErr,
       });
-      res.status(502).json({
+      res.status(isMerchantInternalErr ? 503 : 502).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'SasaPay disbursement failed.',
+        error: isMerchantInternalErr
+          ? 'Withdrawals are temporarily delayed. Please try again shortly or contact support.'
+          : rawErr,
       });
     }
   });
@@ -9998,14 +10410,18 @@ async function startServer() {
       !parsedCb.merchantCode ||
       allowedMerchantCodes.size === 0 ||
       allowedMerchantCodes.has(parsedCb.merchantCode);
+    const expectedNetPayout = Math.max(0, Number((entry.amount - (entry.fee || 0)).toFixed(2)));
     const amountOk =
       parsedCb.amount !== undefined &&
       Number.isFinite(parsedCb.amount) &&
-      Math.abs(parsedCb.amount - entry.amount) < 0.01;
+      (Math.abs(parsedCb.amount - expectedNetPayout) < 0.01 ||
+        Math.abs(parsedCb.amount - entry.amount) < 0.01);
     const completedSet = new Set(['success', 'successful', 'completed', 'paid', 'settled']);
+    const pendingSet = new Set(['pending', 'processing', 'initiated', 'queued', 'in_progress', 'in progress']);
     const failedSet = new Set(['failed', 'fail', 'cancelled', 'canceled', 'expired', 'rejected', 'reversed']);
+    const isPendingCb = pendingSet.has(parsedCb.statusText);
 
-    if ((parsedCb.resultCode === '0' || completedSet.has(parsedCb.statusText) || parsedCb.paidFlag === true) && merchantOk && amountOk && !failedSet.has(parsedCb.statusText)) {
+    if ((parsedCb.resultCode === '0' || completedSet.has(parsedCb.statusText) || parsedCb.paidFlag === true) && merchantOk && amountOk && !failedSet.has(parsedCb.statusText) && !isPendingCb) {
       entry.status = 'completed';
       entry.receiptNumber = parsedCb.receiptNumber || entry.receiptNumber;
       entry.resultDesc = parsedCb.resultDesc || 'SasaPay payout confirmed.';
@@ -10019,7 +10435,7 @@ async function startServer() {
         amount: parsedCb.amount,
         note: `Payout confirmed (${entry.receiptNumber || entry.reference}).`,
       });
-    } else if ((parsedCb.resultCode && parsedCb.resultCode !== '0') || failedSet.has(parsedCb.statusText) || parsedCb.paidFlag === false) {
+    } else if (!isPendingCb && ((parsedCb.resultCode && parsedCb.resultCode !== '0') || failedSet.has(parsedCb.statusText))) {
       entry.status = 'failed';
       entry.resultDesc = parsedCb.resultDesc || 'SasaPay payout failed or was rejected.';
       recordPaymentCallbackLog({
@@ -10477,75 +10893,52 @@ async function startServer() {
 
   // Dynamic Web App Manifest so Admin Name & App Logo update installed PWAs
   app.get('/manifest.webmanifest', async (req, res) => {
-    const origin = resolveOriginUrl(req);
-    const siteName = siteConfig.siteName || 'SwariBet';
-    const customAppIcon = siteConfig.appLogoUrl || siteConfig.logoUrl || '';
-    const iconVersion = siteConfig.updatedAtIso
-      ? Date.parse(siteConfig.updatedAtIso) || Date.now()
-      : Date.now();
-    const icons = customAppIcon
-      ? [
-          {
-            src: appendAssetVersion(absolutizeAssetUrl(origin, customAppIcon), iconVersion),
-            sizes: '192x192',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: appendAssetVersion(absolutizeAssetUrl(origin, customAppIcon), iconVersion),
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: appendAssetVersion(absolutizeAssetUrl(origin, customAppIcon), iconVersion),
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'maskable',
-          },
-        ]
-      : [];
-
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
     await syncSiteConfigFromFirestore().catch(() => {});
     const syncedName = siteConfig.siteName || 'SwariBet';
-    const syncedAppIcon = siteConfig.appLogoUrl || siteConfig.logoUrl || '';
     const syncedVersion = siteConfig.updatedAtIso
-      ? Date.parse(siteConfig.updatedAtIso) || iconVersion
-      : iconVersion;
-    const syncedIcons = syncedAppIcon
-      ? [
-          {
-            src: appendAssetVersion(absolutizeAssetUrl(origin, syncedAppIcon), syncedVersion),
-            sizes: '192x192',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: appendAssetVersion(absolutizeAssetUrl(origin, syncedAppIcon), syncedVersion),
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: appendAssetVersion(absolutizeAssetUrl(origin, syncedAppIcon), syncedVersion),
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'maskable',
-          },
-        ]
-      : icons;
+      ? Date.parse(siteConfig.updatedAtIso) || Date.now()
+      : Date.now();
+    // Always serve guaranteed PNG icons with separate `any` and padded `maskable` entries for true WebAPK installation
+    const syncedIcons = [
+      {
+        src: `/api/app-icon.png?size=192&v=${syncedVersion}`,
+        sizes: '192x192',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: `/api/app-icon.png?size=512&v=${syncedVersion}`,
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: `/api/app-icon.png?size=512&maskable=1&v=${syncedVersion}`,
+        sizes: '512x512',
+        type: 'image/png',
+        purpose: 'maskable',
+      },
+      {
+        src: `/api/app-badge.png?size=96&v=${syncedVersion}`,
+        sizes: '96x96',
+        type: 'image/png',
+        purpose: 'monochrome',
+      },
+    ];
     res.json({
       id: '/',
       name: `${syncedName} — Sports Betting & Casino`,
-      short_name: syncedName.slice(0, 16) || 'SwariBet',
+      short_name: syncedName.slice(0, 12) || 'SwariBet',
       description: `${syncedName} — Kenya's fast sportsbook, live in-play betting, Mega Jackpots, and Aviator crash casino with instant M-Pesa payouts.`,
       theme_color: '#0B111B',
       background_color: '#0B111B',
       display: 'standalone',
+      orientation: 'portrait-primary',
+      categories: ['sports', 'games', 'entertainment'],
       start_url: '/',
       scope: '/',
       icons: syncedIcons,

@@ -1,17 +1,17 @@
 import { CasinoGame, JackpotPool, MatchItem, SportId } from '../types/sportsbook';
 
 export const ASSETS = {
-  coverAviator: '/src/assets/images/game_aviator_plane_1797438525048.jpg',
+  coverAviator: '/src/assets/images/aviator_spribe_hero_1797762729836.jpg',
   coverJetxSpace: '/src/assets/images/game_jetx_space_1797438528243.jpg',
-  coverSweetBonanza: '/src/assets/images/game_sweet_bonanza_1797438525225.jpg',
-  coverGatesOlympus: '/src/assets/images/game_gates_olympus_1797438525941.jpg',
+  coverSweetBonanza: '/src/assets/images/sweet_bonanza_realm_1797762731755.jpg',
+  coverGatesOlympus: '/src/assets/images/gates_olympus_throne_1797762731362.jpg',
   coverBigBass: '/src/assets/images/game_big_bass_1797438527394.jpg',
-  coverRouletteBlackjack: '/src/assets/images/game_roulette_blackjack_1797438530376.jpg',
+  coverRouletteBlackjack: '/src/assets/images/roulette_vip_studio_1797762734144.jpg',
   realisticFruits: '/src/assets/images/realistic_fruits_reels_1797449868539.jpg',
-  stageSpaceman: '/src/assets/images/realistic_spaceman_orbit_1797449869972.jpg',
+  stageSpaceman: '/src/assets/images/spaceman_orbit_stage_1797762732560.jpg',
   stageBalloon: '/src/assets/images/realistic_balloon_stadium_1797449869000.jpg',
   stageHelicopter: '/src/assets/images/realistic_helicopter_cricket_1797449869078.jpg',
-  stageFighterJet: '/src/assets/images/realistic_fighter_jet_1797449867634.jpg',
+  stageFighterJet: '/src/assets/images/jetx_smartsoft_stage_1797762730120.jpg',
   realisticMinesPlinko: '/src/assets/images/realistic_mines_plinko_1797449870819.jpg',
   coverAvionix: '/src/assets/images/casino_avionix_jet_1797534787900.jpg',
   coverAviatrix: '/src/assets/images/casino_aviatrix_plane_1797534790441.jpg',

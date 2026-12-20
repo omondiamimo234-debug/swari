@@ -213,8 +213,10 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     maxDeposit: 250000,
     minWithdraw: MIN_WITHDRAW_KES,
     maxWithdraw: 150000,
+    depositFeeFlat: 0,
+    depositFeePct: 10,
     withdrawFeeFlat: 0,
-    withdrawFeePct: 0,
+    withdrawFeePct: 10,
     requireManualApprovalAbove: 50000,
     indicativeUsdToKesRate: 129,
   };
@@ -269,10 +271,18 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   }, [keNetworkOverride, parsedPhone]);
 
   const estimatedWithdrawFee = useMemo(
-    () => Math.round(effectiveLimits.withdrawFeeFlat + (Math.max(0, withdrawAmount) * effectiveLimits.withdrawFeePct) / 100),
+    () =>
+      Math.min(
+        Math.max(0, withdrawAmount),
+        Math.round(
+          (effectiveLimits.withdrawFeeFlat || 0) +
+            (Math.max(0, withdrawAmount) * (effectiveLimits.withdrawFeePct || 0)) / 100
+        )
+      ),
     [withdrawAmount, effectiveLimits.withdrawFeeFlat, effectiveLimits.withdrawFeePct]
   );
-  const estimatedTotalDebit = Math.max(0, withdrawAmount) + estimatedWithdrawFee;
+  const estimatedTotalDebit = Math.max(0, withdrawAmount);
+  const estimatedWithdrawNet = Math.max(0, withdrawAmount - estimatedWithdrawFee);
   const activeDepositChannelObj = enabledDepositChannels.find((c) => c.id === selectedDepositMethod);
   const isHostedDepositSelected = Boolean(activeDepositChannelObj?.hosted);
 
@@ -409,11 +419,20 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
   const cleanPhone = (raw: string) => normalizePhoneForStorage(raw, selectedCountryCode);
   const numericAmount = Math.max(0, Math.floor(Number(amountInput) || 0));
+  const estimatedDepositFee = useMemo(
+    () =>
+      Math.round(
+        (effectiveLimits.depositFeeFlat || 0) +
+          (Math.max(0, numericAmount) * (effectiveLimits.depositFeePct || 0)) / 100
+      ),
+    [numericAmount, effectiveLimits.depositFeeFlat, effectiveLimits.depositFeePct]
+  );
+  const estimatedDepositTotal = Math.max(0, numericAmount) + estimatedDepositFee;
   const hasAnyDepositOption = paymentConfigured || matchingAccounts.length > 0;
   const activeBarCount =
     tab === 'deposit'
       ? depositStep === 1
-        ? numericAmount >= MIN_DEPOSIT_KES
+        ? numericAmount >= effectiveMinDeposit
           ? 2
           : 1
         : processing
@@ -457,7 +476,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       });
       return;
     }
-    const minNeeded = depositGateways.length > 0 ? Math.min(MIN_DEPOSIT_KES, effectiveMinDeposit) : effectiveMinDeposit;
+    const minNeeded = Math.max(1, effectiveMinDeposit);
     if (numericAmount < minNeeded || numericAmount > Math.max(250000, effectiveMaxDeposit)) {
       setNotice({
         type: 'err',
@@ -703,8 +722,8 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         type: 'err',
         text:
           safeFakeBalance > 0
-            ? `Need KES ${estimatedTotalDebit.toLocaleString()} (incl. KES ${estimatedWithdrawFee} fee). Only KES ${safeRealBalance.toLocaleString()} real cash is withdrawable.`
-            : `Insufficient balance. Need KES ${estimatedTotalDebit.toLocaleString()} (incl. KES ${estimatedWithdrawFee} fee).`,
+            ? `Need KES ${estimatedTotalDebit.toLocaleString()} real balance. Only KES ${safeRealBalance.toLocaleString()} real cash is withdrawable.`
+            : `Insufficient balance. Need KES ${estimatedTotalDebit.toLocaleString()} available to withdraw.`,
       });
       return;
     }
@@ -970,7 +989,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   <input
                     id="wallet-deposit-amount"
                     type="number"
-                    min={MIN_DEPOSIT_KES}
+                    min={Math.max(1, effectiveMinDeposit)}
                     max={Math.max(250000, effectiveMaxDeposit)}
                     inputMode="numeric"
                     value={amountInput}
@@ -980,7 +999,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   />
                 </div>
                 <p className="text-xs text-slate-400 mt-1.5">
-                  Minimum instant deposit {MIN_DEPOSIT_KES}
+                  Minimum instant deposit {selectedCountry.currency} {Math.max(1, effectiveMinDeposit).toLocaleString()}
                 </p>
               </div>
 
@@ -1008,7 +1027,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 type="button"
                 onClick={handleContinueDeposit}
                 className={`w-full min-h-[48px] rounded-2xl font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-                  numericAmount >= MIN_DEPOSIT_KES
+                  numericAmount >= Math.max(1, effectiveMinDeposit)
                     ? 'bg-orange-500 hover:bg-orange-400 text-white'
                     : 'bg-[#3B424D] hover:bg-[#464F5C] text-slate-200'
                 }`}
@@ -1242,6 +1261,26 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                     )}
                   </div>
 
+                  {estimatedDepositFee > 0 && (
+                    <div className="rounded-xl bg-[#141822] border border-white/[0.08] px-3.5 py-2.5 text-[11px] text-slate-300 flex flex-col gap-1">
+                      <div className="flex items-center justify-between">
+                        <span>Wallet Credit</span>
+                        <span className="font-mono text-white">KES {numericAmount.toLocaleString()}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>
+                          Processing Fee
+                          {effectiveLimits.depositFeePct > 0 ? ` (${effectiveLimits.depositFeePct}%)` : ''}
+                        </span>
+                        <span className="font-mono text-amber-300">+ KES {estimatedDepositFee.toLocaleString()}</span>
+                      </div>
+                      <div className="flex items-center justify-between border-t border-white/[0.07] pt-1 font-bold text-white">
+                        <span>Total Charged</span>
+                        <span className="font-mono">KES {estimatedDepositTotal.toLocaleString()}</span>
+                      </div>
+                    </div>
+                  )}
+
                   <button
                     type="submit"
                     disabled={processing || (!isHostedDepositSelected && (!parsedPhone.valid || !parsedPhone.isKenyan))}
@@ -1252,8 +1291,8 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       {processing
                         ? 'Waiting for SasaPay confirmation...'
                         : isHostedDepositSelected
-                        ? `Continue to SasaPay Checkout · ${selectedCountry.currency} ${numericAmount.toLocaleString()}`
-                        : `Deposit KES ${numericAmount.toLocaleString()}`}
+                        ? `Continue to SasaPay Checkout · ${selectedCountry.currency} ${estimatedDepositTotal.toLocaleString()}`
+                        : `Pay KES ${estimatedDepositTotal.toLocaleString()}`}
                     </span>
                   </button>
                   {processing && (
@@ -1502,9 +1541,21 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                     </button>
                   ))}
                 </div>
-                <div className="mt-2 rounded-xl bg-[#141822] border border-white/[0.07] px-3 py-2 text-[11px] text-slate-300 flex items-center justify-between gap-2">
-                  <span>Fee: <strong className="font-mono">KES {estimatedWithdrawFee.toLocaleString()}</strong></span>
-                  <span>Total Debit: <strong className="font-mono text-white">KES {estimatedTotalDebit.toLocaleString()}</strong></span>
+                <div className="mt-2 rounded-xl bg-[#141822] border border-white/[0.07] px-3 py-2 text-[11px] text-slate-300 flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>
+                      Fee{effectiveLimits.withdrawFeePct > 0 ? ` (${effectiveLimits.withdrawFeePct}%)` : ''}
+                    </span>
+                    <strong className="font-mono text-amber-300">- KES {estimatedWithdrawFee.toLocaleString()}</strong>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>You Receive</span>
+                    <strong className="font-mono text-emerald-300">KES {estimatedWithdrawNet.toLocaleString()}</strong>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-1">
+                    <span>Wallet Debit</span>
+                    <strong className="font-mono text-white">KES {estimatedTotalDebit.toLocaleString()}</strong>
+                  </div>
                 </div>
                 {withdrawAmount >= effectiveLimits.requireManualApprovalAbove && (
                   <p className="text-[11px] text-amber-300 mt-1">

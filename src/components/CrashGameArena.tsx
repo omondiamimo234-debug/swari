@@ -205,7 +205,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     void pollServerCrashState(game.id);
     const interval = window.setInterval(() => {
       void pollServerCrashState(game.id);
-    }, 450);
+    }, 220);
     const onControlUpdate = () => {
       void pollServerCrashState(game.id, true);
     };
@@ -349,8 +349,15 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
       crashBets?.updatePanel(game.id, game.minBet, which, updater);
     };
 
+    const isAviator = game.id === 'aviator';
     return (
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-4 flex flex-col gap-3">
+      <div
+        className={`rounded-2xl p-4 flex flex-col gap-3 border ${
+          isAviator
+            ? 'border-[#2E3035] bg-[#1B1C1E] text-white'
+            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27]'
+        }`}
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
@@ -456,11 +463,17 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
             type="button"
             disabled={Boolean(snap.paused) && !canCashOut && !panel.queuedForNextRound && !(snap.phase === 'waiting' && isActiveThisRound)}
             onClick={() => handlePlaceOrCashout(which)}
-            className={`col-span-5 rounded-xl font-semibold text-sm flex flex-col items-center justify-center px-3 py-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+            className={`col-span-5 rounded-xl font-extrabold text-sm flex flex-col items-center justify-center px-3 py-2.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-inner ${
               canCashOut
-                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                ? game.id === 'aviator'
+                  ? 'bg-[#D07206] hover:bg-[#E0800B] border border-[#FBBF24]/70 text-white'
+                  : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
                 : panel.queuedForNextRound || (snap.phase === 'waiting' && isActiveThisRound)
-                ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                ? game.id === 'aviator'
+                  ? 'bg-[#CB011A] hover:bg-[#DF122B] border border-[#FCA5A5]/45 text-white'
+                  : 'bg-rose-600 hover:bg-rose-500 text-white'
+                : game.id === 'aviator'
+                ? 'bg-[#28A909] hover:bg-[#30BE0F] border border-[#86EFAC]/45 text-white'
                 : 'bg-emerald-600 hover:bg-emerald-500 text-white'
             }`}
           >
@@ -612,18 +625,17 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
           </div>
         </div>
 
-        {/* Synchronized Recent Multipliers (Spribe color bands) */}
-        <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100 dark:border-slate-800">
-          <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">History:</span>
+        {/* Synchronized Recent Multipliers (Authentic Spribe capsules) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2.5 border-t border-slate-100 dark:border-slate-800">
           {snap.history.map((val, idx) => (
             <span
               key={`${snap.roundIndex}-${idx}-${val}`}
-              className={`font-mono text-xs font-bold tabular-nums shrink-0 ${
+              className={`font-mono text-[11px] font-bold tabular-nums shrink-0 px-2 py-0.5 rounded-full bg-black/5 dark:bg-black/45 border border-white/5 ${
                 val >= 10
-                  ? 'text-pink-500'
+                  ? 'text-[#C017B4] dark:text-[#F472B6]'
                   : val >= 2
-                  ? 'text-purple-400'
-                  : 'text-sky-400'
+                  ? 'text-[#7E22CE] dark:text-[#B48EFF]'
+                  : 'text-[#0284C7] dark:text-[#34B4FF]'
               }`}
             >
               {val.toFixed(2)}x

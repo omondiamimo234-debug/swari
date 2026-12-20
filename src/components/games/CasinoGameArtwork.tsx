@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ASSETS } from '../../data/sportsbookData';
 import { CasinoGame } from '../../types/sportsbook';
 
@@ -13,35 +13,42 @@ export const CasinoGameArtwork: React.FC<{ game: CasinoGame; customImageUrl?: st
   game,
   customImageUrl,
 }) => {
+  const [imgError, setImgError] = useState(false);
   const coverSrc = resolveGameCover(game, customImageUrl);
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-slate-950">
-      <img
-        src={coverSrc}
-        alt={game.title}
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        className="w-full h-full object-cover"
-      />
+    <div
+      className="relative w-full h-full overflow-hidden"
+      style={{
+        background: `radial-gradient(circle at 25% 25%, ${game.accentColor}44, #090D14 75%)`,
+      }}
+    >
+      {!imgError ? (
+        <img
+          src={coverSrc}
+          alt={game.title}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setImgError(true)}
+          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+        />
+      ) : (
+        <div className="w-full h-full flex items-center justify-center p-4 text-center">
+          <span className="text-sm font-black tracking-tight text-white">{game.title}</span>
+        </div>
+      )}
       <div
         aria-hidden="true"
-        className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent"
+        className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent"
       />
-      {game.engine === 'crash' && (
-        <div className="absolute bottom-2 right-2 font-mono text-[11px] font-black text-white bg-black/70 border border-white/15 px-2 py-0.5 rounded">
+      <div className="absolute bottom-2 left-2.5 right-2.5 flex items-end justify-between gap-2">
+        <span className="truncate text-xs font-extrabold text-white drop-shadow">
+          {game.title}
+        </span>
+        <span className="font-mono text-[10px] font-bold text-slate-200 shrink-0 drop-shadow">
           {game.maxMultiplier}
-        </div>
-      )}
-      {game.engine === 'wheel' && (
-        <div className="absolute top-2 right-2 px-2 py-0.5 rounded border border-amber-400/60 bg-slate-950/85 font-mono text-[10px] font-black text-amber-300">
-          40x
-        </div>
-      )}
-      <div className="absolute bottom-2 left-2.5 right-12 truncate text-xs font-black text-white drop-shadow">
-        {game.title}
+        </span>
       </div>
     </div>
   );
 };
-

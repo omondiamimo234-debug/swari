@@ -80,6 +80,11 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { OpeningSplash } from './components/OpeningSplash';
 import { PWAAutoInstallBanner } from './components/PWAAutoInstallBanner';
 import { NotificationOptInPrompt } from './components/NotificationOptInPrompt';
+import {
+  NotificationMessageItem,
+  NotificationsInboxModal,
+  OverscreenNotificationToast,
+} from './components/NotificationsInboxModal';
 import { SportsView } from './components/SportsView';
 import { SupportModal, SupportTopic } from './components/SupportModal';
 import { WalletActionResult, WalletModal } from './components/WalletModal';
@@ -793,6 +798,103 @@ export default function App() {
   const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(
     () => getNotificationPermissionState() === 'granted'
   );
+  const [inboxMessages, setInboxMessages] = useState<NotificationMessageItem[]>([]);
+  const [unreadNotifCount, setUnreadNotifCount] = useState<number>(0);
+  const [messagesModalOpen, setMessagesModalOpen] = useState<boolean>(false);
+  const [liveToastNotif, setLiveToastNotif] = useState<NotificationMessageItem | null>(null);
+  const messagesModalOpenRef = useRef<boolean>(false);
+  messagesModalOpenRef.current = messagesModalOpen;
+  const resolvedAppIcon = useMemo(() => {
+    const raw = String(
+      siteConfig.appLogoUrl || siteConfig.faviconUrl || siteConfig.logoUrl || ''
+    ).trim();
+    if (raw) {
+      return withAssetVersion(raw, siteConfig.updatedAtIso);
+    }
+    return '/api/app-icon.png?size=192';
+  }, [siteConfig.appLogoUrl, siteConfig.faviconUrl, siteConfig.logoUrl, siteConfig.updatedAtIso]);
+  const resolvedAppIconRef = useRef<string>(resolvedAppIcon);
+  resolvedAppIconRef.current = resolvedAppIcon;
+
+  const pushInboxMessage = useCallback((msg: NotificationMessageItem, showToast = true) => {
+    setInboxMessages((prev) => {
+      if (prev.some((item) => item.id === msg.id)) return prev;
+      return [msg, ...prev].slice(0, 50);
+    });
+    if (!messagesModalOpenRef.current) {
+      setUnreadNotifCount((c) => Math.min(99, c + 1));
+    } else {
+      try {
+        localStorage.setItem('swaribet_last_seen_notif_id', msg.id);
+      } catch {
+        // ignore storage errors
+      }
+    }
+    if (showToast) {
+      setLiveToastNotif(msg);
+    }
+  }, []);
+
+  const openMessagesInbox = useCallback(() => {
+    setMessagesModalOpen(true);
+    setLiveToastNotif(null);
+    setUnreadNotifCount(0);
+    setInboxMessages((prev) => {
+      if (prev[0]?.id) {
+        try {
+          localStorage.setItem('swaribet_last_seen_notif_id', prev[0].id);
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return prev;
+    });
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const res = await fetch('/api/notifications/recent', { cache: 'no-store' });
+        const data = await res.json().catch(() => null);
+        if (!active || !data?.ok || !Array.isArray(data.notifications)) return;
+        const list = data.notifications as NotificationMessageItem[];
+        setInboxMessages(list);
+        let lastSeenId = '';
+        try {
+          lastSeenId = localStorage.getItem('swaribet_last_seen_notif_id') || '';
+        } catch {
+          lastSeenId = '';
+        }
+        if (list.length === 0) {
+          setUnreadNotifCount(0);
+        } else if (!lastSeenId) {
+          setUnreadNotifCount(Math.min(list.length, 99));
+        } else {
+          const idx = list.findIndex((item) => item.id === lastSeenId);
+          setUnreadNotifCount(idx === -1 ? Math.min(list.length, 99) : idx);
+        }
+      } catch {
+        // non-fatal
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const navigateFromNotificationUrl = useCallback(
+    (rawUrl: string) => {
+      const clean = String(rawUrl || '/').trim();
+      if (clean.startsWith('/live')) navigateTo('live', null);
+      else if (clean.startsWith('/jackpot')) navigateTo('jackpots', null);
+      else if (clean.startsWith('/casino')) navigateTo('casino', null);
+      else if (clean.startsWith('/mybets')) navigateTo('mybets', null);
+      else navigateTo('sports', null);
+    },
+    []
+  );
+
   const verifiedPaystackRefsRef = useRef<Set<string>>(new Set());
   const [jackpotPools, setJackpotPools] = useState<JackpotPool[]>(() =>
     readCachedJson<JackpotPool[]>(JACKPOTS_CACHE_KEY, JACKPOT_POOLS)
@@ -2778,11 +2880,24 @@ export default function App() {
             if (!payload?.uid || payload.uid === firebaseUser.uid) {
               void reconcileWalletWithServer(firebaseUser);
               if (payload.depositConfirmed && payload.amount && payload.amount > 0) {
-                void showLockscreenNotification({
-                  title: 'Deposit Confirmed!',
-                  body: `${payload.currency || 'KES'} ${Number(payload.amount).toLocaleString('en-KE')} credited to your SwariBet wallet${payload.reference ? ` (${payload.reference})` : ''}.`,
+                const depTitle = 'Deposit Confirmed!';
+                const depBody = `${payload.currency || 'KES'} ${Number(payload.amount).toLocaleString('en-KE')} credited to your SwariBet wallet${payload.reference ? ` (${payload.reference})` : ''}.`;
+                const depId = `dep-${payload.reference || Date.now()}`;
+                pushInboxMessage({
+                  id: depId,
+                  title: depTitle,
+                  body: depBody,
                   url: '/',
-                  tag: `dep-${payload.reference || Date.now()}`,
+                  playSound: true,
+                  variant: 'deposit',
+                  createdAtIso: new Date().toISOString(),
+                });
+                void showLockscreenNotification({
+                  title: depTitle,
+                  body: depBody,
+                  url: '/',
+                  tag: depId,
+                  icon: resolvedAppIconRef.current,
                   playSound: true,
                   variant: 'deposit',
                 });
@@ -2802,13 +2917,25 @@ export default function App() {
               url?: string;
               playSound?: boolean;
               variant?: 'default' | 'deposit' | 'alert';
+              createdAtIso?: string;
             };
             if (payload?.title && payload?.body) {
+              const notifId = payload.id || `swb-${Date.now()}`;
+              pushInboxMessage({
+                id: notifId,
+                title: payload.title,
+                body: payload.body,
+                url: payload.url || '/',
+                playSound: payload.playSound !== false,
+                variant: payload.variant || 'alert',
+                createdAtIso: payload.createdAtIso || new Date().toISOString(),
+              });
               void showLockscreenNotification({
                 title: payload.title,
                 body: payload.body,
                 url: payload.url || '/',
-                tag: payload.id || `swb-${Date.now()}`,
+                tag: notifId,
+                icon: resolvedAppIconRef.current,
                 playSound: payload.playSound !== false,
                 variant: payload.variant || 'alert',
               });
@@ -2889,6 +3016,7 @@ export default function App() {
     countryCode,
     reconcileWalletWithServer,
     syncApprovedManualDeposits,
+    pushInboxMessage,
   ]);
 
   useEffect(() => {
@@ -3001,11 +3129,22 @@ export default function App() {
       const category = String(data.category || 'announcements');
       const variant: 'deposit' | 'alert' | 'default' =
         category === 'deposits' ? 'deposit' : category === 'bets' || category === 'account' ? 'alert' : 'default';
+      const fcmId = String(data.eventId || `fcm-${Date.now()}`);
+      pushInboxMessage({
+        id: fcmId,
+        title,
+        body,
+        url: String(data.url || '/'),
+        playSound: true,
+        variant,
+        createdAtIso: new Date().toISOString(),
+      });
       void showLockscreenNotification({
         title,
         body,
         url: String(data.url || '/'),
-        tag: String(data.eventId || `fcm-${Date.now()}`),
+        tag: fcmId,
+        icon: resolvedAppIconRef.current,
         playSound: true,
         variant,
       });
@@ -3017,7 +3156,7 @@ export default function App() {
       active = false;
       if (unsub) unsub();
     };
-  }, [firebaseUser, siteConfig.siteName]);
+  }, [firebaseUser, siteConfig.siteName, pushInboxMessage]);
 
   const persistSiteConfigToFirestore = useCallback(
     async (
@@ -3232,10 +3371,22 @@ export default function App() {
             receiptNumber?: string;
           }>(res);
           if (active && json?.ok && json.status === 'completed' && json.amount) {
-            await showLockscreenNotification({
-              title: 'Paystack Deposit Confirmed!',
-              body: `${json.currency || 'KES'} ${Number(json.amount).toLocaleString('en-KE')} added to your SwariBet account.`,
+            const pTitle = 'Paystack Deposit Confirmed!';
+            const pBody = `${json.currency || 'KES'} ${Number(json.amount).toLocaleString('en-KE')} added to your SwariBet account.`;
+            pushInboxMessage({
+              id: `paystack-${ref}`,
+              title: pTitle,
+              body: pBody,
               url: '/',
+              playSound: true,
+              variant: 'deposit',
+              createdAtIso: new Date().toISOString(),
+            });
+            await showLockscreenNotification({
+              title: pTitle,
+              body: pBody,
+              url: '/',
+              icon: resolvedAppIconRef.current,
               playSound: true,
               variant: 'deposit',
             });
@@ -3870,8 +4021,8 @@ export default function App() {
     }
     const activeCountry = getCountryOption(opts?.countryCode || countryCode);
     const activeCurrency = (opts?.currency || activeCountry.currency || 'KES').toUpperCase();
-    if (!Number.isFinite(amount) || amount < 50 || amount > 250000) {
-      return { ok: false, error: `Minimum deposit is ${activeCurrency} 50 (max ${activeCurrency} 250,000).` };
+    if (!Number.isFinite(amount) || amount < 1 || amount > 250000) {
+      return { ok: false, error: `Deposit amount must be between ${activeCurrency} 1 and ${activeCurrency} 250,000.` };
     }
     const cleanPhone = normalizePhoneForStorage(phone, activeCountry.code);
     try {
@@ -4280,11 +4431,24 @@ export default function App() {
         createdAtMs: Date.now(),
         status: firestoreSynced ? 'synced' : 'pending',
       };
-      void showLockscreenNotification({
-        title: 'Deposit Successful!',
-        body: `${activeCurrency} ${creditedAmount.toLocaleString('en-KE')} deposited to your SwariBet wallet${receipt ? ` (${receipt})` : ''}.`,
+      const depMsgId = `dep-${data.checkoutRequestId || Date.now()}`;
+      const depMsgTitle = 'Deposit Successful!';
+      const depMsgBody = `${activeCurrency} ${creditedAmount.toLocaleString('en-KE')} deposited to your SwariBet wallet${receipt ? ` (${receipt})` : ''}.`;
+      pushInboxMessage({
+        id: depMsgId,
+        title: depMsgTitle,
+        body: depMsgBody,
         url: '/',
-        tag: `dep-${data.checkoutRequestId || Date.now()}`,
+        playSound: true,
+        variant: 'deposit',
+        createdAtIso: new Date().toISOString(),
+      });
+      void showLockscreenNotification({
+        title: depMsgTitle,
+        body: depMsgBody,
+        url: '/',
+        tag: depMsgId,
+        icon: resolvedAppIconRef.current,
         playSound: true,
         variant: 'deposit',
       });
@@ -5574,6 +5738,8 @@ export default function App() {
         brandVersion={siteConfig.updatedAtIso}
         openingAnimationUrl={siteConfig.openingAnimationUrl}
         notificationsEnabled={notificationsEnabled}
+        unreadNotifCount={unreadNotifCount}
+        onOpenMessages={openMessagesInbox}
         onToggleNotifications={() => {
           void (async () => {
             unlockNotificationAudio();
@@ -5602,6 +5768,7 @@ export default function App() {
                 title: 'SwariBet Alerts Active',
                 body: 'You will receive jackpot, deposit, and match alerts with sound.',
                 url: '/',
+                icon: resolvedAppIconRef.current,
                 playSound: true,
                 variant: 'deposit',
               });
@@ -6406,6 +6573,71 @@ export default function App() {
         brandVersion={siteConfig.updatedAtIso}
         activeSection={activeSection}
         onPermissionChange={setNotificationsEnabled}
+      />
+
+      {/* Overscreen Notification Toast Banner (shows SwariBet logo) */}
+      <OverscreenNotificationToast
+        toast={liveToastNotif}
+        iconUrl={resolvedAppIcon}
+        onDismiss={() => setLiveToastNotif(null)}
+        onViewMessage={() => openMessagesInbox()}
+      />
+
+      {/* Saved Messages & Alerts Inbox Modal */}
+      <NotificationsInboxModal
+        isOpen={messagesModalOpen}
+        messages={inboxMessages}
+        iconUrl={resolvedAppIcon}
+        notificationsEnabled={notificationsEnabled}
+        onClose={() => setMessagesModalOpen(false)}
+        onOpenTargetUrl={navigateFromNotificationUrl}
+        onEnableAlerts={() => {
+          void (async () => {
+            unlockNotificationAudio();
+            if (notificationsEnabled) {
+              const testMsg: NotificationMessageItem = {
+                id: `test-${Date.now()}`,
+                title: `${siteConfig.siteName || 'SwariBet'} Test Alert`,
+                body: 'Your overscreen and browser notifications are active with the SwariBet logo.',
+                url: '/',
+                playSound: true,
+                variant: 'deposit',
+                createdAtIso: new Date().toISOString(),
+              };
+              setLiveToastNotif(testMsg);
+              await showLockscreenNotification({
+                title: testMsg.title,
+                body: testMsg.body,
+                url: '/',
+                icon: resolvedAppIconRef.current,
+                playSound: true,
+                variant: 'deposit',
+              });
+              return;
+            }
+            if (firebaseUser) {
+              const fcmRes = await enablePushNotifications({ user: firebaseUser });
+              if (fcmRes.ok) {
+                setNotificationsEnabled(true);
+                playNotificationChime('deposit');
+                return;
+              }
+            }
+            const perm = await requestAppNotificationPermission();
+            const granted = perm === 'granted';
+            setNotificationsEnabled(granted);
+            if (granted) {
+              await showLockscreenNotification({
+                title: `${siteConfig.siteName || 'SwariBet'} Alerts Active`,
+                body: 'You will receive jackpot, deposit, and match alerts with sound.',
+                url: '/',
+                icon: resolvedAppIconRef.current,
+                playSound: true,
+                variant: 'deposit',
+              });
+            }
+          })();
+        }}
       />
 
       {/* Mobile 5-Slot Sticky Bottom Navigation (Home | Casino | Slip | Live | My Bets) */}

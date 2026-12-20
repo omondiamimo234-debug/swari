@@ -7,6 +7,7 @@ import {
   hasDuplicateCountryCode,
 } from '../src/utils/phone';
 import {
+  computeDepositFee,
   computeWithdrawalFee,
   defaultSasaPaySettings,
   normalizeSasaPayPhone,
@@ -130,15 +131,26 @@ test('SasaPay NetworkCode resolution & override', () => {
   assert.equal(resolveSasaPayNetworkCode('sasapay_wallet', '0712345678'), '0');
 });
 
-// 7. Withdrawal fee math & safe defaults
-test('Withdrawal fee calculation', () => {
+// 7. Deposit & withdrawal fee math (transparent, deducted from payout on withdraw)
+test('Deposit & withdrawal fee calculation', () => {
   const settings = defaultSasaPaySettings();
+  // Default 10% deposit fee & 10% withdrawal fee
+  const d10 = computeDepositFee(50, settings.limits);
+  assert.equal(d10.creditAmount, 50);
+  assert.equal(d10.fee, 5);
+  assert.equal(d10.chargeAmount, 55);
+
+  const w10 = computeWithdrawalFee(150, settings.limits);
+  assert.equal(w10.fee, 15);
+  assert.equal(w10.totalDebit, 150);
+  assert.equal(w10.netPayout, 135);
+
   settings.limits.withdrawFeeFlat = 15;
   settings.limits.withdrawFeePct = 1;
   const q = computeWithdrawalFee(1000, settings.limits);
   assert.equal(q.fee, 25);
-  assert.equal(q.totalDebit, 1025);
-  assert.equal(q.netPayout, 1000);
+  assert.equal(q.totalDebit, 1000);
+  assert.equal(q.netPayout, 975);
 });
 
 test('Safe default merchant flags (unconfirmed channels disabled)', () => {
@@ -153,10 +165,10 @@ test('Safe default merchant flags (unconfirmed channels disabled)', () => {
 
   const clamped = sanitizeSasaPaySettings({
     environment: 'production',
-    limits: { minDeposit: -50, maxDeposit: 99999999, minWithdraw: 100, maxWithdraw: 50, withdrawFeeFlat: 0, withdrawFeePct: 99, requireManualApprovalAbove: 10, indicativeUsdToKesRate: 1 },
+    limits: { minDeposit: -50, maxDeposit: 99999999, minWithdraw: 100, maxWithdraw: 50, depositFeeFlat: 0, depositFeePct: 10, withdrawFeeFlat: 0, withdrawFeePct: 99, requireManualApprovalAbove: 10, indicativeUsdToKesRate: 1 },
   });
   assert.equal(clamped.environment, 'production');
-  assert.equal(clamped.limits.minDeposit, 10);
+  assert.equal(clamped.limits.minDeposit, 1);
   assert.equal(clamped.limits.maxDeposit, 1000000);
   assert.equal(clamped.limits.maxWithdraw, 100);
   assert.equal(clamped.limits.withdrawFeePct, 20);

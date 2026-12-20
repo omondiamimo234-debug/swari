@@ -60,7 +60,15 @@ const serverCrashCache = new Map<string, CachedCrashEntry>();
 const inFlightCrashPolls = new Map<string, Promise<ServerPublicCrashState | null>>();
 const lastCrashPollMs = new Map<string, number>();
 const verifiedRoundCache = new Map<string, number | 'pending' | 'unknown'>();
-const MIN_CRASH_POLL_INTERVAL_MS = 400;
+const MIN_CRASH_POLL_INTERVAL_MS = 180;
+
+interface VisualDisplayState {
+  roundKey: string;
+  displayedElapsedSec: number;
+  displayedMultiplier: number;
+  lastPerfMs: number;
+}
+const visualDisplayMap = new Map<string, VisualDisplayState>();
 
 export async function pollServerCrashState(
   gameId: string,
@@ -223,6 +231,12 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
     if (st.phase === 'waiting') {
       const waitProgress = Math.min(0.99, st.waitProgress + dtSec / (WAIT_MS / 1000));
       const countdown = Math.max(1, Math.ceil((1 - waitProgress) * (WAIT_MS / 1000)));
+      visualDisplayMap.set(gameId, {
+        roundKey: st.roundKey,
+        displayedElapsedSec: 0,
+        displayedMultiplier: 1.0,
+        lastPerfMs: nowPerf,
+      });
       return {
         gameId,
         roundKey: st.roundKey,
@@ -240,11 +254,44 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
     }
 
     if (st.phase === 'flying') {
-      // Smoothly interpolate up to 1.5s ahead while awaiting the next authoritative server poll
-      // so the plane never races far past low crash targets like 1.34x and snaps backward.
-      const clampedDtSec = Math.min(dtSec, 1.5);
-      const elapsedFlightSec = st.elapsedFlightSec + clampedDtSec;
-      const multiplier = Number(Math.pow(Math.E, GROWTH_RATE * elapsedFlightSec).toFixed(2));
+      // STRICT ANTI-OVERSHOOT: Never extrapolate past the server's last CONFIRMED flying timestamp!
+      // Because the server only sends values that were genuinely alive, it is mathematically
+      // impossible for the animation to show 1.30x when a round crashes at 1.23x.
+      const prevVis = visualDisplayMap.get(gameId);
+      const safeMaxElapsed = Math.max(0, st.elapsedFlightSec);
+      const safeMaxMult = Number(
+        Math.min(
+          Math.max(1.0, st.multiplier),
+          Math.pow(Math.E, GROWTH_RATE * safeMaxElapsed)
+        ).toFixed(2)
+      );
+
+      let nextElapsed = safeMaxElapsed;
+      if (prevVis && prevVis.roundKey === st.roundKey) {
+        const frameDtSec = Math.min(0.08, Math.max(0, (nowPerf - prevVis.lastPerfMs) / 1000));
+        // Catch up smoothly (up to 1.2x real speed) without ever exceeding safeMaxElapsed
+        const lag = safeMaxElapsed - prevVis.displayedElapsedSec;
+        const rate = lag > 0.35 ? 1.35 : lag > 0.12 ? 1.15 : 1.0;
+        nextElapsed = Math.min(safeMaxElapsed, prevVis.displayedElapsedSec + frameDtSec * rate);
+      } else {
+        // First frame observed mid-flight: start smoothly slightly behind server's safe tip
+        nextElapsed = Math.max(0, safeMaxElapsed - 0.08);
+      }
+
+      const rawMult = Number(Math.pow(Math.E, GROWTH_RATE * nextElapsed).toFixed(2));
+      const multiplier = Math.max(1.0, Math.min(safeMaxMult, rawMult));
+      const finalMult =
+        prevVis && prevVis.roundKey === st.roundKey
+          ? Math.min(safeMaxMult, Math.max(prevVis.displayedMultiplier, multiplier))
+          : multiplier;
+
+      visualDisplayMap.set(gameId, {
+        roundKey: st.roundKey,
+        displayedElapsedSec: nextElapsed,
+        displayedMultiplier: finalMult,
+        lastPerfMs: nowPerf,
+      });
+
       return {
         gameId,
         roundKey: st.roundKey,
@@ -252,14 +299,63 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
         phase: 'flying',
         countdown: 0,
         waitProgress: 1,
-        multiplier,
+        multiplier: finalMult,
         crashPoint: null,
         history: st.history,
-        elapsedFlightSec,
+        elapsedFlightSec: nextElapsed,
         paused,
         source: 'server',
       };
     }
+
+    // st.phase === 'crashed'
+    const crashTarget = Math.max(1.0, Number((st.crashPoint ?? st.multiplier).toFixed(2)));
+    const targetFlightSec = Math.max(0, Math.log(crashTarget) / GROWTH_RATE);
+    const prevVis = visualDisplayMap.get(gameId);
+
+    // If we were just flying this exact round and haven't quite reached crashTarget yet,
+    // finish climbing smoothly RIGHT UP TO crashTarget (never past it!) before flipping to 'crashed'.
+    if (
+      prevVis &&
+      prevVis.roundKey === st.roundKey &&
+      prevVis.displayedMultiplier < crashTarget - 0.009
+    ) {
+      const frameDtSec = Math.min(0.08, Math.max(0, (nowPerf - prevVis.lastPerfMs) / 1000));
+      const stepMult = Math.max(0.01, frameDtSec * Math.max(0.35, crashTarget * 0.28));
+      const nextMult = Number(Math.min(crashTarget, prevVis.displayedMultiplier + stepMult).toFixed(2));
+      const nextElapsed = Math.min(targetFlightSec, Math.log(Math.max(1.0, nextMult)) / GROWTH_RATE);
+
+      visualDisplayMap.set(gameId, {
+        roundKey: st.roundKey,
+        displayedElapsedSec: nextElapsed,
+        displayedMultiplier: nextMult,
+        lastPerfMs: nowPerf,
+      });
+
+      if (nextMult < crashTarget) {
+        return {
+          gameId,
+          roundKey: st.roundKey,
+          roundIndex: st.roundIndex,
+          phase: 'flying',
+          countdown: 0,
+          waitProgress: 1,
+          multiplier: nextMult,
+          crashPoint: null,
+          history: st.history.filter((_, idx) => idx !== 0 || st.history[0] !== crashTarget),
+          elapsedFlightSec: nextElapsed,
+          paused,
+          source: 'server',
+        };
+      }
+    }
+
+    visualDisplayMap.set(gameId, {
+      roundKey: st.roundKey,
+      displayedElapsedSec: targetFlightSec,
+      displayedMultiplier: crashTarget,
+      lastPerfMs: nowPerf,
+    });
 
     return {
       gameId,
@@ -268,10 +364,10 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
       phase: 'crashed',
       countdown: 0,
       waitProgress: 1,
-      multiplier: st.crashPoint ?? st.multiplier,
-      crashPoint: st.crashPoint ?? st.multiplier,
+      multiplier: crashTarget,
+      crashPoint: crashTarget,
       history: st.history,
-      elapsedFlightSec: st.elapsedFlightSec,
+      elapsedFlightSec: targetFlightSec,
       paused,
       source: 'server',
     };

@@ -585,7 +585,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
 
           {topic === 'terms' && (
             <p>
-              Participants must be 18 years or older and reside in a jurisdiction where online sports wagering is permitted. All payouts and bonuses are governed by BCLB Kenya regulations.
+              Participants must be 18 years or older and reside in a jurisdiction where online sports wagering is permitted. All payouts and bonuses are governed by Betting Control and Licensing Board of Kenya regulations (<strong className="font-mono">BCLB 42098</strong>).
             </p>
           )}
 

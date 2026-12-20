@@ -7,6 +7,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Wallet,
   Wifi,
   XCircle,
 } from 'lucide-react';
@@ -93,6 +94,16 @@ interface AiConfigStatus {
   updatedAtIso: string;
 }
 
+interface MerchantBalanceInfo {
+  ok: true;
+  currency: string;
+  orgAccountBalance: number;
+  accounts: Array<{ label: string; balance: number }>;
+  primaryPayoutBalance: number;
+  primaryPayoutLabel: string;
+  checkedAtIso: string;
+}
+
 const DEFAULT_CHANNELS: SasaPayChannelFlags = {
   mpesaDeposit: true,
   airtelDeposit: true,
@@ -112,8 +123,10 @@ const DEFAULT_LIMITS: SasaPayLimitsAndFees = {
   maxDeposit: 250000,
   minWithdraw: 150,
   maxWithdraw: 150000,
+  depositFeeFlat: 0,
+  depositFeePct: 10,
   withdrawFeeFlat: 0,
-  withdrawFeePct: 0,
+  withdrawFeePct: 10,
   requireManualApprovalAbove: 50000,
   indicativeUsdToKesRate: 129,
 };
@@ -161,6 +174,44 @@ export const AdminSasaPayPanel: React.FC = () => {
   const [aiKeyInput, setAiKeyInput] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
   const [aiMsg, setAiMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Live SasaPay Merchant Balance state (Admin-only)
+  const [merchantBalance, setMerchantBalance] = useState<MerchantBalanceInfo | null>(null);
+  const [merchantBalEnv, setMerchantBalEnv] = useState<'sandbox' | 'production' | null>(null);
+  const [merchantBalBusy, setMerchantBalBusy] = useState(false);
+  const [merchantBalError, setMerchantBalError] = useState<string | null>(null);
+
+  const loadMerchantBalance = useCallback(async () => {
+    setMerchantBalBusy(true);
+    setMerchantBalError(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/admin/sasapay/balance', {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      const json = await safeParseJson<{
+        ok?: boolean;
+        environment?: 'sandbox' | 'production';
+        balance?: MerchantBalanceInfo;
+        error?: string;
+      }>(res);
+      if (!res.ok || !json?.ok || !json.balance) {
+        setMerchantBalance(null);
+        setMerchantBalEnv(json?.environment || null);
+        setMerchantBalError(json?.error || 'Could not retrieve SasaPay merchant balance.');
+        return;
+      }
+      setMerchantBalance(json.balance);
+      setMerchantBalEnv(json.environment || null);
+    } catch {
+      setMerchantBalance(null);
+      setMerchantBalError('Network error checking SasaPay merchant balance.');
+    } finally {
+      setMerchantBalBusy(false);
+    }
+  }, []);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -228,7 +279,8 @@ export const AdminSasaPayPanel: React.FC = () => {
 
   useEffect(() => {
     void loadAll();
-  }, [loadAll]);
+    void loadMerchantBalance();
+  }, [loadAll, loadMerchantBalance]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -495,12 +547,83 @@ export const AdminSasaPayPanel: React.FC = () => {
         ))}
         <button
           type="button"
+          disabled={merchantBalBusy}
+          onClick={() => void loadMerchantBalance()}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 cursor-pointer disabled:opacity-50"
+        >
+          {merchantBalBusy ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+          ) : (
+            <Wallet className="w-3.5 h-3.5 text-emerald-500" />
+          )}
+          Check Merchant Balance
+        </button>
+        <button
+          type="button"
           onClick={() => setShowLogs((prev) => !prev)}
           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
         >
           <Activity className="w-3.5 h-3.5 text-amber-500" />
           {showLogs ? 'Hide Payment Logs' : 'View Payment Logs'}
         </button>
+      </div>
+
+      {/* Live SasaPay Merchant Balance (Admin Only) */}
+      <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 dark:bg-emerald-500/10 p-3 flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wallet className="w-4 h-4 text-emerald-500" />
+            <span className="text-xs font-bold text-slate-900 dark:text-white">
+              Live SasaPay Merchant Balance
+              {merchantBalEnv ? ` (${merchantBalEnv.toUpperCase()})` : ''}
+            </span>
+          </div>
+          {merchantBalance && (
+            <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+              Checked {new Date(merchantBalance.checkedAtIso).toLocaleTimeString()}
+            </span>
+          )}
+        </div>
+        {merchantBalBusy && !merchantBalance ? (
+          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+            Querying SasaPay merchant balance...
+          </div>
+        ) : merchantBalance ? (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="text-xl font-black font-mono text-emerald-600 dark:text-emerald-400">
+                {merchantBalance.currency} {merchantBalance.orgAccountBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                Payout source: <span className="font-bold">{merchantBalance.primaryPayoutLabel}</span> (
+                {merchantBalance.currency} {merchantBalance.primaryPayoutBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+              </div>
+            </div>
+            {merchantBalance.accounts.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {merchantBalance.accounts.map((acc) => (
+                  <div
+                    key={acc.label}
+                    className="rounded-lg bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 px-2.5 py-1.5"
+                  >
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">{acc.label}</div>
+                    <div className="text-xs font-mono font-bold text-slate-900 dark:text-white">
+                      {merchantBalance.currency} {acc.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="text-[10px] text-slate-600 dark:text-slate-400">
+              Withdrawals check this balance automatically before sending B2C payouts. Keep enough float for each payout plus SasaPay&apos;s provider fee (~KES 7 tx + KES 1 SMS).
+            </p>
+          </div>
+        ) : (
+          <div className="text-[11px] text-amber-600 dark:text-amber-400">
+            {merchantBalError || 'Click "Check Merchant Balance" to query SasaPay.'}
+          </div>
+        )}
       </div>
 
       {diagStatus && (
@@ -735,8 +858,10 @@ export const AdminSasaPayPanel: React.FC = () => {
             ['maxDeposit', 'Max Deposit (KES)'],
             ['minWithdraw', 'Min Withdraw (KES)'],
             ['maxWithdraw', 'Max Withdraw (KES)'],
-            ['withdrawFeeFlat', 'Flat Fee (KES)'],
-            ['withdrawFeePct', 'Fee (%)'],
+            ['depositFeeFlat', 'Deposit Fee (KES)'],
+            ['depositFeePct', 'Deposit Fee (%)'],
+            ['withdrawFeeFlat', 'Withdraw Fee (KES)'],
+            ['withdrawFeePct', 'Withdraw Fee (%)'],
             ['requireManualApprovalAbove', 'Manual Review ≥'],
             ['indicativeUsdToKesRate', '1 USD ≈ KES'],
           ] as Array<[keyof SasaPayLimitsAndFees, string]>
@@ -745,6 +870,7 @@ export const AdminSasaPayPanel: React.FC = () => {
             <span>{label}</span>
             <input
               type="number"
+              min={key === 'minDeposit' || key === 'minWithdraw' ? 1 : 0}
               value={limits[key]}
               onChange={(e) =>
                 setLimits((prev) => ({
@@ -757,6 +883,9 @@ export const AdminSasaPayPanel: React.FC = () => {
           </label>
         ))}
       </div>
+      <p className="text-[11px] text-slate-500 dark:text-slate-400 -mt-1">
+        Min Deposit and Min Withdraw can be lowered down to KES 1. Click &ldquo;Save SasaPay Settings&rdquo; to apply immediately.
+      </p>
 
       <div className="flex justify-end">
         <button

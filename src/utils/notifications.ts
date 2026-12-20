@@ -143,6 +143,12 @@ export async function showLockscreenNotification(opts: {
     return false;
   }
 
+  const resolvedIcon =
+    icon && icon.trim()
+      ? icon.trim()
+      : `${window.location.origin}/api/app-icon.png?size=192`;
+  const resolvedBadge = `${window.location.origin}/api/app-badge.png?size=96`;
+
   const notifOptions: NotificationOptions & {
     renotify?: boolean;
     vibrate?: number[];
@@ -153,7 +159,8 @@ export async function showLockscreenNotification(opts: {
     requireInteraction: true,
     silent: false,
     vibrate: [250, 100, 250, 100, 350],
-    ...(icon ? { icon, badge: icon } : {}),
+    icon: resolvedIcon,
+    badge: resolvedBadge,
     data: { url },
   };
 

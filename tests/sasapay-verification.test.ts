@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {
   SASAPAY_NETWORK_CODES,
+  evaluateSasaPayPayoutFloat,
   evaluateSasaPayVerification,
   extractSasaPayStatusResult,
+  isSasaPayMerchantFloatError,
   normalizeSasaPayPhone,
+  parseSasaPayBalanceResponse,
   parseSasaPayCallbackPayload,
   resolveSasaPayNetworkCode,
   verifySasaPayWebhookSignature,
@@ -728,6 +731,82 @@ test('29. Paid=false with ResultCode 1032 cancellation marks failed', () => {
     },
   });
   assert.equal(qs.status, 'failed');
+});
+
+// 30. Parse SasaPay check-balance response with sub-accounts
+test('30. parseSasaPayBalanceResponse parses OrgAccountBalance and Accounts', () => {
+  const parsed = parseSasaPayBalanceResponse({
+    statusCode: '0',
+    message: 'Account Balances',
+    data: {
+      CurrencyCode: 'KES',
+      OrgAccountBalance: 102.2,
+      Accounts: [
+        { account_label: 'Bulk Payment', account_balance: 0 },
+        { account_label: 'Utility Account', account_balance: 0 },
+        { account_label: 'Working Account', account_balance: 102.2 },
+      ],
+    },
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.currency, 'KES');
+  assert.equal(parsed.orgAccountBalance, 102.2);
+  assert.equal(parsed.accounts.length, 3);
+  assert.equal(parsed.primaryPayoutLabel, 'Working Account');
+  assert.equal(parsed.primaryPayoutBalance, 102.2);
+});
+
+// 31. Parse SasaPay balance prioritizing funded Utility / Bulk Payment wallet
+test('31. parseSasaPayBalanceResponse prioritizes Bulk Payment / Utility Account when funded', () => {
+  const parsed = parseSasaPayBalanceResponse({
+    statusCode: '0',
+    data: {
+      CurrencyCode: 'KES',
+      OrgAccountBalance: 5000,
+      Accounts: [
+        { account_label: 'Bulk Payment', account_balance: 2500 },
+        { account_label: 'Utility Account', account_balance: 500 },
+        { account_label: 'Working Account', account_balance: 2000 },
+      ],
+    },
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.primaryPayoutLabel, 'Bulk Payment');
+  assert.equal(parsed.primaryPayoutBalance, 2500);
+});
+
+// 32. Pre-flight float check blocks payout when merchant balance < netPayout + KES 8 provider fee
+test('32. evaluateSasaPayPayoutFloat blocks insufficient merchant balance', () => {
+  const bal = parseSasaPayBalanceResponse({
+    data: { CurrencyCode: 'KES', OrgAccountBalance: 102.2 },
+  });
+  assert.ok(bal);
+  const check = evaluateSasaPayPayoutFloat({ balance: bal, netPayout: 135 });
+  assert.equal(check.sufficient, false);
+  assert.equal(check.requiredTotal, 143);
+  assert.equal(check.shortfall, 40.8);
+});
+
+// 33. Pre-flight float check allows payout when merchant balance covers netPayout + provider fee
+test('33. evaluateSasaPayPayoutFloat allows payout when balance covers netPayout + fees', () => {
+  const bal = parseSasaPayBalanceResponse({
+    data: { CurrencyCode: 'KES', OrgAccountBalance: 200 },
+  });
+  assert.ok(bal);
+  const check = evaluateSasaPayPayoutFloat({ balance: bal, netPayout: 135 });
+  assert.equal(check.sufficient, true);
+  assert.equal(check.shortfall, 0);
+});
+
+// 34. Merchant float error sanitizer catches raw SasaPay insufficient balance message
+test('34. isSasaPayMerchantFloatError detects raw SasaPay B2C float/cost message', () => {
+  assert.equal(
+    isSasaPayMerchantFloatError(
+      'Insufficient balance to send KES 150.00. Transaction cost KES 7.00. SMS cost KES 1. Collection cost KES 0'
+    ),
+    true
+  );
+  assert.equal(isSasaPayMerchantFloatError('Invalid phone number format'), false);
 });
 
 console.log(`\nSasaPay Verification Suite: ${passed} passed, ${failed} failed.`);

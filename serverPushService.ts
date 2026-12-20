@@ -984,6 +984,13 @@ export async function sendPushNotification(params: {
     const tokens = chunk.map((d) => d.token);
 
     try {
+      const badgeUrl = (() => {
+        try {
+          return `${new URL(iconUrl).origin}/api/app-badge.png?size=96`;
+        } catch {
+          return 'https://swaribet.shop/api/app-badge.png?size=96';
+        }
+      })();
       const response = await messaging.sendEachForMulticast({
         tokens,
         notification: {
@@ -997,7 +1004,7 @@ export async function sendPushNotification(params: {
           body,
           url: safeUrl,
           icon: iconUrl,
-          badge: iconUrl,
+          badge: badgeUrl,
           tag: eventId,
           requireInteraction: requireInteraction ? 'true' : 'false',
         },
@@ -1010,7 +1017,7 @@ export async function sendPushNotification(params: {
             title,
             body,
             icon: iconUrl,
-            badge: iconUrl,
+            badge: badgeUrl,
             tag: eventId,
             renotify: true,
             requireInteraction,

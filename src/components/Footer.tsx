@@ -19,7 +19,7 @@ export const Footer: React.FC<FooterProps> = ({
               18+
             </span>
             <p className="leading-relaxed">
-              Licensed and regulated by the Betting Control and Licensing Board of Kenya. Play responsibly.{' '}
+              Licensed and regulated by the Betting Control and Licensing Board of Kenya (<strong className="font-mono text-slate-800 dark:text-slate-200">BCLB 42098</strong>). Play responsibly.{' '}
               <button
                 type="button"
                 onClick={() => onOpenSupport('responsible')}

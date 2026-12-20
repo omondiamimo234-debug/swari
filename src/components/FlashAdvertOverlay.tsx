@@ -21,7 +21,7 @@ const VALID_SECTIONS: NavSection[] = [
   'profile',
 ];
 
-const FLASH_DURATION_MS = 3_000;
+const FLASH_DURATION_MS = 2_000;
 const FLASH_INDEX_KEY = 'swaribet_flash_pool_idx_v2';
 
 function nextPoolIndex(poolLength: number): number {

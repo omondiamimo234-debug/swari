@@ -19,7 +19,9 @@ interface HeaderProps {
   brandVersion?: string;
   openingAnimationUrl?: string;
   notificationsEnabled?: boolean;
+  unreadNotifCount?: number;
   onToggleNotifications?: () => void;
+  onOpenMessages?: () => void;
   onOpenWallet: () => void;
   onOpenAccount: () => void;
   onToggleMobileMenu?: () => void;
@@ -59,7 +61,9 @@ export const Header: React.FC<HeaderProps> = ({
   brandVersion = '',
   openingAnimationUrl = '',
   notificationsEnabled = false,
+  unreadNotifCount = 0,
   onToggleNotifications,
+  onOpenMessages,
   onOpenWallet,
   onOpenAccount,
   onToggleMobileMenu,
@@ -236,19 +240,24 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {onToggleNotifications && (
+          {(onOpenMessages || onToggleNotifications) && (
             <button
               type="button"
-              onClick={onToggleNotifications}
-              aria-label={notificationsEnabled ? 'Notifications active' : 'Enable notifications and sound'}
-              title={notificationsEnabled ? 'Alerts & sound active (tap to test)' : 'Enable lockscreen alerts & sound'}
-              className={`min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full border transition-colors cursor-pointer ${
+              onClick={onOpenMessages || onToggleNotifications}
+              aria-label="Messages and notifications"
+              title="Messages & Notifications"
+              className={`relative min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full border transition-colors cursor-pointer ${
                 notificationsEnabled
                   ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25'
                   : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-[#151E2E] text-slate-600 dark:text-slate-300 hover:border-amber-500/50'
               }`}
             >
               {notificationsEnabled ? <BellRing className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
+              {Boolean(unreadNotifCount && unreadNotifCount > 0) && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-black leading-4 text-center">
+                  {unreadNotifCount! > 9 ? '9+' : unreadNotifCount}
+                </span>
+              )}
             </button>
           )}
 

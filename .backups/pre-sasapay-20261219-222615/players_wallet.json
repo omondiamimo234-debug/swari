@@ -1,0 +1,15 @@
+[
+  {
+    "uid": "tmo8RhzxmbUbDA31sur9mY46GHu1",
+    "balance": 15,
+    "fakeBalance": 0,
+    "realBalance": 15,
+    "totalDepositedReal": 0,
+    "totalWithdrawnReal": 0,
+    "updatedAtMs": 1797712410885,
+    "ledger": [],
+    "appliedOpIds": [],
+    "creditedPaymentRefs": [],
+    "adminAdjustments": []
+  }
+]

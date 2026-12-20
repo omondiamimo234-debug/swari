@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { Gamepad2, Play, Search, ShieldCheck, Sparkles, Wallet } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Gamepad2, Play, Search, ShieldCheck, Sparkles, Wallet } from 'lucide-react';
 import { CASINO_GAMES, CASINO_PROVIDERS } from '../data/sportsbookData';
+import { MOST_PLAYED_GAME_SLIDES } from '../data/featuredSlides';
 import { CasinoCategory, CasinoGame } from '../types/sportsbook';
 import { CasinoGamePlayView } from './CasinoGamePlayView';
 import { CrashGameArena } from './CrashGameArena';
@@ -54,6 +55,21 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
   const [provider, setProvider] = useState<string>('All Studios');
   const [query, setQuery] = useState<string>('');
   const [activeLocalGame, setActiveLocalGame] = useState<CasinoGame | null>(null);
+  const casinoHeroSlides = useMemo(
+    () => MOST_PLAYED_GAME_SLIDES.filter((s) => Boolean(s.gameId)),
+    []
+  );
+  const [heroSlideIdx, setHeroSlideIdx] = useState(0);
+
+  useEffect(() => {
+    if (casinoHeroSlides.length <= 1) return;
+    const t = window.setInterval(() => {
+      setHeroSlideIdx((i) => (i + 1) % casinoHeroSlides.length);
+    }, 5200);
+    return () => window.clearInterval(t);
+  }, [casinoHeroSlides.length]);
+
+  const activeCasinoSlide = casinoHeroSlides[heroSlideIdx] || casinoHeroSlides[0];
 
   const filteredGames = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -121,8 +137,8 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Hero Banner */}
-      <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0F2A24] via-[#101E33] to-[#0B111B] border border-emerald-900/50 p-6 sm:p-8 min-h-[190px] flex items-center">
+      {/* Hero Slideshow: Most-Played Native Casino Games */}
+      <section className="relative overflow-hidden rounded-2xl bg-[#0B111B] border border-emerald-900/50 p-5 sm:p-7 min-h-[215px] flex items-end">
         {heroBgUrl ? (
           <>
             {isBgVideo ? (
@@ -142,36 +158,99 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                 className="absolute inset-0 w-full h-full object-cover object-center opacity-90 animate-cinema-kenburns"
               />
             )}
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-r from-[#070B12]/90 via-[#070B12]/65 to-[#070B12]/35 pointer-events-none"
-            />
           </>
+        ) : activeCasinoSlide ? (
+          <img
+            key={activeCasinoSlide.imageUrl}
+            src={activeCasinoSlide.imageUrl}
+            alt={activeCasinoSlide.title}
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 w-full h-full object-cover object-center opacity-95 animate-cinema-kenburns"
+          />
         ) : (
           <div className="absolute -right-12 -top-20 w-72 h-72 rounded-full bg-emerald-500/15 blur-3xl pointer-events-none" />
         )}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-[#070B12]/92 via-[#070B12]/65 to-[#070B12]/25 pointer-events-none"
+        />
 
-        <div className="relative z-10 w-full flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+        {casinoHeroSlides.length > 1 && (
+          <div className="hidden sm:flex items-center gap-1.5 absolute top-3.5 right-3.5 z-20">
+            <button
+              type="button"
+              aria-label="Previous featured game"
+              onClick={() =>
+                setHeroSlideIdx((i) => (i - 1 + casinoHeroSlides.length) % casinoHeroSlides.length)
+              }
+              className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer border border-white/15"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Next featured game"
+              onClick={() => setHeroSlideIdx((i) => (i + 1) % casinoHeroSlides.length)}
+              className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer border border-white/15"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        <div className="relative z-10 w-full flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
           <div className="max-w-2xl">
-            <div className="flex items-center gap-2 text-emerald-300 text-xs font-bold uppercase tracking-widest drop-shadow-sm">
-              <Sparkles className="w-4 h-4" /> SwariBet Native Casino
+            <div className="flex items-center gap-2 text-amber-300 text-xs font-bold tracking-wide drop-shadow-sm">
+              <Sparkles className="w-4 h-4" />
+              <span>{activeCasinoSlide ? activeCasinoSlide.kicker : 'SwariBet Native Casino'}</span>
             </div>
-            <h1 className="text-2xl sm:text-4xl font-black text-white mt-2 tracking-tight drop-shadow">
-              Aviator, Slots, Mines, Roulette &amp; Live Tables.
+            <h1 className="text-2xl sm:text-4xl font-black text-white mt-1.5 tracking-tight drop-shadow [text-wrap:balance]">
+              {activeCasinoSlide ? activeCasinoSlide.title : 'Aviator, Slots, Mines, Roulette & Live Tables.'}
             </h1>
-            <p className="text-sm text-slate-200 mt-2 drop-shadow-sm">
-              All {CASINO_GAMES.length} casino games run natively inside SwariBet and settle directly in Kenyan Shillings (KSh) against your M-Pesa wallet.
+            <p className="text-xs sm:text-sm text-slate-200 mt-1.5 drop-shadow-sm max-w-xl">
+              {activeCasinoSlide
+                ? activeCasinoSlide.subtitle
+                : `All ${CASINO_GAMES.length} casino games run natively inside SwariBet and settle directly in Kenyan Shillings (KSh).`}
             </p>
+            {casinoHeroSlides.length > 1 && (
+              <div className="flex items-center gap-1.5 mt-3">
+                {casinoHeroSlides.map((sl, idx) => (
+                  <button
+                    key={sl.id}
+                    type="button"
+                    aria-label={`Show ${sl.title}`}
+                    onClick={() => setHeroSlideIdx(idx)}
+                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                      idx === heroSlideIdx ? 'w-7 bg-amber-400' : 'w-2 bg-white/35 hover:bg-white/60'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {activeCasinoSlide && (
+              <a
+                href={activeCasinoSlide.href}
+                onClick={(e) => {
+                  e.preventDefault();
+                  const found = CASINO_GAMES.find((g) => g.id === activeCasinoSlide.gameId);
+                  if (found) launchGame(found);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 px-4 py-3 text-xs font-black cursor-pointer shadow-lg whitespace-nowrap shrink-0"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>{activeCasinoSlide.ctaLabel}</span>
+              </a>
+            )}
             {isLoggedIn && (
-              <div className="rounded-xl bg-black/60 backdrop-blur-md border border-white/15 px-4 py-2.5 shadow-lg">
+              <div className="rounded-xl bg-black/65 border border-white/15 px-3.5 py-2 shadow-lg">
                 <div className="text-[10px] uppercase tracking-wider text-slate-300">
                   Real KES Wallet
                 </div>
                 <div
-                  className={`font-mono text-base font-black tabular-nums ${
+                  className={`font-mono text-sm sm:text-base font-black tabular-nums ${
                     balance <= 0 ? 'text-rose-400' : 'text-emerald-400'
                   }`}
                 >
@@ -183,7 +262,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               <button
                 type="button"
                 onClick={isLoggedIn ? onOpenWallet : onLogin}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-4 py-3 text-xs font-black cursor-pointer shadow-lg shadow-emerald-500/20"
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-4 py-3 text-xs font-black cursor-pointer shadow-lg whitespace-nowrap shrink-0"
               >
                 <Wallet className="w-4 h-4" />
                 {isLoggedIn ? 'Deposit M-Pesa' : 'Sign In to Play'}

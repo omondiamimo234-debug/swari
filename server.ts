@@ -4089,6 +4089,52 @@ async function startServer() {
     }
   };
 
+  // Ensure live notifications inbox always includes fresh clickable links to top games & 24/7 support
+  const ensureFeaturedLiveNotifications = () => {
+    const seeded: BroadcastNotificationRecord[] = [
+      {
+        id: 'notif_featured_aviator_live',
+        title: 'Most Played: Aviator & JetX Live Rounds',
+        body: 'Join thousands flying live on Aviator, JetX & Avionix right now. Instant M-Pesa deposits & cashouts 24/7.',
+        url: '/casino/play/spribe/aviator',
+        playSound: true,
+        variant: 'alert',
+        createdAtIso: new Date().toISOString(),
+      },
+      {
+        id: 'notif_featured_virtual_3d',
+        title: '3D Virtual Football Stadium Is Live',
+        body: 'Watch full 3D stadium matchdays every 3 minutes with instant settlement across Kenya.',
+        url: '/virtual',
+        playSound: true,
+        variant: 'default',
+        createdAtIso: new Date(Date.now() - 60_000).toISOString(),
+      },
+      {
+        id: 'notif_featured_support_247',
+        title: '24/7 Live Support & Instant M-Pesa Desk',
+        body: 'Need help with a deposit, withdrawal, bet settlement, or account? Tap here to chat live with SwariBet Support.',
+        url: 'support:chat',
+        playSound: false,
+        variant: 'deposit',
+        createdAtIso: new Date(Date.now() - 120_000).toISOString(),
+      },
+    ];
+    let changed = false;
+    for (let i = seeded.length - 1; i >= 0; i--) {
+      const item = seeded[i];
+      if (!recentBroadcastNotifications.some((n) => n.id === item.id)) {
+        recentBroadcastNotifications.unshift(item);
+        changed = true;
+      }
+    }
+    if (changed) {
+      if (recentBroadcastNotifications.length > 50) recentBroadcastNotifications.length = 50;
+      persistNotificationsInboxSync();
+    }
+  };
+  ensureFeaturedLiveNotifications();
+
   const casinoEngine = new ServerCasinoControlEngine(dataDir, (publicCfg) => {
     broadcastRealtimeEvent('casinoControl', publicCfg);
   });
@@ -4498,11 +4544,15 @@ async function startServer() {
     res.json({ ok: true, notifications: recentBroadcastNotifications });
   });
 
-  app.post('/api/admin/notifications/broadcast', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+  app.post('/api/admin/notifications/broadcast', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser?: { uid: string; email?: string } }).authUser;
     const title = String(req.body?.title || '').trim().slice(0, 80);
     const message = String(req.body?.body || '').trim().slice(0, 240);
     const rawUrl = String(req.body?.url || '/').trim().slice(0, 200);
-    const safeUrl = rawUrl.startsWith('/') ? rawUrl : '/';
+    const safeUrl =
+      rawUrl.startsWith('/') || rawUrl.startsWith('support:') || rawUrl.startsWith('game:')
+        ? rawUrl
+        : '/';
     const playSound = req.body?.playSound !== false;
     const variantRaw = String(req.body?.variant || 'alert').toLowerCase();
     const variant: 'default' | 'deposit' | 'alert' =
@@ -4528,7 +4578,62 @@ async function startServer() {
     }
     persistNotificationsInboxSync();
     broadcastRealtimeEvent('notification', record);
-    res.json({ ok: true, notification: record, deliveredClients: realtimeSseClients.size });
+
+    // Also run Web Push (FCM) across all registered devices
+    let pushSent = 0;
+    let pushFailed = 0;
+    try {
+      const pushUrl = safeUrl.startsWith('/') ? safeUrl : '/';
+      const pushRes = await sendPushNotification({
+        eventId: `broadcast_${record.id}`,
+        category: variant === 'deposit' ? 'deposits' : 'announcements',
+        title,
+        body: message,
+        url: pushUrl,
+        targetType: 'all',
+        createdBy: authUser?.email || authUser?.uid || 'admin',
+      });
+      pushSent = pushRes.sentCount;
+      pushFailed = pushRes.failureCount;
+    } catch {
+      // Keep broadcast resilient even if FCM is not configured yet
+    }
+
+    // Also run Gmail broadcast to deliverable player emails when Gmail SMTP is configured
+    const gmailStatus = getGmailConfigStatus();
+    let emailSent = 0;
+    let emailFailed = 0;
+    if (req.body?.sendEmail !== false && aiAutomationState.gmailEnabled && gmailStatus.configured) {
+      try {
+        const audience = await collectAutomationAudience('all');
+        if (audience.emails.length > 0) {
+          const emailRes = await sendBulkSwariBetEmails({
+            recipients: audience.emails,
+            subject: title,
+            headline: title,
+            body: message,
+            ctaLabel: safeUrl.startsWith('support:') ? 'Open 24/7 Support' : 'Open on SwariBet',
+            ctaUrl: safeUrl.startsWith('/') ? safeUrl : '/',
+            badge: 'SWARIBET ALERT',
+          });
+          emailSent = emailRes.sent;
+          emailFailed = emailRes.failed;
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    res.json({
+      ok: true,
+      notification: record,
+      deliveredClients: realtimeSseClients.size,
+      pushSent,
+      pushFailed,
+      emailSent,
+      emailFailed,
+      emailConfigured: gmailStatus.configured,
+    });
   });
 
   // Admin AI Notification Composer (Gemini gemini-helium using server-side key)
@@ -13601,6 +13706,10 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         }).catch(() => {});
       }
     };
+    const aiSchedulerBootTimer = setTimeout(() => {
+      void runScheduledAiCheck();
+    }, 12_000);
+    aiSchedulerBootTimer.unref?.();
     const aiSchedulerTimer = setInterval(() => {
       void runScheduledAiCheck();
     }, 5 * 60_000);

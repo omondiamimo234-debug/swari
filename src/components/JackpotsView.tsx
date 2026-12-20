@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Clock, Share2, Shuffle, Trash2, Trophy } from 'lucide-react';
 import { JACKPOT_POOLS } from '../data/sportsbookData';
+import { SLIDESHOW_AI_ART } from '../data/featuredSlides';
 import { JackpotPool } from '../types/sportsbook';
 import { safeParseJson } from '../utils/safeFetch';
 
@@ -165,8 +166,9 @@ export const JackpotsView: React.FC<JackpotsViewProps> = ({
       <div className="relative overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-900 min-h-[210px] sm:min-h-[240px] flex items-end">
         {(() => {
           const isDaily = pool.id.includes('daily');
-          const bgUrl = (isDaily ? dailyJackpotBgUrl : megaJackpotBgUrl).trim();
-          const bgType = isDaily ? dailyJackpotBgType : megaJackpotBgType;
+          const customBg = (isDaily ? dailyJackpotBgUrl : megaJackpotBgUrl).trim();
+          const bgUrl = customBg || SLIDESHOW_AI_ART.jackpotVip;
+          const bgType = customBg ? (isDaily ? dailyJackpotBgType : megaJackpotBgType) : 'image';
           const isVid = Boolean(
             bgUrl &&
               (bgType === 'video' ||

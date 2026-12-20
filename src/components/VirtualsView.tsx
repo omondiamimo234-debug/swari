@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Play, Timer, Trophy } from 'lucide-react';
 import { BetSelection, MatchItem, OddsOption } from '../types/sportsbook';
+import { SLIDESHOW_AI_ART } from '../data/featuredSlides';
 import { TeamCrest } from './TeamCrest';
 import { VirtualStadium3D } from './games/three/VirtualStadium3D';
 
@@ -290,9 +291,11 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
               />
             )
           ) : (
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-br from-emerald-950/70 via-[#0E1726] to-[#0B111B]"
+            <img
+              src={SLIDESHOW_AI_ART.virtualFootball}
+              alt="SwariBet 3D Virtual Football Stadium"
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover opacity-60 animate-cinema-kenburns"
             />
           )}
           <div

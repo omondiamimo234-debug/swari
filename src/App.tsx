@@ -903,11 +903,34 @@ export default function App() {
   const navigateFromNotificationUrl = useCallback(
     (rawUrl: string) => {
       const clean = String(rawUrl || '/').trim();
-      if (clean.startsWith('/live')) navigateTo('live', null);
-      else if (clean.startsWith('/jackpot')) navigateTo('jackpots', null);
-      else if (clean.startsWith('/casino')) navigateTo('casino', null);
-      else if (clean.startsWith('/mybets')) navigateTo('mybets', null);
-      else navigateTo('sports', null);
+      if (clean === 'support' || clean.startsWith('support:') || clean.startsWith('/support')) {
+        const topicRaw = clean.includes(':') ? clean.split(':')[1] : 'chat';
+        setSupportTopic((topicRaw as SupportTopic) || 'chat');
+        return;
+      }
+      if (clean.startsWith('/casino/play/')) {
+        const matched = CASINO_GAMES.find((g) => g.playPath === clean);
+        if (matched) {
+          navigateTo(matched.isFlagshipAviator ? 'aviator' : 'casino', matched);
+          return;
+        }
+      }
+      if (clean.startsWith('/aviator')) {
+        const av = CASINO_GAMES.find((g) => g.id === 'aviator') || CASINO_GAMES[0];
+        navigateTo('aviator', av);
+      } else if (clean.startsWith('/virtual')) {
+        navigateTo('virtual', null);
+      } else if (clean.startsWith('/live')) {
+        navigateTo('live', null);
+      } else if (clean.startsWith('/jackpot')) {
+        navigateTo('jackpots', null);
+      } else if (clean.startsWith('/casino')) {
+        navigateTo('casino', null);
+      } else if (clean.startsWith('/mybets')) {
+        navigateTo('mybets', null);
+      } else {
+        navigateTo('sports', null);
+      }
     },
     []
   );
@@ -5964,6 +5987,7 @@ export default function App() {
               footballHub={footballHub}
               darkMode={darkMode}
               onToggleTheme={handleToggleTheme}
+              onOpenSupport={(topic) => setSupportTopic(topic)}
             />
           )}
 
@@ -6008,6 +6032,7 @@ export default function App() {
               casinoGameImages={siteConfig.casinoGameImages}
               darkMode={darkMode}
               onToggleTheme={handleToggleTheme}
+              onOpenSupport={(topic) => setSupportTopic(topic)}
             />
           )}
 
@@ -6242,12 +6267,21 @@ export default function App() {
                       const json = await safeParseJson<{
                         ok?: boolean;
                         deliveredClients?: number;
+                        pushSent?: number;
+                        emailSent?: number;
+                        emailConfigured?: boolean;
                         error?: string;
                       }>(res);
                       if (!res.ok || !json?.ok) {
                         return { ok: false, error: json?.error || 'Could not send notification.' };
                       }
-                      return { ok: true, deliveredClients: json.deliveredClients };
+                      return {
+                        ok: true,
+                        deliveredClients: json.deliveredClients,
+                        pushSent: json.pushSent,
+                        emailSent: json.emailSent,
+                        emailConfigured: json.emailConfigured,
+                      };
                     } catch {
                       return { ok: false, error: 'Network error sending notification.' };
                     }
@@ -6622,13 +6656,15 @@ export default function App() {
         openingAnimationUrl={siteConfig.openingAnimationUrl}
       />
 
-      {/* Timed Admin Flash Adverts Overlay */}
+      {/* Timed Flash Adverts & 24/7 Support Overlay */}
       <FlashAdvertOverlay
         flashAdverts={siteConfig.flashAdverts}
         forcedFlash={forcedFlash}
         triggerKey={flashTriggerKey}
         onClearForced={() => setForcedFlash(null)}
         onNavigate={(sec) => navigateTo(sec, null)}
+        onOpenGame={(g) => navigateTo(g.isFlagshipAviator ? 'aviator' : 'casino', g)}
+        onOpenSupport={(topic) => setSupportTopic(topic)}
       />
 
       {/* Notification Permission Opt-In Gate (respects browser permission rules) */}

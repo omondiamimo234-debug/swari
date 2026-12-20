@@ -21,6 +21,12 @@ import {
 } from 'lucide-react';
 import { CASINO_GAMES, JACKPOT_POOLS, SPORTS_CATEGORIES } from '../data/sportsbookData';
 import {
+  FeaturedGameSlide,
+  MOST_PLAYED_GAME_SLIDES,
+  SLIDESHOW_AI_ART,
+} from '../data/featuredSlides';
+import type { SupportTopic } from './SupportModal';
+import {
   AdminAdvertPoster,
   AdminSlidePoster,
   BetSelection,
@@ -79,6 +85,7 @@ interface SportsViewProps {
   casinoGameImages?: Record<string, string>;
   darkMode?: boolean;
   onToggleTheme?: () => void;
+  onOpenSupport?: (topic: SupportTopic) => void;
 }
 
 const MARKET_TABS: { id: MarketGroup; label: string; shortLabel: string }[] = [
@@ -320,6 +327,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
   casinoGameImages,
   darkMode = true,
   onToggleTheme,
+  onOpenSupport,
 }) => {
   const [marketGroup, setMarketGroup] = useState<MarketGroup>('1X2');
   const [boardTab, setBoardTab] = useState<'highlights' | 'upcoming' | 'results' | 'standings'>('highlights');
@@ -368,21 +376,41 @@ export const SportsView: React.FC<SportsViewProps> = ({
   const megaPool = pools.find((p) => p.id.includes('mega')) || pools[0];
 
   type HeroSlideItem =
+    | { kind: 'game'; id: string; slide: FeaturedGameSlide }
     | { kind: 'jackpot'; id: string; pool: JackpotPool; accent: 'amber' | 'emerald' }
     | { kind: 'admin'; id: string; slide: AdminSlidePoster };
 
   const heroSlides = useMemo<HeroSlideItem[]>(() => {
     const items: HeroSlideItem[] = [];
-    if (dailyPool) {
-      items.push({ kind: 'jackpot', id: `jp-${dailyPool.id}`, pool: dailyPool, accent: 'amber' });
-    }
-    if (megaPool && megaPool.id !== dailyPool?.id) {
-      items.push({ kind: 'jackpot', id: `jp-${megaPool.id}`, pool: megaPool, accent: 'emerald' });
-    }
+    // Active Admin custom slides appear first if published
     for (const s of adminSlides) {
       if (s.active) {
         items.push({ kind: 'admin', id: s.id, slide: s });
       }
+    }
+    // Lead with the #1 & #2 Most-Played Games (Aviator & JetX) with AI artwork & real game links
+    if (MOST_PLAYED_GAME_SLIDES[0]) {
+      items.push({ kind: 'game', id: MOST_PLAYED_GAME_SLIDES[0].id, slide: MOST_PLAYED_GAME_SLIDES[0] });
+    }
+    if (MOST_PLAYED_GAME_SLIDES[1]) {
+      items.push({ kind: 'game', id: MOST_PLAYED_GAME_SLIDES[1].id, slide: MOST_PLAYED_GAME_SLIDES[1] });
+    }
+    if (dailyPool) {
+      items.push({ kind: 'jackpot', id: `jp-${dailyPool.id}`, pool: dailyPool, accent: 'amber' });
+    }
+    // Avionix & 3D Virtual Football slides
+    if (MOST_PLAYED_GAME_SLIDES[2]) {
+      items.push({ kind: 'game', id: MOST_PLAYED_GAME_SLIDES[2].id, slide: MOST_PLAYED_GAME_SLIDES[2] });
+    }
+    if (MOST_PLAYED_GAME_SLIDES[3]) {
+      items.push({ kind: 'game', id: MOST_PLAYED_GAME_SLIDES[3].id, slide: MOST_PLAYED_GAME_SLIDES[3] });
+    }
+    if (megaPool && megaPool.id !== dailyPool?.id) {
+      items.push({ kind: 'jackpot', id: `jp-${megaPool.id}`, pool: megaPool, accent: 'emerald' });
+    }
+    // Spaceman slide
+    if (MOST_PLAYED_GAME_SLIDES[4]) {
+      items.push({ kind: 'game', id: MOST_PLAYED_GAME_SLIDES[4].id, slide: MOST_PLAYED_GAME_SLIDES[4] });
     }
     return items;
   }, [dailyPool, megaPool, adminSlides]);
@@ -391,7 +419,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
     if (heroSlides.length <= 1) return;
     const id = window.setInterval(() => {
       setHeroIndex((idx) => (idx + 1) % heroSlides.length);
-    }, 6000);
+    }, 5500);
     return () => window.clearInterval(id);
   }, [heroSlides.length]);
 
@@ -638,14 +666,65 @@ export const SportsView: React.FC<SportsViewProps> = ({
   const activeSlide = heroSlides[heroIndex];
   const activeAdverts = adminAdverts.filter((a) => a.active);
 
+  const openFeaturedGameSlide = (slide: FeaturedGameSlide) => {
+    if (slide.gameId) {
+      const matched = CASINO_GAMES.find((g) => g.id === slide.gameId);
+      if (matched && onOpenCasinoGame) {
+        onOpenCasinoGame(matched);
+        return;
+      }
+    }
+    if (slide.section) {
+      onNavigate(slide.section);
+      return;
+    }
+    onNavigate('casino');
+  };
+
   const navigateTarget = (rawTarget: string) => {
     const t = (rawTarget || 'sports').trim();
     if (t.startsWith('http://') || t.startsWith('https://')) {
       window.location.assign(t);
       return;
     }
+    if (t === 'support' || t.startsWith('support:') || t === '/support') {
+      const topicRaw = t.includes(':') ? t.split(':')[1] : 'chat';
+      const allowedTopics: SupportTopic[] = ['chat', 'help', 'faqs', 'contact', 'about', 'terms', 'privacy', 'responsible', 'download_app'];
+      const topic = allowedTopics.includes(topicRaw as SupportTopic) ? (topicRaw as SupportTopic) : 'chat';
+      if (onOpenSupport) {
+        onOpenSupport(topic);
+        return;
+      }
+    }
+    if (t.startsWith('/casino/play/') || t.startsWith('game:')) {
+      const matched = t.startsWith('game:')
+        ? CASINO_GAMES.find((g) => g.id === t.slice('game:'.length))
+        : CASINO_GAMES.find((g) => g.playPath === t);
+      if (matched && onOpenCasinoGame) {
+        onOpenCasinoGame(matched);
+        return;
+      }
+    }
+    if (t === '/virtual' || t === '/virtuals') {
+      onNavigate('virtual');
+      return;
+    }
+    if (t === '/jackpot' || t === '/jackpots') {
+      onNavigate('jackpots');
+      return;
+    }
+    if (t === '/aviator') {
+      const av = CASINO_GAMES.find((g) => g.id === 'aviator');
+      if (av && onOpenCasinoGame) {
+        onOpenCasinoGame(av);
+        return;
+      }
+      onNavigate('aviator');
+      return;
+    }
+    const cleanSec = t.replace(/^\/+/, '');
     const valid: NavSection[] = ['sports', 'live', 'jackpots', 'casino', 'virtual', 'aviator', 'mybets', 'profile'];
-    onNavigate(valid.includes(t as NavSection) ? (t as NavSection) : 'sports');
+    onNavigate(valid.includes(cleanSec as NavSection) ? (cleanSec as NavSection) : 'sports');
   };
 
   return (
@@ -829,26 +908,120 @@ export const SportsView: React.FC<SportsViewProps> = ({
         </section>
       )}
 
-      {/* Hero Slideshow: Live Jackpots + Admin Slideshow Posters */}
+      {/* Hero Slideshow: Most-Played Games + Live Jackpots + Admin Posters */}
       {!liveOnly && activeSlide && (
         <section
-          aria-label="Jackpots and Featured Promotions"
-          className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#0F1724] min-h-[210px] sm:min-h-[250px]"
+          aria-label="Most Played Games, Jackpots and Featured Promotions"
+          className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#0F1724] min-h-[220px] sm:min-h-[268px]"
         >
-          {activeSlide.kind === 'jackpot' ? (
+          {activeSlide.kind === 'game' ? (
+            <div className="relative min-h-[220px] sm:min-h-[268px] flex items-end bg-slate-950">
+              {!heroImgFailed[activeSlide.id] ? (
+                <img
+                  key={activeSlide.slide.imageUrl}
+                  src={activeSlide.slide.imageUrl}
+                  alt={activeSlide.slide.title}
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setHeroImgFailed((prev) => ({ ...prev, [activeSlide.id]: true }))
+                  }
+                  className="absolute inset-0 w-full h-full object-cover object-center animate-cinema-kenburns"
+                />
+              ) : (
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-gradient-to-br from-emerald-950 via-slate-900 to-slate-950"
+                />
+              )}
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-r from-[#070B14]/92 via-[#070B14]/65 to-[#070B14]/15"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#070B14]/90 to-transparent"
+              />
+              <div className="relative z-10 w-full p-4 sm:p-6 flex flex-col justify-between gap-4">
+                <div className="max-w-xl">
+                  <div className="text-[11px] font-bold tracking-wide text-amber-300">
+                    {activeSlide.slide.kicker}
+                  </div>
+                  <h2 className="text-xl sm:text-3xl font-extrabold text-white mt-1 leading-tight tracking-tight [text-wrap:balance]">
+                    {activeSlide.slide.title}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-200 mt-1.5 line-clamp-2 max-w-lg">
+                    {activeSlide.slide.subtitle}
+                  </p>
+                  <div className="mt-2 text-[11px] font-medium text-emerald-300/95">
+                    {activeSlide.slide.meta}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {heroSlides.map((sl, idx) => (
+                      <button
+                        key={sl.id}
+                        type="button"
+                        aria-label={`Slide ${idx + 1}`}
+                        onClick={() => setHeroIndex(idx)}
+                        className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                          idx === heroIndex ? 'w-7 bg-amber-400' : 'w-2 bg-white/35 hover:bg-white/60'
+                        }`}
+                      />
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleShareUrl(
+                          activeSlide.slide.href,
+                          `${activeSlide.slide.title} — SwariBet`,
+                          `slide-${activeSlide.id}`
+                        )
+                      }
+                      aria-label={`Copy real link for ${activeSlide.slide.title}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-black/60 hover:bg-black/80 border border-white/15 text-white text-xs font-semibold cursor-pointer min-h-[38px] whitespace-nowrap shrink-0"
+                    >
+                      {copiedShareKey === `slide-${activeSlide.id}` ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <Share2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedShareKey === `slide-${activeSlide.id}` ? 'Link Copied' : 'Share Link'}</span>
+                    </button>
+                    <a
+                      href={activeSlide.slide.href}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        openFeaturedGameSlide(activeSlide.slide);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs sm:text-sm font-extrabold transition-colors cursor-pointer min-h-[38px] whitespace-nowrap shrink-0 shadow-lg"
+                    >
+                      <span>{activeSlide.slide.ctaLabel}</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : activeSlide.kind === 'jackpot' ? (
             (() => {
               const pool = activeSlide.pool;
               const targetMs = pool.closesAtMs || nowMs + 12 * 3600_000;
               const cd = splitCountdown(targetMs, nowMs);
               const isAmber = activeSlide.accent === 'amber';
               const isDailyPool = pool.id.includes('daily') || isAmber;
-              const jpBgUrl = (isDailyPool ? dailyJackpotBgUrl : megaJackpotBgUrl).trim();
-              const jpBgType = isDailyPool ? dailyJackpotBgType : megaJackpotBgType;
+              const customJpBg = (isDailyPool ? dailyJackpotBgUrl : megaJackpotBgUrl).trim();
+              const jpBgUrl = customJpBg || SLIDESHOW_AI_ART.jackpotVip;
+              const jpBgType = customJpBg ? (isDailyPool ? dailyJackpotBgType : megaJackpotBgType) : 'image';
               const jpBgIsVideo = Boolean(jpBgUrl && isVideoMedia(jpBgUrl, jpBgType));
 
               return (
                 <div
-                  className={`relative overflow-hidden p-4 sm:p-6 min-h-[210px] sm:min-h-[250px] flex flex-col justify-between ${
+                  className={`relative overflow-hidden p-4 sm:p-6 min-h-[220px] sm:min-h-[268px] flex flex-col justify-between ${
                     isAmber
                       ? 'bg-gradient-to-br from-[#5B270A] via-[#2B170B] to-[#111827]'
                       : 'bg-gradient-to-br from-[#064E3B] via-[#0B2E26] to-[#111827]'
@@ -940,14 +1113,17 @@ export const SportsView: React.FC<SportsViewProps> = ({
                       ))}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('jackpots')}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition-colors cursor-pointer min-h-[38px]"
+                    <a
+                      href="/jackpot"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onNavigate('jackpots');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition-colors cursor-pointer min-h-[38px] whitespace-nowrap shrink-0"
                     >
                       <span>Play · KES {pool.stakePerTicket}</span>
                       <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
+                    </a>
                   </div>
                 </div>
               );

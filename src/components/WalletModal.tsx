@@ -415,9 +415,6 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     return () => unsub();
   }, [isOpen, initialTab, isLoggedIn, refreshMyManualRequests]);
 
-  if (!isOpen) return null;
-
-  const cleanPhone = (raw: string) => normalizePhoneForStorage(raw, selectedCountryCode);
   const numericAmount = Math.max(0, Math.floor(Number(amountInput) || 0));
   const estimatedDepositFee = useMemo(
     () =>
@@ -427,6 +424,10 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       ),
     [numericAmount, effectiveLimits.depositFeeFlat, effectiveLimits.depositFeePct]
   );
+
+  if (!isOpen) return null;
+
+  const cleanPhone = (raw: string) => normalizePhoneForStorage(raw, selectedCountryCode);
   const estimatedDepositTotal = Math.max(0, numericAmount) + estimatedDepositFee;
   const hasAnyDepositOption = paymentConfigured || matchingAccounts.length > 0;
   const activeBarCount =

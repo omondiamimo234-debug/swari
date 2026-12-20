@@ -135,7 +135,14 @@ interface AdminStudioViewProps {
     url: string;
     playSound: boolean;
     variant: 'default' | 'deposit' | 'alert';
-  }) => Promise<{ ok: boolean; deliveredClients?: number; error?: string }>;
+  }) => Promise<{
+    ok: boolean;
+    deliveredClients?: number;
+    pushSent?: number;
+    emailSent?: number;
+    emailConfigured?: boolean;
+    error?: string;
+  }>;
   onPreviewOpeningAnimation?: () => void;
   onAddSlide: (payload: {
     kicker: string;
@@ -211,9 +218,15 @@ const TARGET_OPTIONS = [
   { value: 'sports', label: 'Sportsbook Home' },
   { value: 'live', label: 'Live Games' },
   { value: 'jackpots', label: 'Mega & Daily Jackpots' },
-  { value: 'aviator', label: 'Aviator Crash' },
-  { value: 'casino', label: 'Casino & Slots' },
-  { value: 'virtual', label: 'Virtual Football' },
+  { value: '/casino/play/spribe/aviator', label: 'Aviator Crash (Direct Game)' },
+  { value: '/casino/play/smartsoft/jetx', label: 'JetX Supersonic (Direct Game)' },
+  { value: '/casino/play/avionix/1', label: 'Avionix Interceptor (Direct Game)' },
+  { value: '/casino/play/pragmatic/spaceman', label: 'Spaceman Orbital (Direct Game)' },
+  { value: 'casino', label: 'Casino & Slots Lobby' },
+  { value: 'virtual', label: '3D Virtual Football' },
+  { value: 'support:chat', label: '24/7 Live Support Chat' },
+  { value: 'support:help', label: 'Help Centre & M-Pesa FAQ' },
+  { value: 'support:contact', label: 'Contact Support Desk' },
 ];
 
 function isVideoMedia(url?: string, mediaType?: 'image' | 'video'): boolean {
@@ -5686,9 +5699,12 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               });
               setBusy(false);
               if (res.ok) {
+                const emailSummary = res.emailConfigured
+                  ? ` · ${res.emailSent ?? 0} Gmail email(s) sent`
+                  : ' · Gmail not configured yet (set GMAIL_USER & GMAIL_APP_PASSWORD)';
                 setStatusMsg({
                   ok: true,
-                  text: `Notification sent to ${res.deliveredClients ?? 0} active connected device(s) and saved to user Messages inbox.`,
+                  text: `Notification sent: ${res.deliveredClients ?? 0} live screen(s) · ${res.pushSent ?? 0} web push device(s)${emailSummary}.`,
                 });
                 setNotifTitle('');
                 setNotifBody('');
@@ -5718,10 +5734,16 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                 className="px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
               >
                 <option value="/">Sportsbook Home</option>
+                <option value="/casino/play/spribe/aviator">Play Aviator (Direct Link)</option>
+                <option value="/casino/play/smartsoft/jetx">Play JetX (Direct Link)</option>
+                <option value="/casino/play/avionix/1">Play Avionix (Direct Link)</option>
+                <option value="/casino/play/pragmatic/spaceman">Play Spaceman (Direct Link)</option>
+                <option value="/virtual">3D Virtual Football</option>
                 <option value="/live">Live Matches</option>
                 <option value="/jackpot">Jackpots</option>
-                <option value="/casino">Casino &amp; Aviator</option>
+                <option value="/casino">Casino Lobby</option>
                 <option value="/mybets">My Bets</option>
+                <option value="support:chat">24/7 Live Support Chat</option>
               </select>
             </label>
             <label className="flex flex-col gap-1 md:col-span-2">

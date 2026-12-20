@@ -72,6 +72,10 @@ import {
   sendBulkSwariBetEmails,
   sendSwariBetEmail,
 } from './serverEmailService';
+import {
+  fetchAllFreeForeverWorldwideFeeds,
+  type FreeFeedNormalizedMatch,
+} from './serverFreeSportsFeeds';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2080,6 +2084,8 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
   sportScoreInFlight = (async () => {
     try {
       const todayIso = getNairobiDateISO(0);
+      // Run free-forever worldwide feeds (ESPN + OpenLigaDB + TheSportsDB) in parallel with SportScore
+      const freeFeedsPromise = fetchAllFreeForeverWorldwideFeeds().catch(() => null);
       const dedupedBySport = new Map<
         ServerSportId,
         Map<string, { priority: number; _ts: number; _popular: boolean; _leagueRank: number; item: any }>
@@ -2162,12 +2168,209 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
         await sleepMs(120);
       }
 
+      // Merge free-forever worldwide feeds (ESPN + OpenLigaDB + TheSportsDB) & enrich with real bookmaker odds
+      const freeFeeds = await freeFeedsPromise;
+      const activeFreeSources: string[] = [sportsCfg.provider || 'sportscore'];
+      if (freeFeeds) {
+        if (freeFeeds.sourceCounts.espn > 0) activeFreeSources.push('espn');
+        if (freeFeeds.sourceCounts.openligadb > 0) activeFreeSources.push('openligadb');
+        if (freeFeeds.sourceCounts.thesportsdb > 0) activeFreeSources.push('thesportsdb');
+
+        const recordFreeOutcome = (ev: FreeFeedNormalizedMatch) => {
+          const endTimeMs = ev.startTimeMs + getSportDurationMs(ev.sport);
+          const rec: SportScoreOutcomeRecord = {
+            id: ev.id,
+            sport: ev.sport,
+            homeTeam: ev.homeTeam,
+            awayTeam: ev.awayTeam,
+            status: ev.isFinished ? 'finished' : ev.isLive ? 'live' : 'upcoming',
+            liveMinute: ev.liveMinute,
+            homeScore: ev.homeScore,
+            awayScore: ev.awayScore,
+            startTimeMs: ev.startTimeMs,
+            endTimeMs,
+            updatedAt: Date.now(),
+          };
+          sportScoreOutcomeIndex.set(ev.id, rec);
+          const fuzzyKey = normalizeTeamMatchKey(ev.homeTeam, ev.awayTeam);
+          const existingOutcome = sportScoreOutcomeIndex.get(fuzzyKey);
+          if (!existingOutcome || ev.isFinished || (ev.isLive && existingOutcome.status === 'upcoming')) {
+            sportScoreOutcomeIndex.set(fuzzyKey, rec);
+          }
+        };
+
+        for (const ev of freeFeeds.activeMatches) {
+          recordFreeOutcome(ev);
+          const sportMap = dedupedBySport.get(ev.sport);
+          if (!sportMap) continue;
+
+          const cleanClubToken = (raw: string) =>
+            raw
+              .toLowerCase()
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .replace(/\b(fc|cf|rc|sc|ac|bc|cd|ud|sd|ca|fk|sk|nk|sv|as|ss|us|afc|cfc|sfc|vfl|vfb|tsg|rcd|cp|ec)\b/g, ' ')
+              .replace(/[^a-z0-9]+/g, '')
+              .trim();
+          const teamsMatchFuzzy = (a: string, b: string) => {
+            const ca = cleanClubToken(a);
+            const cb = cleanClubToken(b);
+            if (!ca || !cb) return false;
+            if (ca === cb) return true;
+            const shorter = ca.length <= cb.length ? ca : cb;
+            const longer = ca.length > cb.length ? ca : cb;
+            return shorter.length >= 5 && longer.includes(shorter);
+          };
+
+          const fuzzyKey = normalizeTeamMatchKey(ev.homeTeam, ev.awayTeam);
+          let matchedExisting: { priority: number; _ts: number; _popular: boolean; _leagueRank: number; item: any } | undefined;
+
+          for (const existing of sportMap.values()) {
+            const timeDiff = Math.abs((existing._ts || 0) - ev.startTimeMs);
+            if (timeDiff > 36 * 3600_000) continue;
+            const exKey = normalizeTeamMatchKey(existing.item.homeTeam, existing.item.awayTeam);
+            if (
+              exKey === fuzzyKey ||
+              (timeDiff <= 4 * 3600_000 &&
+                teamsMatchFuzzy(existing.item.homeTeam, ev.homeTeam) &&
+                teamsMatchFuzzy(existing.item.awayTeam, ev.awayTeam))
+            ) {
+              matchedExisting = existing;
+              break;
+            }
+          }
+
+          if (matchedExisting) {
+            // Upgrade existing SportScore fixture with REAL bookmaker odds & missing crests/live scores
+            if (ev.realOdds) {
+              const fallback = deterministicFallbackOdds(`${ev.sport}-${ev.homeTeam}-${ev.awayTeam}`);
+              const drawOdds =
+                ev.sport === 'football'
+                  ? ev.realOdds.ox ?? fallback.ox
+                  : ev.sport === 'cricket'
+                  ? 14.0
+                  : ev.sport === 'basketball'
+                  ? 12.5
+                  : 18.0;
+              matchedExisting.item.markets = deriveMarketsFrom1X2(
+                matchedExisting.item.id,
+                ev.realOdds.o1,
+                drawOdds,
+                ev.realOdds.o2,
+                ev.realOdds.over ?? fallback.over,
+                ev.realOdds.under ?? fallback.under
+              );
+              matchedExisting.item.oddsProvider = ev.realOdds.provider || 'ESPN';
+            }
+            if (!matchedExisting.item.homeLogo && ev.homeLogo) {
+              matchedExisting.item.homeLogo = ev.homeLogo;
+            }
+            if (!matchedExisting.item.awayLogo && ev.awayLogo) {
+              matchedExisting.item.awayLogo = ev.awayLogo;
+            }
+            if (ev.isLive && !matchedExisting.item.isLive) {
+              matchedExisting.item.isLive = true;
+              matchedExisting.item.kickoff = 'Live';
+              matchedExisting.item.liveMinute = ev.liveMinute || 'Live';
+              if (ev.homeScore !== undefined) matchedExisting.item.homeScore = ev.homeScore;
+              if (ev.awayScore !== undefined) matchedExisting.item.awayScore = ev.awayScore;
+            }
+            continue;
+          }
+
+          // Brand-new real worldwide match from ESPN / OpenLigaDB / TheSportsDB
+          const fallback = deterministicFallbackOdds(`${ev.sport}-${ev.homeTeam}-${ev.awayTeam}`);
+          const o1 = ev.realOdds?.o1 ?? fallback.o1;
+          const o2 = ev.realOdds?.o2 ?? fallback.o2;
+          const drawOdds =
+            ev.sport === 'football'
+              ? ev.realOdds?.ox ?? fallback.ox
+              : ev.sport === 'cricket'
+              ? 14.0
+              : ev.sport === 'basketball'
+              ? 12.5
+              : 18.0;
+          const endTimeMs = ev.startTimeMs + getSportDurationMs(ev.sport);
+          const startTimeLabel = formatNairobiDateTime(ev.startTimeMs);
+          const endTimeLabel = formatNairobiDateTime(endTimeMs);
+          const leagueRank = getServerLeaguePriorityRank(ev.league, ev.country, Boolean(ev.popular));
+          const isHighlightLeague = Boolean(ev.popular || leagueRank <= 15);
+
+          sportMap.set(ev.id, {
+            priority: ev.isLive ? 9 : ev.realOdds ? 8 : 5,
+            _ts: ev.startTimeMs,
+            _popular: isHighlightLeague,
+            _leagueRank: leagueRank,
+            item: {
+              id: ev.id,
+              sport: ev.sport,
+              league: ev.league,
+              country: ev.country,
+              leagueLogo: ev.leagueLogo,
+              homeTeam: ev.homeTeam,
+              awayTeam: ev.awayTeam,
+              homeLogo: ev.homeLogo,
+              awayLogo: ev.awayLogo,
+              kickoff: ev.isLive ? 'Live' : startTimeLabel,
+              startTimeMs: ev.startTimeMs,
+              endTimeMs,
+              startTimeLabel,
+              endTimeLabel,
+              isLive: ev.isLive,
+              isFinished: false,
+              liveMinute: ev.isLive ? ev.liveMinute || 'Live' : undefined,
+              homeScore: ev.isLive ? ev.homeScore : undefined,
+              awayScore: ev.isLive ? ev.awayScore : undefined,
+              marketCount: ev.sport === 'football' ? 54 : ev.sport === 'basketball' ? 17 : 10,
+              boosted: Boolean(ev.isLive || isHighlightLeague),
+              source: ev.source,
+              oddsProvider: ev.realOdds?.provider,
+              markets: deriveMarketsFrom1X2(
+                ev.id,
+                o1,
+                drawOdds,
+                o2,
+                ev.realOdds?.over ?? fallback.over,
+                ev.realOdds?.under ?? fallback.under
+              ),
+            },
+          });
+        }
+
+        // Merge finished football results from ESPN & OpenLigaDB for Results tab & settlement
+        for (const fin of freeFeeds.finishedFootball) {
+          recordFreeOutcome(fin);
+          if (fin.homeScore === undefined || fin.awayScore === undefined) continue;
+          const fDedupe = `${normalizeTeamMatchKey(fin.homeTeam, fin.awayTeam)}:${Math.floor(fin.startTimeMs / 86_400_000)}`;
+          if (!finishedFootballMap.has(fDedupe)) {
+            finishedFootballMap.set(fDedupe, {
+              id: fin.id,
+              league: fin.league,
+              country: fin.country,
+              leagueLogo: fin.leagueLogo,
+              countryLogo: undefined,
+              homeTeam: fin.homeTeam,
+              awayTeam: fin.awayTeam,
+              homeLogo: fin.homeLogo,
+              awayLogo: fin.awayLogo,
+              homeScore: fin.homeScore,
+              awayScore: fin.awayScore,
+              statusText: fin.statusText || 'FT',
+              startTimeMs: fin.startTimeMs,
+              startTimeLabel: formatNairobiDateTime(fin.startTimeMs),
+              detailPath: undefined,
+              _popular: Boolean(fin.popular),
+            });
+          }
+        }
+      }
+
       const combined: Array<{ priority: number; _ts: number; _popular: boolean; _leagueRank: number; item: any }> = [];
       const getEatDay = (ms: number) =>
         new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi' }).format(new Date(ms));
 
       for (const sport of SPORTSCORE_SPORTS) {
-        const perSportLimit = sport === 'football' ? 420 : 60;
+        const perSportLimit = sport === 'football' ? 540 : 90;
         const entries = Array.from(dedupedBySport.get(sport)?.values() || []);
         entries.sort((a, b) => {
           if (a.item.isLive !== b.item.isLive) return a.item.isLive ? -1 : 1;
@@ -2197,13 +2400,13 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
           if (a._popular !== b._popular) return a._popular ? -1 : 1;
           return b.startTimeMs - a.startTimeMs;
         })
-        .slice(0, 120)
+        .slice(0, 140)
         .map(({ _popular, ...rest }) => rest);
 
       const result = {
         matches: combined.map((entry) => entry.item),
         finishedMatches,
-        footballProvider: sportsCfg.provider || 'sportscore',
+        footballProvider: activeFreeSources.join('+'),
       };
 
       cache.set(key, { expiresAt: Date.now() + 90_000, data: result });

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
@@ -18,6 +18,31 @@ import { buildAllMatchMarkets, countAllExtraMarkets } from '../utils/expandedMar
 import { getMatchBetLock, OddsTrendMap } from '../utils/matchRules';
 import { safeParseJson } from '../utils/safeFetch';
 import { TeamCrest } from './TeamCrest';
+
+const VirtualStadium3D = lazy(() =>
+  import('./games/three/VirtualStadium3D').then((m) => ({ default: m.VirtualStadium3D }))
+);
+
+function parseLiveMinuteNum(liveMinute?: string): number {
+  if (!liveMinute) return 45;
+  const m = String(liveMinute).match(/\d+/);
+  if (!m) return 45;
+  return Math.max(1, Math.min(120, Number.parseInt(m[0], 10) || 45));
+}
+
+function getDetailTeamKitColor(teamName: string, fallbackHex: string): string {
+  const t = teamName.toLowerCase();
+  if (/(real madrid|tottenham|spurs|leeds|sevilla|fulham|valencia)/.test(t)) return '#f8fafc';
+  if (/(arsenal|liverpool|manchester united|man utd|bayern|benfica|ajax|atletico|atlético|roma|milan|al ahly|simba|morocco)/.test(t)) return '#e11d48';
+  if (/(chelsea|manchester city|man city|everton|inter|napoli|psg|paris|porto|leicester|lazio|marseille|leopards)/.test(t)) return '#2563eb';
+  if (/(dortmund|villarreal|watford|wolves|yanga|al nassr)/.test(t)) return '#f59e0b';
+  if (/(sporting|celtic|betis|gor mahia|kenya|nigeria|palmeiras|wolfsburg)/.test(t)) return '#10b981';
+  if (/(barcelona|aston villa|west ham|burnley|fiorentina)/.test(t)) return '#7c3aed';
+  let hash = 0;
+  for (let i = 0; i < t.length; i += 1) hash = (hash * 31 + t.charCodeAt(i)) | 0;
+  const palette = ['#10b981', '#e11d48', '#2563eb', '#f59e0b', '#06b6d4', '#8b5cf6'];
+  return palette[Math.abs(hash) % palette.length] || fallbackHex;
+}
 
 interface MatchDetailViewProps {
   match: MatchItem;
@@ -97,21 +122,68 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
   const visibleSections =
     activeTab === 'all' ? allSections : allSections.filter((s) => s.tab === activeTab);
 
+  const prevScoreRef = useRef<{ id: string; home: number; away: number } | null>(null);
+  const [activePitchPlayer, setActivePitchPlayer] = useState<string>(match.homeTeam);
+
   useEffect(() => {
     if (!match.isLive) return;
+    const hScore = match.homeScore ?? 0;
+    const aScore = match.awayScore ?? 0;
+    const prev = prevScoreRef.current;
+
+    if (prev && prev.id === match.id) {
+      if (hScore > prev.home) {
+        setBallPos({ x: 94, y: 50, zone: `GOAL! ${match.homeTeam} scores (${hScore}-${aScore})!` });
+        setActivePitchPlayer(match.homeTeam);
+      } else if (aScore > prev.away) {
+        setBallPos({ x: 6, y: 50, zone: `GOAL! ${match.awayTeam} scores (${hScore}-${aScore})!` });
+        setActivePitchPlayer(match.awayTeam);
+      }
+    }
+    prevScoreRef.current = { id: match.id, home: hScore, away: aScore };
+
+    const homeRoster = (matchDetails?.lineups?.homePlayers || [])
+      .map((p) => (p.number ? `${p.name} #${p.number}` : p.name))
+      .filter(Boolean);
+    const awayRoster = (matchDetails?.lineups?.awayPlayers || [])
+      .map((p) => (p.number ? `${p.name} #${p.number}` : p.name))
+      .filter(Boolean);
+    const latestEv =
+      matchDetails?.timeline && matchDetails.timeline.length > 0
+        ? matchDetails.timeline[matchDetails.timeline.length - 1]
+        : null;
+    const rawPoss = Number.parseFloat(String(matchDetails?.summary?.homePossession || ''));
+    const possBias = Number.isFinite(rawPoss) ? Math.max(-14, Math.min(14, (rawPoss - 50) * 0.45)) : 0;
+
     const id = window.setInterval(() => {
-      const nextX = 16 + Math.round(Math.random() * 68);
+      const scoreBias = Math.max(-10, Math.min(10, (hScore - aScore) * 4));
+      const nextX = Math.max(
+        12,
+        Math.min(88, 16 + Math.round(Math.random() * 68) + Math.round(possBias || scoreBias))
+      );
       const nextY = 18 + Math.round(Math.random() * 64);
+      const isHomeBall = nextX >= 50;
+      const pickedPlayer = isHomeBall
+        ? homeRoster.length > 0
+          ? homeRoster[Math.floor(Math.random() * homeRoster.length)]
+          : match.homeTeam
+        : awayRoster.length > 0
+        ? awayRoster[Math.floor(Math.random() * awayRoster.length)]
+        : match.awayTeam;
+      setActivePitchPlayer(pickedPlayer);
+
       const zone =
-        nextX > 65
-          ? `${match.homeTeam} Dangerous Attack`
-          : nextX < 35
-          ? `${match.awayTeam} Attack`
-          : 'Midfield Possession';
+        nextX > 66
+          ? `${pickedPlayer} leads ${match.homeTeam} dangerous attack`
+          : nextX < 34
+          ? `${pickedPlayer} drives ${match.awayTeam} counter attack`
+          : latestEv?.label
+          ? `Latest ${latestEv.minute || match.liveMinute || ''}: ${latestEv.label}`
+          : `${pickedPlayer} controlling midfield possession`;
       setBallPos({ x: nextX, y: nextY, zone });
-    }, 1800);
+    }, 1500);
     return () => window.clearInterval(id);
-  }, [match.isLive, match.homeTeam, match.awayTeam]);
+  }, [match.id, match.isLive, match.homeTeam, match.awayTeam, match.homeScore, match.awayScore, match.liveMinute, matchDetails]);
 
   const isSelected = (optionId: string) =>
     selections.some((s) => s.id === `${match.id}:${optionId}`);
@@ -284,37 +356,39 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
             </div>
 
             {match.isLive && (
-              <div className="lg:col-span-6 relative h-36 rounded-xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950 via-emerald-900/75 to-emerald-950 overflow-hidden">
-                <svg
-                  viewBox="0 0 200 100"
-                  preserveAspectRatio="none"
-                  className="absolute inset-0 w-full h-full opacity-45"
-                >
-                  <rect x="4" y="4" width="192" height="92" fill="none" stroke="#6EE7B7" strokeWidth="1" />
-                  <line x1="100" y1="4" x2="100" y2="96" stroke="#6EE7B7" strokeWidth="1" />
-                  <circle cx="100" cy="50" r="16" fill="none" stroke="#6EE7B7" strokeWidth="1" />
-                </svg>
-                <div
-                  style={{
-                    left: `${ballPos.x}%`,
-                    top: `${ballPos.y}%`,
-                    transform: 'translate(-50%, -50%)',
-                    transition: 'left 900ms cubic-bezier(0.16, 1, 0.3, 1), top 900ms cubic-bezier(0.16, 1, 0.3, 1)',
-                  }}
-                  className="absolute z-10"
-                >
-                  <span className="absolute -inset-2.5 rounded-full bg-emerald-400/25 animate-ping" />
-                  <span className="relative block w-3 h-3 rounded-full bg-white border-2 border-slate-950" />
-                </div>
-                <div className="absolute top-2 left-3 inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
-                  <Activity className="w-3.5 h-3.5" />
-                  <span>{ballPos.zone}</span>
-                </div>
-                {resolvedVenue && (
-                  <div className="absolute bottom-2 right-3 text-[11px] font-mono text-emerald-200/80">
-                    {resolvedVenue}
-                  </div>
-                )}
+              <div className="lg:col-span-6">
+                {(() => {
+                  const homeKit = getDetailTeamKitColor(match.homeTeam, '#10b981');
+                  let awayKit = getDetailTeamKitColor(match.awayTeam, '#e11d48');
+                  if (awayKit === homeKit) {
+                    awayKit = homeKit === '#e11d48' ? '#2563eb' : '#e11d48';
+                  }
+                  return (
+                    <Suspense
+                      fallback={
+                        <div className="h-56 sm:h-64 rounded-xl border border-emerald-500/30 bg-[#071A12] flex items-center justify-center text-xs font-mono text-emerald-300">
+                          Loading Live 3D Stadium Tracker...
+                        </div>
+                      }
+                    >
+                      <VirtualStadium3D
+                        ballX={ballPos.x}
+                        ballY={ballPos.y}
+                        homeTeam={match.homeTeam}
+                        awayTeam={match.awayTeam}
+                        homeScore={match.homeScore ?? 0}
+                        awayScore={match.awayScore ?? 0}
+                        homeColor={homeKit}
+                        awayColor={awayKit}
+                        minute={parseLiveMinuteNum(match.liveMinute)}
+                        isPlaying={true}
+                        eventText={ballPos.zone}
+                        activePlayer={activePitchPlayer}
+                        heightClass="h-56 sm:h-64"
+                      />
+                    </Suspense>
+                  );
+                })()}
               </div>
             )}
           </div>

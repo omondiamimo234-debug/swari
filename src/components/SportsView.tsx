@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUpDown,
@@ -43,6 +43,31 @@ import {
 } from '../types/sportsbook';
 import { safeParseJson } from '../utils/safeFetch';
 import { countAllExtraMarkets } from '../utils/expandedMarkets';
+
+const VirtualStadium3D = lazy(() =>
+  import('./games/three/VirtualStadium3D').then((m) => ({ default: m.VirtualStadium3D }))
+);
+
+function parseLiveMinuteNum(liveMinute?: string): number {
+  if (!liveMinute) return 45;
+  const match = String(liveMinute).match(/\d+/);
+  if (!match) return 45;
+  return Math.max(1, Math.min(120, Number.parseInt(match[0], 10) || 45));
+}
+
+function getTeamKitColor(teamName: string, fallbackHex: string): string {
+  const t = teamName.toLowerCase();
+  if (/(real madrid|tottenham|spurs|leeds|seville|sevilla|fulham|valencia)/.test(t)) return '#f8fafc';
+  if (/(arsenal|liverpool|manchester united|man utd|bayern|benfica|ajax|atlético|atletico|roma|milan|al ahly|simba|morocco)/.test(t)) return '#e11d48';
+  if (/(chelsea|manchester city|man city|everton|inter|napoli|psg|paris|porto|leicester|lazio|marseille|leopards|blue)/.test(t)) return '#2563eb';
+  if (/(dortmund|villarreal|yellow|watford|wolves|young africans|yanga|al nassr)/.test(t)) return '#f59e0b';
+  if (/(sporting|celtic|betis|green|gor mahia|kenya|nigeria|palmeiras|wolfsburg)/.test(t)) return '#10b981';
+  if (/(barcelona|aston villa|west ham|burnley|fiorentina)/.test(t)) return '#7c3aed';
+  let hash = 0;
+  for (let i = 0; i < t.length; i += 1) hash = (hash * 31 + t.charCodeAt(i)) | 0;
+  const palette = ['#10b981', '#e11d48', '#2563eb', '#f59e0b', '#06b6d4', '#8b5cf6'];
+  return palette[Math.abs(hash) % palette.length] || fallbackHex;
+}
 import {
   getLeaguePriorityRank,
   getMatchBetLock,
@@ -632,22 +657,47 @@ export const SportsView: React.FC<SportsViewProps> = ({
   const liveMatches = matches.filter((m) => m.isLive);
   const spotlightLive =
     liveMatches.find((m) => m.id === featuredLiveId) || liveMatches[0] || null;
+  const prevSpotlightScoreRef = useRef<{ id: string; home: number; away: number } | null>(null);
 
   useEffect(() => {
     if (!liveOnly || !spotlightLive) return;
+    const hScore = spotlightLive.homeScore ?? 0;
+    const aScore = spotlightLive.awayScore ?? 0;
+    const prev = prevSpotlightScoreRef.current;
+
+    // Trigger real GOAL animation on the 3D pitch whenever the live score changes!
+    if (prev && prev.id === spotlightLive.id) {
+      if (hScore > prev.home) {
+        setBallPos({
+          x: 94,
+          y: 50,
+          zone: `GOAL! ${spotlightLive.homeTeam} scores (${hScore}-${aScore})!`,
+        });
+      } else if (aScore > prev.away) {
+        setBallPos({
+          x: 6,
+          y: 50,
+          zone: `GOAL! ${spotlightLive.awayTeam} scores (${hScore}-${aScore})!`,
+        });
+      }
+    }
+    prevSpotlightScoreRef.current = { id: spotlightLive.id, home: hScore, away: aScore };
+
     const id = window.setInterval(() => {
-      const nextX = 18 + Math.round(Math.random() * 64);
-      const nextY = 20 + Math.round(Math.random() * 60);
+      // Bias attack momentum subtly toward the team currently pushing/leading while tracking live play
+      const scoreBias = Math.max(-10, Math.min(10, (hScore - aScore) * 4));
+      const nextX = Math.max(12, Math.min(88, 18 + Math.round(Math.random() * 64) + scoreBias));
+      const nextY = 18 + Math.round(Math.random() * 64);
       const zone =
         nextX > 66
-          ? `${spotlightLive.homeTeam} Dangerous Attack`
+          ? `${spotlightLive.homeTeam} Dangerous Attack · ${spotlightLive.liveMinute || 'LIVE'}`
           : nextX < 34
-          ? `${spotlightLive.awayTeam} Counter Attack`
-          : 'Midfield Possession';
+          ? `${spotlightLive.awayTeam} Counter Attack · ${spotlightLive.liveMinute || 'LIVE'}`
+          : `Midfield Build-Up · ${spotlightLive.homeTeam} vs ${spotlightLive.awayTeam}`;
       setBallPos({ x: nextX, y: nextY, zone });
-    }, 1800);
+    }, 1500);
     return () => window.clearInterval(id);
-  }, [liveOnly, spotlightLive]);
+  }, [liveOnly, spotlightLive?.id, spotlightLive?.homeScore, spotlightLive?.awayScore, spotlightLive?.liveMinute, spotlightLive?.homeTeam, spotlightLive?.awayTeam]);
 
   const isSelected = (matchId: string, optionId: string) =>
     selections.some((s) => s.id === `${matchId}:${optionId}`);
@@ -872,37 +922,40 @@ export const SportsView: React.FC<SportsViewProps> = ({
               )}
             </div>
 
-            <div className="lg:col-span-7 relative h-44 rounded-xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950 via-emerald-900/80 to-emerald-950 overflow-hidden">
-              <svg
-                viewBox="0 0 200 100"
-                preserveAspectRatio="none"
-                className="absolute inset-0 w-full h-full opacity-45"
-              >
-                <rect x="4" y="4" width="192" height="92" fill="none" stroke="#6EE7B7" strokeWidth="1" />
-                <line x1="100" y1="4" x2="100" y2="96" stroke="#6EE7B7" strokeWidth="1" />
-                <circle cx="100" cy="50" r="16" fill="none" stroke="#6EE7B7" strokeWidth="1" />
-                <rect x="4" y="25" width="24" height="50" fill="none" stroke="#6EE7B7" strokeWidth="1" />
-                <rect x="172" y="25" width="24" height="50" fill="none" stroke="#6EE7B7" strokeWidth="1" />
-              </svg>
-
-              <div
-                style={{
-                  left: `${ballPos.x}%`,
-                  top: `${ballPos.y}%`,
-                  transform: 'translate(-50%, -50%)',
-                  transition: 'left 900ms cubic-bezier(0.16, 1, 0.3, 1), top 900ms cubic-bezier(0.16, 1, 0.3, 1)',
-                }}
-                className="absolute z-10"
-              >
-                <span className="absolute -inset-3 rounded-full bg-emerald-400/25 animate-ping" />
-                <span className="relative block w-3.5 h-3.5 rounded-full bg-white border-2 border-slate-950 shadow-lg" />
-              </div>
-
-              <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px] font-mono text-emerald-200/90">
-                <span className="truncate">{spotlightLive.homeTeam}</span>
-                <span className="truncate mx-2">{spotlightLive.venue || spotlightLive.country}</span>
-                <span className="truncate">{spotlightLive.awayTeam}</span>
-              </div>
+            <div className="lg:col-span-7">
+              {(() => {
+                const homeKit = getTeamKitColor(spotlightLive.homeTeam, '#10b981');
+                let awayKit = getTeamKitColor(spotlightLive.awayTeam, '#e11d48');
+                if (awayKit === homeKit) {
+                  awayKit = homeKit === '#e11d48' ? '#2563eb' : '#e11d48';
+                }
+                const activeSide = ballPos.x >= 50 ? spotlightLive.homeTeam : spotlightLive.awayTeam;
+                return (
+                  <Suspense
+                    fallback={
+                      <div className="h-60 sm:h-64 rounded-xl border border-emerald-500/30 bg-[#071A12] flex items-center justify-center text-xs font-mono text-emerald-300">
+                        Loading Live 3D Match Tracker...
+                      </div>
+                    }
+                  >
+                    <VirtualStadium3D
+                      ballX={ballPos.x}
+                      ballY={ballPos.y}
+                      homeTeam={spotlightLive.homeTeam}
+                      awayTeam={spotlightLive.awayTeam}
+                      homeScore={spotlightLive.homeScore ?? 0}
+                      awayScore={spotlightLive.awayScore ?? 0}
+                      homeColor={homeKit}
+                      awayColor={awayKit}
+                      minute={parseLiveMinuteNum(spotlightLive.liveMinute)}
+                      isPlaying={true}
+                      eventText={ballPos.zone}
+                      activePlayer={activeSide}
+                      heightClass="h-60 sm:h-64 lg:h-72"
+                    />
+                  </Suspense>
+                );
+              })()}
             </div>
           </div>
         </section>

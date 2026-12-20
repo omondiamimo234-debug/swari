@@ -263,12 +263,16 @@ function readStoredServiceAccount(): {
   }
 
   // 2. Server-only environment variable (raw JSON or base64) for deployed production hosts
-  const envSa = parseEnvServiceAccount(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  const envSa =
+    parseEnvServiceAccount(process.env.FIREBASE_SERVICE_ACCOUNT_JSON) ||
+    parseEnvServiceAccount(process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON);
   if (envSa) {
     return {
       data: envSa,
       updatedAtIso: '',
-      storageLabel: 'env:FIREBASE_SERVICE_ACCOUNT_JSON',
+      storageLabel: process.env.FIREBASE_SERVICE_ACCOUNT_JSON
+        ? 'env:FIREBASE_SERVICE_ACCOUNT_JSON'
+        : 'env:GOOGLE_APPLICATION_CREDENTIALS_JSON',
     };
   }
   return null;
@@ -698,8 +702,19 @@ async function ensureAdminSdkInitialized(): Promise<void> {
         secondaryAppName = secSaName;
       }
 
-      // Initialize isolated named ADC apps for any database not covered by an uploaded service account
-      if (projectId && projectId !== 'remixed-project-id') {
+      // Initialize isolated named ADC apps ONLY when a real ADC credential source is likely present
+      // (GCP Cloud Run / AI Studio metadata runtime or GOOGLE_APPLICATION_CREDENTIALS file).
+      // On hosts like Render without FIREBASE_SERVICE_ACCOUNT_JSON, skip ADC to avoid throwing
+      // "Could not load the default credentials." on every Firestore operation.
+      const adcRuntimeAvailable = Boolean(
+        process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+          process.env.K_SERVICE ||
+          process.env.GOOGLE_CLOUD_PROJECT ||
+          process.env.GCLOUD_PROJECT ||
+          process.env.GAE_APPLICATION
+      );
+
+      if (adcRuntimeAvailable && projectId && projectId !== 'remixed-project-id') {
         const primaryAdcName = 'primary-db';
         const primaryApp = getApps().some((a) => a.name === primaryAdcName)
           ? getApp(primaryAdcName)
@@ -1008,7 +1023,7 @@ export async function diagnoseFirestoreConnections(): Promise<{
         status: 'not_configured',
         code: null,
         details: '',
-        message: 'Database instance not initialized.',
+        message: 'Database credentials not configured. On Render, set FIREBASE_SERVICE_ACCOUNT_JSON (raw JSON or base64) or upload a service-account JSON in Admin Studio.',
         latencyMs: 0,
       };
     }
@@ -1186,11 +1201,17 @@ export interface ServerDepositCreditParams {
 
 export async function creditDepositTransactionAdmin(
   params: ServerDepositCreditParams
-): Promise<{ creditedCount: number }> {
+): Promise<{ creditedCount: number; lastError?: string }> {
   await ensureAdminSdkInitialized();
   const targets = getAdminDbEntries();
   if (targets.length === 0 || !fieldValueRef || !params.uid || !params.reference || !(params.amount > 0)) {
-    return { creditedCount: 0 };
+    return {
+      creditedCount: 0,
+      lastError:
+        targets.length === 0
+          ? 'Firestore Admin credentials not configured on server (set FIREBASE_SERVICE_ACCOUNT_JSON).'
+          : 'Missing required deposit credit parameters.',
+    };
   }
 
   const FieldValue = fieldValueRef;
@@ -1267,8 +1288,12 @@ export async function creditDepositTransactionAdmin(
   );
 
   let creditedCount = 0;
+  let lastError: string | undefined;
   for (const r of results) {
     if (r.status === 'fulfilled') creditedCount += 1;
+    else {
+      lastError = r.reason instanceof Error ? r.reason.message : String(r.reason || 'Firestore write failed');
+    }
   }
-  return { creditedCount };
+  return { creditedCount, ...(creditedCount === 0 && lastError ? { lastError } : {}) };
 }

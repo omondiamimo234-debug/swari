@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
   CheckCircle2,
+  KeyRound,
   Loader2,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
+  Wifi,
   XCircle,
 } from 'lucide-react';
 import { auth } from '../../firebase';
@@ -33,17 +37,40 @@ interface ReconcileSummary {
 
 interface LedgerRow {
   reference: string;
+  providerRef?: string;
+  receiptNumber?: string;
   uid: string;
   type: 'deposit' | 'withdraw';
   channel?: string;
   networkCode?: string;
   amount: number;
+  currency?: string;
   fee?: number;
   totalDebit?: number;
   phone: string;
   status: string;
   resultDesc: string;
+  verificationError?: string;
+  walletCreditStatus?: 'pending' | 'credited' | 'failed';
+  walletCreditError?: string;
+  appliedToFirestore?: boolean;
+  callbackCount?: number;
+  lastCallbackAtIso?: string;
+  lastCheckedAtIso?: string;
   updatedAt: number;
+}
+
+interface CallbackLogRow {
+  id: string;
+  provider: string;
+  reference: string;
+  sourceIp: string;
+  hmacValid: boolean;
+  outcome: string;
+  statusCode: number;
+  amount?: number;
+  note: string;
+  timestamp: string;
 }
 
 interface AuditRow {
@@ -57,6 +84,13 @@ interface AuditRow {
   note: string;
   actorEmail?: string;
   createdAtIso: string;
+}
+
+interface AiConfigStatus {
+  configured: boolean;
+  source: 'admin' | 'env' | 'none';
+  maskedHint: string;
+  updatedAtIso: string;
 }
 
 const DEFAULT_CHANNELS: SasaPayChannelFlags = {
@@ -84,10 +118,31 @@ const DEFAULT_LIMITS: SasaPayLimitsAndFees = {
   indicativeUsdToKesRate: 129,
 };
 
+function badgeClassForStatus(status: string): string {
+  const s = status.toLowerCase();
+  if (s.includes('connected') && !s.includes('not connected')) {
+    return 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/30';
+  }
+  if (s.includes('confirmed') || s === 'completed' || s === 'credited') {
+    return 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/30';
+  }
+  if (s.includes('callback received') || s.includes('pending') || s.includes('missing')) {
+    return 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/30';
+  }
+  if (s.includes('fail') || s.includes('not connected') || s.includes('rejected')) {
+    return 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/30';
+  }
+  return 'bg-slate-500/15 text-slate-600 dark:text-slate-300 border-slate-500/30';
+}
+
 export const AdminSasaPayPanel: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [reviewingRef, setReviewingRef] = useState<string | null>(null);
+  const [recheckingRef, setRecheckingRef] = useState<string | null>(null);
+  const [diagBusy, setDiagBusy] = useState<string | null>(null);
+  const [diagStatus, setDiagStatus] = useState<{ label: string; detail: string; detailsJson?: string } | null>(null);
+  const [showLogs, setShowLogs] = useState(true);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [environment, setEnvironment] = useState<'sandbox' | 'production'>('sandbox');
@@ -97,7 +152,15 @@ export const AdminSasaPayPanel: React.FC = () => {
 
   const [summary, setSummary] = useState<ReconcileSummary | null>(null);
   const [pendingReview, setPendingReview] = useState<LedgerRow[]>([]);
+  const [recentTransactions, setRecentTransactions] = useState<LedgerRow[]>([]);
+  const [callbackLogs, setCallbackLogs] = useState<CallbackLogRow[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditRow[]>([]);
+
+  // Gemini AI Key state (server-side only; raw key never fetched back)
+  const [aiStatus, setAiStatus] = useState<AiConfigStatus | null>(null);
+  const [aiKeyInput, setAiKeyInput] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiMsg, setAiMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -109,9 +172,10 @@ export const AdminSasaPayPanel: React.FC = () => {
         return;
       }
       const headers = { Authorization: `Bearer ${token}` };
-      const [cfgRes, recRes] = await Promise.all([
+      const [cfgRes, recRes, aiRes] = await Promise.all([
         fetch('/api/admin/sasapay/config', { headers, cache: 'no-store' }),
         fetch('/api/admin/sasapay/reconcile', { headers, cache: 'no-store' }),
+        fetch('/api/admin/ai-config', { headers, cache: 'no-store' }),
       ]);
       const cfgJson = await safeParseJson<{
         ok?: boolean;
@@ -129,12 +193,31 @@ export const AdminSasaPayPanel: React.FC = () => {
         ok?: boolean;
         summary?: ReconcileSummary;
         pendingReview?: LedgerRow[];
+        recentTransactions?: LedgerRow[];
+        callbackLogs?: CallbackLogRow[];
         auditLogs?: AuditRow[];
       }>(recRes);
       if (recJson?.ok) {
         setSummary(recJson.summary || null);
         setPendingReview(Array.isArray(recJson.pendingReview) ? recJson.pendingReview : []);
+        setRecentTransactions(Array.isArray(recJson.recentTransactions) ? recJson.recentTransactions : []);
+        setCallbackLogs(Array.isArray(recJson.callbackLogs) ? recJson.callbackLogs : []);
         setAuditLogs(Array.isArray(recJson.auditLogs) ? recJson.auditLogs : []);
+      }
+      const aiJson = await safeParseJson<{
+        ok?: boolean;
+        configured?: boolean;
+        source?: 'admin' | 'env' | 'none';
+        maskedHint?: string;
+        updatedAtIso?: string;
+      }>(aiRes);
+      if (aiJson?.ok) {
+        setAiStatus({
+          configured: Boolean(aiJson.configured),
+          source: aiJson.source || 'none',
+          maskedHint: aiJson.maskedHint || '',
+          updatedAtIso: aiJson.updatedAtIso || '',
+        });
       }
     } catch {
       setMsg({ type: 'err', text: 'Failed to load SasaPay management data.' });
@@ -175,6 +258,93 @@ export const AdminSasaPayPanel: React.FC = () => {
     }
   };
 
+  const runDiagnostic = async (
+    key: 'test-connection' | 'check-oauth' | 'check-merchant' | 'test-callback'
+  ) => {
+    setDiagBusy(key);
+    setDiagStatus(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const res = await fetch(`/api/admin/sasapay/${key}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await safeParseJson<{
+        ok?: boolean;
+        status?: string;
+        message?: string;
+        error?: string;
+        checks?: Record<string, unknown>;
+        callbackCheck?: { url?: string; ok?: boolean; httpStatus?: number; error?: string };
+        ipnCheck?: { url?: string; ok?: boolean; httpStatus?: number; error?: string };
+      }>(res);
+      const label = json?.status || (json?.ok ? 'Connected' : 'Not Connected');
+      const detail =
+        json?.message ||
+        json?.error ||
+        (key === 'test-callback'
+          ? `Callback HTTP ${json?.callbackCheck?.httpStatus ?? 0} · IPN HTTP ${json?.ipnCheck?.httpStatus ?? 0}`
+          : json?.ok
+          ? 'Diagnostic passed.'
+          : 'Diagnostic check failed.');
+      const detailsJson = json?.checks
+        ? JSON.stringify(json.checks, null, 2)
+        : json?.callbackCheck
+        ? JSON.stringify({ callbackCheck: json.callbackCheck, ipnCheck: json.ipnCheck }, null, 2)
+        : undefined;
+      setDiagStatus({ label, detail, detailsJson });
+    } catch {
+      setDiagStatus({ label: 'Not Connected', detail: 'Network error calling diagnostic endpoint.' });
+    } finally {
+      setDiagBusy(null);
+    }
+  };
+
+  const handleRecheckDeposit = async (reference: string) => {
+    setRecheckingRef(reference);
+    setMsg(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const res = await fetch(`/api/admin/payments/${encodeURIComponent(reference)}/verify`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await safeParseJson<{
+        ok?: boolean;
+        status?: string;
+        receiptNumber?: string;
+        resultDesc?: string;
+        verificationError?: string;
+        walletCreditStatus?: string;
+        walletCreditError?: string;
+        error?: string;
+      }>(res);
+      if (!res.ok || !json?.ok) {
+        setMsg({ type: 'err', text: json?.error || `Failed to verify ${reference}.` });
+        return;
+      }
+      const statusLabel =
+        json.status === 'completed'
+          ? 'Payment Confirmed'
+          : json.status === 'failed'
+          ? 'Payment Failed'
+          : 'Payment Verification Pending';
+      setMsg({
+        type: json.status === 'completed' ? 'ok' : 'err',
+        text: `${reference}: ${statusLabel}${json.receiptNumber ? ` (${json.receiptNumber})` : ''} — ${
+          json.verificationError || json.resultDesc || ''
+        }${json.walletCreditError ? ` · Backup note: ${json.walletCreditError}` : ''}`,
+      });
+      void loadAll();
+    } catch {
+      setMsg({ type: 'err', text: `Network error checking ${reference}.` });
+    } finally {
+      setRecheckingRef(null);
+    }
+  };
+
   const handleReview = async (reference: string, action: 'approve' | 'reject') => {
     setReviewingRef(reference);
     setMsg(null);
@@ -207,6 +377,73 @@ export const AdminSasaPayPanel: React.FC = () => {
     }
   };
 
+  const handleSaveAiKey = async (clear = false) => {
+    setAiBusy(true);
+    setAiMsg(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/admin/ai-config', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(clear ? { clear: true } : { apiKey: aiKeyInput }),
+      });
+      const json = await safeParseJson<{
+        ok?: boolean;
+        configured?: boolean;
+        source?: 'admin' | 'env' | 'none';
+        maskedHint?: string;
+        updatedAtIso?: string;
+        error?: string;
+      }>(res);
+      if (!res.ok || !json?.ok) {
+        setAiMsg({ type: 'err', text: json?.error || 'Could not update Gemini API key.' });
+        return;
+      }
+      setAiStatus({
+        configured: Boolean(json.configured),
+        source: json.source || 'none',
+        maskedHint: json.maskedHint || '',
+        updatedAtIso: json.updatedAtIso || '',
+      });
+      setAiKeyInput('');
+      setAiMsg({
+        type: 'ok',
+        text: clear ? 'Gemini API key cleared.' : 'Gemini API key saved securely on server.',
+      });
+    } catch {
+      setAiMsg({ type: 'err', text: 'Network error saving Gemini API key.' });
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleTestAiKey = async () => {
+    setAiBusy(true);
+    setAiMsg(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/admin/ai-config/test', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await safeParseJson<{ ok?: boolean; reply?: string; source?: string; error?: string }>(res);
+      if (!res.ok || !json?.ok) {
+        setAiMsg({ type: 'err', text: json?.error || 'Gemini AI test failed.' });
+        return;
+      }
+      setAiMsg({ type: 'ok', text: `Gemini AI connected (${json.source}): "${json.reply || 'OK'}"` });
+    } catch {
+      setAiMsg({ type: 'err', text: 'Network error testing Gemini AI.' });
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const toggleFlag = (key: keyof SasaPayChannelFlags) => {
     setChannels((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -217,7 +454,7 @@ export const AdminSasaPayPanel: React.FC = () => {
         <div className="flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-emerald-500" />
           <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
-            SasaPay Channels, Limits, Review &amp; Reconciliation
+            SasaPay Channels, Diagnostics, Review &amp; Reconciliation
           </h4>
         </div>
         <button
@@ -230,6 +467,57 @@ export const AdminSasaPayPanel: React.FC = () => {
           Refresh
         </button>
       </div>
+
+      {/* Diagnostic Actions Bar */}
+      <div className="flex flex-wrap gap-1.5">
+        {(
+          [
+            ['test-connection', 'Test API Connection'],
+            ['check-oauth', 'Check OAuth Token'],
+            ['check-merchant', 'Check Merchant Config'],
+            ['test-callback', 'Test Callback Endpoint'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            disabled={diagBusy !== null}
+            onClick={() => void runDiagnostic(key)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-50"
+          >
+            {diagBusy === key ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+            ) : (
+              <Wifi className="w-3.5 h-3.5 text-emerald-500" />
+            )}
+            {label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setShowLogs((prev) => !prev)}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+        >
+          <Activity className="w-3.5 h-3.5 text-amber-500" />
+          {showLogs ? 'Hide Payment Logs' : 'View Payment Logs'}
+        </button>
+      </div>
+
+      {diagStatus && (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 p-3 flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase ${badgeClassForStatus(diagStatus.label)}`}>
+              {diagStatus.label}
+            </span>
+            <span className="text-xs text-slate-700 dark:text-slate-200">{diagStatus.detail}</span>
+          </div>
+          {diagStatus.detailsJson && (
+            <pre className="text-[10px] font-mono bg-slate-950 text-slate-200 rounded-lg p-2 overflow-x-auto max-h-40">
+              {diagStatus.detailsJson}
+            </pre>
+          )}
+        </div>
+      )}
 
       {msg && (
         <div
@@ -257,7 +545,7 @@ export const AdminSasaPayPanel: React.FC = () => {
             >
               <span className="text-slate-500 dark:text-slate-400">{label}</span>
               <span className={ok ? 'text-emerald-500 font-bold' : 'text-amber-500 font-bold'}>
-                {ok ? 'Set' : 'Missing'}
+                {ok ? 'Set' : 'Optional/Missing'}
               </span>
             </div>
           ))}
@@ -267,21 +555,21 @@ export const AdminSasaPayPanel: React.FC = () => {
       {summary && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div className="rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2.5">
-            <div className="text-[10px] uppercase text-slate-500">Deposits</div>
+            <div className="text-[10px] uppercase text-slate-500">Confirmed Deposits</div>
             <div className="text-sm font-black font-mono text-emerald-500">
               KES {summary.totalDeposited.toLocaleString()}
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2.5">
+            <div className="text-[10px] uppercase text-slate-500">Pending Deposits</div>
+            <div className="text-sm font-black font-mono text-amber-500">
+              KES {summary.pendingDeposits.toLocaleString()}
             </div>
           </div>
           <div className="rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2.5">
             <div className="text-[10px] uppercase text-slate-500">Withdrawals</div>
             <div className="text-sm font-black font-mono text-slate-900 dark:text-white">
               KES {summary.totalWithdrawn.toLocaleString()}
-            </div>
-          </div>
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2.5">
-            <div className="text-[10px] uppercase text-slate-500">Manual Review</div>
-            <div className="text-sm font-black font-mono text-amber-500">
-              KES {summary.pendingReviewWithdrawals.toLocaleString()}
             </div>
           </div>
           <div className="rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2.5">
@@ -293,12 +581,77 @@ export const AdminSasaPayPanel: React.FC = () => {
         </div>
       )}
 
+      {/* Gemini AI Key (Server-Side Only) */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-3 flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-amber-500" />
+            <span className="text-xs font-bold text-slate-900 dark:text-white">Gemini AI API Key (Server-Side)</span>
+          </div>
+          <span
+            className={`px-2 py-0.5 rounded-md border text-[10px] font-bold uppercase ${
+              aiStatus?.configured
+                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/30'
+                : 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/30'
+            }`}
+          >
+            {aiStatus?.configured
+              ? `Configured (${aiStatus.source}${aiStatus.maskedHint ? ` · ${aiStatus.maskedHint}` : ''})`
+              : 'Not Configured'}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <div className="relative flex-1 min-w-[200px]">
+            <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="password"
+              value={aiKeyInput}
+              onChange={(e) => setAiKeyInput(e.target.value)}
+              placeholder="Paste GEMINI_API_KEY (stored encrypted/private on server only)"
+              autoComplete="off"
+              className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={aiBusy || aiKeyInput.trim().length < 16}
+            onClick={() => void handleSaveAiKey(false)}
+            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+          >
+            Save Key
+          </button>
+          <button
+            type="button"
+            disabled={aiBusy || !aiStatus?.configured}
+            onClick={() => void handleTestAiKey()}
+            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+          >
+            Test AI
+          </button>
+          {aiStatus?.source === 'admin' && (
+            <button
+              type="button"
+              disabled={aiBusy}
+              onClick={() => void handleSaveAiKey(true)}
+              className="px-3 py-1.5 rounded-lg bg-rose-600/15 hover:bg-rose-600/25 text-rose-600 dark:text-rose-300 text-xs font-bold cursor-pointer"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+        {aiMsg && (
+          <div className={`text-[11px] font-semibold ${aiMsg.type === 'ok' ? 'text-emerald-500' : 'text-rose-500'}`}>
+            {aiMsg.text}
+          </div>
+        )}
+      </div>
+
       {/* Environment */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 p-3">
         <div>
           <div className="text-xs font-bold text-slate-900 dark:text-white">Active Environment</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-            Test in sandbox before enabling production payouts.
+            Use Production (api.sasapay.app) for live payments and Sandbox for testing.
           </div>
         </div>
         <div className="flex gap-1.5">
@@ -467,6 +820,105 @@ export const AdminSasaPayPanel: React.FC = () => {
         )}
       </div>
 
+      {/* Live Deposits, Receipts, Errors & Safe Manual Recheck */}
+      {showLogs && (
+        <>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex flex-col gap-2">
+            <div className="text-xs font-bold text-slate-900 dark:text-white">
+              Transactions &amp; Verification Status ({recentTransactions.length})
+            </div>
+            {recentTransactions.length === 0 ? (
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">No SasaPay transactions recorded yet.</div>
+            ) : (
+              <div className="max-h-72 overflow-y-auto flex flex-col divide-y divide-slate-200 dark:divide-slate-800 text-[11px]">
+                {recentTransactions.slice(0, 40).map((tx) => (
+                  <div key={tx.reference} className="py-2 flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono font-bold text-slate-900 dark:text-white">{tx.reference}</span>
+                        <span className={`px-1.5 py-0.5 rounded border text-[9px] font-extrabold uppercase ${badgeClassForStatus(tx.status)}`}>
+                          {tx.status === 'completed'
+                            ? 'Payment Confirmed'
+                            : tx.status === 'failed'
+                            ? 'Payment Failed'
+                            : 'Payment Verification Pending'}
+                        </span>
+                        {tx.walletCreditStatus && (
+                          <span className={`px-1.5 py-0.5 rounded border text-[9px] font-bold uppercase ${badgeClassForStatus(tx.walletCreditStatus)}`}>
+                            Wallet: {tx.walletCreditStatus}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-slate-600 dark:text-slate-300 mt-0.5">
+                        {tx.type.toUpperCase()} · {tx.currency || 'KES'} {Number(tx.amount || 0).toLocaleString()} · {tx.phone}
+                        {tx.receiptNumber ? ` · Receipt: ${tx.receiptNumber}` : ''}
+                        {tx.providerRef && tx.providerRef !== tx.reference ? ` · Provider Ref: ${tx.providerRef}` : ''}
+                      </div>
+                      <div className="text-slate-500 dark:text-slate-400 break-words">
+                        {tx.verificationError || tx.resultDesc}
+                      </div>
+                      {tx.walletCreditError && (
+                        <div className="text-amber-600 dark:text-amber-400 break-words">
+                          Cloud backup note: {tx.walletCreditError}
+                        </div>
+                      )}
+                    </div>
+                    {tx.type === 'deposit' && tx.status === 'pending' && (
+                      <button
+                        type="button"
+                        disabled={recheckingRef === tx.reference}
+                        onClick={() => void handleRecheckDeposit(tx.reference)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[10px] font-bold cursor-pointer shrink-0 disabled:opacity-50"
+                      >
+                        {recheckingRef === tx.reference ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-3 h-3" />
+                        )}
+                        Recheck SasaPay
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex flex-col gap-2">
+            <div className="text-xs font-bold text-slate-900 dark:text-white">
+              Callback / IPN History ({callbackLogs.length})
+            </div>
+            {callbackLogs.length === 0 ? (
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">No SasaPay callbacks received yet.</div>
+            ) : (
+              <div className="max-h-56 overflow-y-auto flex flex-col divide-y divide-slate-200 dark:divide-slate-800 text-[11px]">
+                {callbackLogs.slice(0, 40).map((cb) => (
+                  <div key={cb.id} className="py-1.5 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`px-1.5 py-0.5 rounded border text-[9px] font-extrabold uppercase ${badgeClassForStatus(cb.outcome)}`}>
+                          {cb.outcome} ({cb.statusCode})
+                        </span>
+                        <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                          {cb.reference || 'no-ref'}
+                        </span>
+                        <span className="text-slate-400 font-mono text-[10px]">{cb.sourceIp}</span>
+                      </div>
+                      <div className="text-slate-500 dark:text-slate-400 break-words">
+                        HMAC: {cb.hmacValid ? 'verified' : 'unverified (API verified)'} · {cb.note}
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                      {cb.amount !== undefined ? `KES ${cb.amount}` : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
       {/* Audit Log */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex flex-col gap-2">
         <div className="text-xs font-bold text-slate-900 dark:text-white">
@@ -495,3 +947,4 @@ export const AdminSasaPayPanel: React.FC = () => {
     </div>
   );
 };
+

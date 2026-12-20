@@ -12,10 +12,17 @@ import { ServerCasinoControlEngine } from './serverCasinoEngine';
 import {
   SasaPayChannelId,
   FinancialAuditLogEntry,
+  SasaPayStatusQueryParsed,
+  SasaPayVerificationChecks,
+  SasaPayVerificationResult,
   computeWithdrawalFee,
   createSasaPaySettingsStore,
+  evaluateSasaPayVerification,
+  extractSasaPayStatusResult,
   normalizeSasaPayPhone,
+  parseSasaPayCallbackPayload,
   resolveSasaPayNetworkCode,
+  verifySasaPayWebhookSignature,
 } from './serverSasaPay';
 import {
   checkAdminDatabaseAccess,
@@ -946,7 +953,16 @@ interface PaymentLedgerEntry {
   merchantCode?: string;
   status: 'pending' | 'pending_review' | 'completed' | 'failed';
   receiptNumber?: string;
+  merchantTransactionRef?: string;
+  providerAliases?: string[];
   resultDesc: string;
+  verificationError?: string;
+  verificationChecks?: SasaPayVerificationChecks;
+  walletCreditStatus?: 'pending' | 'credited' | 'failed';
+  walletCreditError?: string;
+  callbackCount?: number;
+  lastCallbackAtIso?: string;
+  lastCheckedAtIso?: string;
   updatedAt: number;
   creditedOnServer?: boolean;
   appliedToFirestore?: boolean;
@@ -1010,6 +1026,10 @@ function recordPaymentCallbackLog(entry: Omit<PaymentCallbackLogEntry, 'id' | 't
   }
 }
 
+const usedProviderReceipts = new Map<string, string>();
+const inFlightDepositCredits = new Set<string>();
+const inFlightVerificationRefs = new Set<string>();
+
 try {
   if (fs.existsSync(PAYMENT_LEDGER_FILE)) {
     const parsed = JSON.parse(fs.readFileSync(PAYMENT_LEDGER_FILE, 'utf8')) as PaymentLedgerEntry[];
@@ -1018,7 +1038,18 @@ try {
         if (item?.reference) {
           paymentLedger.set(item.reference, item);
           if (item.providerRef) paymentLedger.set(item.providerRef, item);
-          if (item.receiptNumber) paymentLedger.set(item.receiptNumber, item);
+          if (item.merchantTransactionRef) paymentLedger.set(item.merchantTransactionRef, item);
+          if (Array.isArray(item.providerAliases)) {
+            for (const al of item.providerAliases) {
+              if (al) paymentLedger.set(al, item);
+            }
+          }
+          if (item.receiptNumber) {
+            paymentLedger.set(item.receiptNumber, item);
+            if (item.type === 'deposit' && item.status === 'completed') {
+              usedProviderReceipts.set(item.receiptNumber, item.reference);
+            }
+          }
         }
       }
     }
@@ -1049,19 +1080,33 @@ function savePaymentLedgerEntry(
 ) {
   paymentLedger.set(entry.reference, entry);
   if (entry.providerRef) paymentLedger.set(entry.providerRef, entry);
+  if (entry.merchantTransactionRef) paymentLedger.set(entry.merchantTransactionRef, entry);
+  const aliasSet = new Set<string>(Array.isArray(entry.providerAliases) ? entry.providerAliases : []);
   for (const a of aliases) {
     if (Array.isArray(a)) {
       for (const item of a) {
-        if (item) paymentLedger.set(item, entry);
+        if (item) {
+          paymentLedger.set(item, entry);
+          aliasSet.add(item);
+        }
       }
     } else if (a) {
       paymentLedger.set(a, entry);
+      aliasSet.add(a);
     }
   }
-  if (entry.status === 'completed' && entry.type === 'deposit' && !entry.creditedOnServer) {
-    entry.creditedOnServer = true;
-    entry.appliedToFirestore = entry.appliedToFirestore === true;
-    onPaymentEntryFinalized?.(entry);
+  if (entry.receiptNumber) {
+    paymentLedger.set(entry.receiptNumber, entry);
+  }
+  entry.providerAliases = Array.from(aliasSet);
+  if (entry.status === 'completed' && entry.type === 'deposit') {
+    if (entry.receiptNumber && !usedProviderReceipts.has(entry.receiptNumber)) {
+      usedProviderReceipts.set(entry.receiptNumber, entry.reference);
+    }
+    if (!entry.creditedOnServer || entry.appliedToFirestore === false || entry.walletCreditStatus === 'failed') {
+      entry.appliedToFirestore = entry.appliedToFirestore === true;
+      onPaymentEntryFinalized?.(entry);
+    }
   }
   persistPaymentLedgerSync();
 }
@@ -4919,37 +4964,48 @@ async function startServer() {
 
   onPaymentEntryFinalized = (entry: PaymentLedgerEntry) => {
     if (!entry.uid || entry.type !== 'deposit' || entry.status !== 'completed') return;
+    if (inFlightDepositCredits.has(entry.reference)) return;
+    inFlightDepositCredits.add(entry.reference);
+
     const existing = getOrInitServerWallet(entry.uid);
-    if (existing.creditedPaymentRefs.includes(entry.reference)) return;
-    const updated = applyServerWalletChange({
-      uid: entry.uid,
-      delta: entry.amount,
-      kind: 'real',
-      label: `Deposit ${entry.receiptNumber || entry.reference} (${entry.provider.toUpperCase()})`,
-      opId: `srv_dep_${entry.reference}`,
-      status: 'synced',
-      isDeposit: true,
-      paymentRef: entry.reference,
-    });
-    broadcastRealtimeEvent('walletUpdate', {
-      uid: entry.uid,
-      balance: updated.balance,
-      realBalance: updated.realBalance,
-      fakeBalance: updated.fakeBalance,
-      updatedAtMs: updated.updatedAtMs,
-      depositConfirmed: true,
-      amount: entry.amount,
-      currency: entry.currency || 'KES',
-      reference: entry.receiptNumber || entry.reference,
-    });
-    // Trigger verified deposit push notification immediately (idempotent on reference)
-    void sendVerifiedDepositNotification({
-      uid: entry.uid,
-      reference: entry.reference,
-      amount: entry.amount,
-      currency: entry.currency || 'KES',
-      receiptNumber: entry.receiptNumber,
-    }).catch(() => {});
+    const alreadyInServerWallet = existing.creditedPaymentRefs.includes(entry.reference);
+    if (!alreadyInServerWallet) {
+      const updated = applyServerWalletChange({
+        uid: entry.uid,
+        delta: entry.amount,
+        kind: 'real',
+        label: `Deposit ${entry.receiptNumber || entry.reference} (${entry.provider.toUpperCase()})`,
+        opId: `srv_dep_${entry.reference}`,
+        status: 'synced',
+        isDeposit: true,
+        paymentRef: entry.reference,
+      });
+      entry.creditedOnServer = true;
+      entry.walletCreditStatus = 'credited';
+      entry.walletCreditError = undefined;
+      broadcastRealtimeEvent('walletUpdate', {
+        uid: entry.uid,
+        balance: updated.balance,
+        realBalance: updated.realBalance,
+        fakeBalance: updated.fakeBalance,
+        updatedAtMs: updated.updatedAtMs,
+        depositConfirmed: true,
+        amount: entry.amount,
+        currency: entry.currency || 'KES',
+        reference: entry.receiptNumber || entry.reference,
+      });
+      // Trigger verified deposit push notification immediately (idempotent on reference)
+      void sendVerifiedDepositNotification({
+        uid: entry.uid,
+        reference: entry.reference,
+        amount: entry.amount,
+        currency: entry.currency || 'KES',
+        receiptNumber: entry.receiptNumber,
+      }).catch(() => {});
+    } else {
+      entry.creditedOnServer = true;
+    }
+
     const providerMode =
       entry.provider === 'sasapay'
         ? 'sasapay-live'
@@ -4969,14 +5025,30 @@ async function startServer() {
       providerMode,
       checkoutRequestId: entry.providerRef || entry.reference,
     })
-      .then(({ creditedCount }) => {
+      .then(({ creditedCount, lastError }) => {
         if (creditedCount > 0) {
           entry.appliedToFirestore = true;
-          entry.updatedAt = Date.now();
-          persistPaymentLedgerSync();
+          entry.walletCreditStatus = 'credited';
+          entry.walletCreditError = undefined;
+        } else {
+          entry.appliedToFirestore = false;
+          entry.walletCreditStatus = 'credited';
+          entry.walletCreditError =
+            lastError || 'Firestore backup pending — server wallet credited; will retry automatically.';
         }
+        entry.updatedAt = Date.now();
+        persistPaymentLedgerSync();
       })
-      .catch(() => {});
+      .catch((err) => {
+        entry.appliedToFirestore = false;
+        entry.walletCreditError =
+          err instanceof Error ? err.message : 'Firestore deposit backup failed; will retry.';
+        entry.updatedAt = Date.now();
+        persistPaymentLedgerSync();
+      })
+      .finally(() => {
+        inFlightDepositCredits.delete(entry.reference);
+      });
   };
 
   app.post('/api/player/sync', requireFirebaseAuth, (req, res) => {
@@ -6060,6 +6132,149 @@ async function startServer() {
     return null;
   }
 
+  // -------------------------------------------------------------------------
+  // Server-Only Admin-Managed Gemini AI Key Store (Never returned raw to client)
+  // -------------------------------------------------------------------------
+  const AI_CONFIG_FILE = path.join(DATA_DIR, 'ai_config.json');
+  let storedGeminiApiKey = '';
+  let storedGeminiUpdatedAtIso = '';
+  try {
+    if (fs.existsSync(AI_CONFIG_FILE)) {
+      const parsedAi = JSON.parse(fs.readFileSync(AI_CONFIG_FILE, 'utf8')) as {
+        geminiApiKey?: string;
+        updatedAtIso?: string;
+      };
+      if (typeof parsedAi?.geminiApiKey === 'string') {
+        storedGeminiApiKey = parsedAi.geminiApiKey.trim();
+        storedGeminiUpdatedAtIso = String(parsedAi.updatedAtIso || '');
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  function persistAiConfigSync() {
+    try {
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      const tmp = `${AI_CONFIG_FILE}.${process.pid}.tmp`;
+      fs.writeFileSync(
+        tmp,
+        JSON.stringify(
+          { geminiApiKey: storedGeminiApiKey, updatedAtIso: storedGeminiUpdatedAtIso },
+          null,
+          2
+        ),
+        { mode: 0o600 }
+      );
+      fs.renameSync(tmp, AI_CONFIG_FILE);
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function maskGeminiKey(key: string): string {
+    const clean = String(key || '').trim();
+    if (!clean) return '';
+    if (clean.length <= 8) return '••••••••';
+    return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
+  }
+
+  async function resolveGeminiApiKey(): Promise<{ key: string; source: 'admin' | 'env' | 'none' }> {
+    if (storedGeminiApiKey) {
+      return { key: storedGeminiApiKey, source: 'admin' };
+    }
+    const envKey = String(process.env.GEMINI_API_KEY || '').trim();
+    if (envKey) {
+      return { key: envKey, source: 'env' };
+    }
+    const remote = await readAdminDoc<{ geminiApiKey?: string; updatedAtIso?: string }>(
+      'adminIntegrations',
+      'aiConfig'
+    ).catch(() => null);
+    if (remote?.geminiApiKey && String(remote.geminiApiKey).trim()) {
+      storedGeminiApiKey = String(remote.geminiApiKey).trim();
+      storedGeminiUpdatedAtIso = String(remote.updatedAtIso || new Date().toISOString());
+      persistAiConfigSync();
+      return { key: storedGeminiApiKey, source: 'admin' };
+    }
+    return { key: '', source: 'none' };
+  }
+
+  app.get('/api/admin/ai-config', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const resolved = await resolveGeminiApiKey();
+    res.json({
+      ok: true,
+      configured: Boolean(resolved.key),
+      source: resolved.source,
+      maskedHint: maskGeminiKey(resolved.key),
+      updatedAtIso: storedGeminiUpdatedAtIso,
+    });
+  });
+
+  app.put('/api/admin/ai-config', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const rawKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+    const clear = Boolean(req.body?.clear);
+    if (!clear && rawKey.length < 16) {
+      res.status(400).json({ ok: false, error: 'Enter a valid Gemini API key (or use Clear to remove).' });
+      return;
+    }
+    storedGeminiApiKey = clear ? '' : rawKey.slice(0, 256);
+    storedGeminiUpdatedAtIso = new Date().toISOString();
+    persistAiConfigSync();
+    await mirrorAdminDocSet('adminIntegrations', 'aiConfig', {
+      geminiApiKey: storedGeminiApiKey,
+      updatedAtIso: storedGeminiUpdatedAtIso,
+    }).catch(() => {});
+    recordFinancialAudit({
+      event: 'config_updated',
+      reference: `AI-${Date.now().toString(36).toUpperCase()}`,
+      uid: authUser.uid,
+      actorEmail: authUser.email,
+      status: clear ? 'cleared' : 'configured',
+      note: clear ? 'Cleared Admin Gemini API key.' : 'Updated Admin Gemini API key (stored server-side only).',
+    });
+    const resolved = await resolveGeminiApiKey();
+    res.json({
+      ok: true,
+      configured: Boolean(resolved.key),
+      source: resolved.source,
+      maskedHint: maskGeminiKey(resolved.key),
+      updatedAtIso: storedGeminiUpdatedAtIso,
+    });
+  });
+
+  app.post('/api/admin/ai-config/test', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const resolved = await resolveGeminiApiKey();
+    if (!resolved.key) {
+      res.status(400).json({ ok: false, error: 'No Gemini API key is configured yet.' });
+      return;
+    }
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: resolved.key,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: 'Reply with OK',
+        store: false,
+      });
+      res.json({
+        ok: true,
+        source: resolved.source,
+        reply: (interaction.output_text || 'OK').trim().slice(0, 80),
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Gemini API key test failed.',
+      });
+    }
+  });
+
   // Stateless Gemini AI Support Specialist Proxy (chat history persisted in Firebase Firestore)
   app.post('/api/support/ai', async (req, res) => {
     const channelRaw = String(req.body?.channel || '');
@@ -6072,11 +6287,11 @@ async function startServer() {
       res.status(400).json({ ok: false, error: 'Message cannot be empty.' });
       return;
     }
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const { key: apiKey } = await resolveGeminiApiKey();
     if (!apiKey) {
       res.status(503).json({
         ok: false,
-        error: 'AI assistant is currently unavailable. Switch to Live Admin Support to message our desk.',
+        error: 'AI assistant is currently unavailable. Add your Gemini API key in Admin Studio or switch to Live Admin Support.',
       });
       return;
     }
@@ -6183,13 +6398,13 @@ async function startServer() {
       return;
     }
 
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const { key: apiKey } = await resolveGeminiApiKey();
     if (!apiKey) {
       supportThreadsStore.set(caller.threadId, thread);
       persistSupportChatsSync();
       res.status(503).json({
         ok: false,
-        error: 'AI assistant is currently unavailable. Switch to Live Admin Support to message our desk.',
+        error: 'AI assistant is currently unavailable. Add your Gemini API key in Admin Studio or switch to Live Admin Support.',
         thread,
       });
       return;
@@ -6617,6 +6832,7 @@ async function startServer() {
 
   app.post('/api/admin/payments/:reference/verify', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
     const ref = String(req.params.reference || '').trim();
     const entry = paymentLedger.get(ref);
     if (!entry) {
@@ -6629,6 +6845,9 @@ async function startServer() {
         status: entry.status,
         receiptNumber: entry.receiptNumber,
         resultDesc: entry.resultDesc || `Already marked ${entry.status}.`,
+        walletCreditStatus: entry.walletCreditStatus || (entry.status === 'completed' ? 'credited' : 'pending'),
+        walletCreditError: entry.walletCreditError,
+        verificationChecks: entry.verificationChecks,
         alreadyFinalized: true,
       });
       return;
@@ -6640,41 +6859,34 @@ async function startServer() {
         return;
       }
       try {
-        const verified = await querySasaPayTransactionStatus(
-          cfg,
-          entry.providerRef || entry.reference,
-          entry.merchantCode || cfg.paybillCode || cfg.tillCode || cfg.merchantCode
-        );
-        if (verified.status === 'completed') {
-          if (
-            verified.amount !== undefined &&
-            Number.isFinite(verified.amount) &&
-            Math.abs(verified.amount - entry.amount) >= 0.01
-          ) {
-            entry.status = 'failed';
-            entry.resultDesc = 'SasaPay confirmed amount did not match the requested deposit amount.';
-          } else {
-            entry.status = 'completed';
-            entry.receiptNumber = verified.receiptNumber || entry.receiptNumber || entry.providerRef || entry.reference;
-            entry.resultDesc = verified.resultDesc || 'SasaPay payment confirmed via admin verification.';
-          }
-          entry.updatedAt = Date.now();
-          finalizePaymentLedgerEntry(entry);
-        } else if (verified.status === 'failed') {
-          entry.status = 'failed';
-          entry.resultDesc = verified.resultDesc || 'SasaPay payment failed or was cancelled.';
-          entry.updatedAt = Date.now();
-          finalizePaymentLedgerEntry(entry);
-        } else {
-          entry.resultDesc = verified.resultDesc || 'Still pending confirmation from SasaPay.';
-          entry.updatedAt = Date.now();
-          persistPaymentLedgerSync();
-        }
+        const outcome = await verifyAndFinalizeSasaPayDeposit(entry, cfg, `admin:${authUser.email || authUser.uid}`);
+        recordFinancialAudit({
+          event:
+            outcome.verification.action === 'credit'
+              ? 'deposit_completed'
+              : outcome.verification.action === 'fail'
+              ? 'deposit_failed'
+              : 'deposit_initiated',
+          reference: entry.reference,
+          uid: entry.uid,
+          actorEmail: authUser.email,
+          channel: entry.channel,
+          networkCode: entry.networkCode,
+          amount: entry.amount,
+          currency: entry.currency || 'KES',
+          status: entry.status,
+          note: `Admin manual recheck: ${outcome.reason}`,
+        });
         res.json({
           ok: true,
           status: entry.status,
           receiptNumber: entry.receiptNumber,
           resultDesc: entry.resultDesc,
+          verificationError: entry.verificationError,
+          verificationChecks: outcome.verification.checks,
+          walletCreditStatus: entry.walletCreditStatus,
+          walletCreditError: entry.walletCreditError,
+          httpStatus: outcome.httpStatus,
         });
         return;
       } catch (err) {
@@ -7634,7 +7846,7 @@ async function startServer() {
       res.status(400).json({ ok: false, error: 'Enter a payment provider name or official API documentation URL.' });
       return;
     }
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const { key: apiKey } = await resolveGeminiApiKey();
     if (!apiKey) {
       const q = queryText.toLowerCase();
       const knownSpecs: Array<{
@@ -7982,8 +8194,144 @@ async function startServer() {
         totalTransactions: allEntries.length,
       },
       pendingReview: allEntries.filter((e) => e.type === 'withdraw' && e.status === 'pending_review'),
-      recentTransactions: allEntries.slice(0, 60),
+      recentTransactions: allEntries.slice(0, 80),
       auditLogs: sasaPayStore.getAuditLogs(100),
+      callbackLogs: paymentCallbackLogs.slice(0, 100),
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Admin SasaPay Diagnostic Endpoints (No secrets returned to frontend)
+  // -------------------------------------------------------------------------
+  app.post('/api/admin/sasapay/test-connection', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getGatewayRuntimeConfig('sasapay');
+    const cleanId = sanitizeGatewayCredential(cfg.apiKey);
+    const cleanSecret = sanitizeGatewayCredential(cfg.secretKey);
+    const v1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
+    if (!cleanId || !cleanSecret) {
+      res.status(400).json({
+        ok: false,
+        status: 'Configuration Missing',
+        environment: v1Base.includes('sandbox.sasapay.app') ? 'sandbox' : 'production',
+        error: 'SasaPay Client ID and Client Secret are required.',
+      });
+      return;
+    }
+    const tok = await requestSasaPayToken(v1Base, cleanId, cleanSecret);
+    if (!tok.ok) {
+      res.status(502).json({
+        ok: false,
+        status: tok.status === 401 || tok.status === 403 ? 'Authentication Failed' : 'Not Connected',
+        environment: v1Base.includes('sandbox.sasapay.app') ? 'sandbox' : 'production',
+        baseUrl: v1Base,
+        error: tok.errorMessage,
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      status: 'Connected',
+      environment: v1Base.includes('sandbox.sasapay.app') ? 'sandbox' : 'production',
+      baseUrl: v1Base,
+      expiresInSec: tok.expiresInSec,
+      message: `Connected to SasaPay ${v1Base.includes('sandbox.sasapay.app') ? 'Sandbox' : 'Production'} API.`,
+    });
+  });
+
+  app.post('/api/admin/sasapay/check-oauth', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getGatewayRuntimeConfig('sasapay');
+    const cleanId = sanitizeGatewayCredential(cfg.apiKey);
+    const cleanSecret = sanitizeGatewayCredential(cfg.secretKey);
+    const v1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
+    if (!cleanId || !cleanSecret) {
+      res.status(400).json({ ok: false, status: 'Configuration Missing', error: 'Missing Client ID or Client Secret.' });
+      return;
+    }
+    clearSasaPayTokenCache();
+    const tok = await requestSasaPayToken(v1Base, cleanId, cleanSecret);
+    if (!tok.ok) {
+      res.status(502).json({
+        ok: false,
+        status: 'Authentication Failed',
+        httpStatus: tok.status,
+        error: tok.errorMessage,
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      status: 'Connected',
+      expiresInSec: tok.expiresInSec,
+      tokenLength: tok.token.length,
+      message: `Fresh OAuth token issued (expires in ~${Math.round(tok.expiresInSec / 60)} min).`,
+    });
+  });
+
+  app.post('/api/admin/sasapay/check-merchant', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getGatewayRuntimeConfig('sasapay');
+    const sasaSettings = sasaPayStore.getSettings();
+    const merchantCode = sanitizeGatewayCredential(cfg.merchantCode || cfg.paybillCode || cfg.tillCode);
+    const cleanId = sanitizeGatewayCredential(cfg.apiKey);
+    const cleanSecret = sanitizeGatewayCredential(cfg.secretKey);
+    const v1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
+    const checks = {
+      environment: v1Base.includes('sandbox.sasapay.app') ? 'sandbox' : 'production',
+      baseUrl: v1Base,
+      gatewayEnabled: Boolean(cfg.enabled),
+      depositEnabled: Boolean(cfg.depositConfigured),
+      withdrawEnabled: Boolean(cfg.withdrawConfigured),
+      clientIdSet: Boolean(cleanId),
+      clientSecretSet: Boolean(cleanSecret),
+      merchantCodeSet: Boolean(merchantCode),
+      merchantCodeMasked: merchantCode ? `${merchantCode.slice(0, 2)}•••${merchantCode.slice(-2)}` : '',
+      dedicatedWebhookSecretSet: Boolean(sanitizeGatewayCredential(cfg.webhookSecret)),
+      callbackUrl: resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/sasapay/callback'),
+      ipnUrl: `${getPublicAppOrigin()}/api/sasapay/ipn`,
+      currency: 'KES',
+      enabledChannels: Object.entries(sasaSettings.channels)
+        .filter(([, enabled]) => Boolean(enabled))
+        .map(([name]) => name),
+    };
+    const missing = !cleanId || !cleanSecret || !merchantCode;
+    res.json({
+      ok: !missing,
+      status: missing ? 'Configuration Missing' : cfg.enabled ? 'Connected' : 'Not Connected',
+      checks,
+      message: missing
+        ? 'Missing required SasaPay credentials (Client ID, Client Secret, or Merchant Code).'
+        : 'Merchant configuration fields are complete.',
+    });
+  });
+
+  app.post('/api/admin/sasapay/test-callback', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getGatewayRuntimeConfig('sasapay');
+    const callbackUrl = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/sasapay/callback', req);
+    const ipnUrl = `${getPublicAppOrigin(req)}/api/sasapay/ipn`;
+    const probe = async (url: string) => {
+      try {
+        const r = await fetch(url, { method: 'GET', signal: AbortSignal.timeout(7000) });
+        const json = await r.json().catch(() => null);
+        return { url, ok: r.ok, httpStatus: r.status, response: json };
+      } catch (err) {
+        return {
+          url,
+          ok: false,
+          httpStatus: 0,
+          error: err instanceof Error ? err.message : 'Network error',
+        };
+      }
+    };
+    const [callbackCheck, ipnCheck] = await Promise.all([probe(callbackUrl), probe(ipnUrl)]);
+    res.json({
+      ok: callbackCheck.ok && ipnCheck.ok,
+      status: callbackCheck.ok ? 'Callback Received' : 'Not Connected',
+      callbackCheck,
+      ipnCheck,
+      note: 'Callbacks never credit wallets alone; server always verifies directly via SasaPay status-query API.',
     });
   });
 
@@ -8160,52 +8508,29 @@ async function startServer() {
   }
 
   const activePaymentPollers = new Set<string>();
+  const PENDING_POLL_INTERVAL_MS = 5_000;
+
   function schedulePendingPaymentPoll(entry: PaymentLedgerEntry) {
     if (entry.type !== 'deposit' || entry.status !== 'pending') return;
     if (activePaymentPollers.has(entry.reference)) return;
-    if (entry.flow !== 'sasapay-c2b' && entry.flow !== 'daraja-stk') return;
+    if (entry.flow !== 'sasapay-c2b' && entry.flow !== 'sasapay-checkout' && entry.flow !== 'daraja-stk') return;
     activePaymentPollers.add(entry.reference);
-    const maxAttempts = 40; // ~4 minutes at 6s intervals
-    let attempts = 0;
 
     const tick = async () => {
-      attempts += 1;
       try {
         const current = paymentLedger.get(entry.reference);
-        if (!current || current.status !== 'pending' || attempts > maxAttempts) {
+        if (!current || current.status !== 'pending') {
           activePaymentPollers.delete(entry.reference);
           return;
         }
         const cfg = getGatewayRuntimeConfig(current.provider);
-        if (current.flow === 'sasapay-c2b' && current.providerRef && cfg.apiKey && cfg.secretKey) {
-          const verified = await querySasaPayTransactionStatus(
-            cfg,
-            current.providerRef,
-            current.merchantCode || cfg.paybillCode || cfg.tillCode || cfg.merchantCode
-          );
-          if (verified.status === 'completed') {
-            if (
-              verified.amount !== undefined &&
-              Number.isFinite(verified.amount) &&
-              Math.abs(verified.amount - current.amount) >= 0.01
-            ) {
-              current.status = 'failed';
-              current.resultDesc = 'SasaPay payment amount did not match the requested amount.';
-            } else {
-              current.status = 'completed';
-              current.receiptNumber = verified.receiptNumber || current.receiptNumber || current.providerRef;
-              current.resultDesc = verified.resultDesc || 'SasaPay payment confirmed.';
-            }
-            current.updatedAt = Date.now();
-            finalizePaymentLedgerEntry(current);
-            activePaymentPollers.delete(entry.reference);
-            return;
-          }
-          if (verified.status === 'failed') {
-            current.status = 'failed';
-            current.resultDesc = verified.resultDesc || 'SasaPay payment failed or was cancelled.';
-            current.updatedAt = Date.now();
-            finalizePaymentLedgerEntry(current);
+        if (
+          (current.flow === 'sasapay-c2b' || current.flow === 'sasapay-checkout') &&
+          cfg.apiKey &&
+          cfg.secretKey
+        ) {
+          const outcome = await verifyAndFinalizeSasaPayDeposit(current, cfg, 'auto-poller');
+          if (outcome.finalized) {
             activePaymentPollers.delete(entry.reference);
             return;
           }
@@ -8254,16 +8579,55 @@ async function startServer() {
           }
         }
       } catch {
-        // Keep polling on transient network errors
+        // Keep checking on transient network errors — never mark failed on timeout/API error
       }
-      if (attempts < maxAttempts) {
-        setTimeout(() => void tick(), 6000);
+      const latest = paymentLedger.get(entry.reference);
+      if (latest && latest.status === 'pending') {
+        const ageMs = Date.now() - (latest.updatedAt || Date.now());
+        // Poll every 5s during active checkout (first 3 min), 15s until 15 min, then 60s
+        const nextDelay =
+          ageMs < 3 * 60_000 ? PENDING_POLL_INTERVAL_MS : ageMs < 15 * 60_000 ? 15_000 : 60_000;
+        setTimeout(() => void tick(), nextDelay);
       } else {
         activePaymentPollers.delete(entry.reference);
       }
     };
-    setTimeout(() => void tick(), 6000);
+    setTimeout(() => void tick(), 3_000);
   }
+
+  // Resume background verification for any pending deposits & retry unapplied Firestore credits after restart
+  setTimeout(() => {
+    const seen = new Set<string>();
+    for (const entry of paymentLedger.values()) {
+      if (!entry?.reference || seen.has(entry.reference)) continue;
+      seen.add(entry.reference);
+      const wronglyMarkedPendingFailed =
+        entry.type === 'deposit' &&
+        entry.status === 'failed' &&
+        !entry.creditedOnServer &&
+        entry.walletCreditStatus !== 'credited' &&
+        (entry.flow === 'sasapay-c2b' || entry.flow === 'sasapay-checkout') &&
+        /^(pending|processing|awaiting.*)$/i.test(
+          String(entry.verificationError || entry.resultDesc || '').trim()
+        );
+      if (wronglyMarkedPendingFailed) {
+        entry.status = 'pending';
+        entry.verificationError = undefined;
+        entry.resultDesc = 'Re-verifying live payment status with SasaPay...';
+        entry.updatedAt = Date.now();
+        persistPaymentLedgerSync();
+        schedulePendingPaymentPoll(entry);
+      } else if (entry.type === 'deposit' && entry.status === 'pending') {
+        schedulePendingPaymentPoll(entry);
+      } else if (
+        entry.type === 'deposit' &&
+        entry.status === 'completed' &&
+        entry.appliedToFirestore === false
+      ) {
+        onPaymentEntryFinalized?.(entry);
+      }
+    }
+  }, 4_000);
 
   app.post('/api/mpesa/deposit', requireFirebaseAuth, async (req, res) => {
     const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
@@ -8369,6 +8733,28 @@ async function startServer() {
     const localPhone = normPhone.valid ? normPhone.localKe || normPhone.e164 : rawPhone;
     const internationalPhone = normPhone.valid ? normPhone.normalizedSasaPay : '';
 
+    // Store the pending deposit BEFORE initiating SasaPay so instant callbacks never miss the reference
+    const initialLedgerEntry: PaymentLedgerEntry = {
+      reference,
+      merchantTransactionRef: reference,
+      uid: authUser.uid,
+      provider: 'sasapay',
+      type: 'deposit',
+      flow: isHostedCheckout ? 'sasapay-checkout' : 'sasapay-c2b',
+      channel,
+      ...(networkCode ? { networkCode } : {}),
+      amount: creditedAmount,
+      phone: localPhone,
+      currency: isHostedCheckout && requestedCurrency === 'USD' ? 'USD' : 'KES',
+      countryCode: isHostedCheckout ? requestedCountry : 'KE',
+      merchantCode: effectiveMerchantCode,
+      status: 'pending',
+      walletCreditStatus: 'pending',
+      resultDesc: 'Initiating SasaPay payment request...',
+      updatedAt: Date.now(),
+    };
+    savePaymentLedgerEntry(initialLedgerEntry);
+
     try {
       // Ensure OAuth token succeeds first
       let initialTokenOk = false;
@@ -8394,6 +8780,11 @@ async function startServer() {
       if (!initialTokenOk) {
         const egress = await detectServerOutboundIp();
         const ipHint = egress.ip ? ` Server outbound IP to whitelist: ${egress.ip}.` : '';
+        const errMsg = `SasaPay Authorization Failure (${primaryTokAttempt.ok ? '' : primaryTokAttempt.errorMessage}). Verify Client ID, Client Secret, and Sandbox/Production mode in Admin Studio.${ipHint}`;
+        initialLedgerEntry.status = 'failed';
+        initialLedgerEntry.resultDesc = errMsg;
+        initialLedgerEntry.updatedAt = Date.now();
+        persistPaymentLedgerSync();
         recordFinancialAudit({
           event: 'deposit_failed',
           reference,
@@ -8406,10 +8797,7 @@ async function startServer() {
           status: 'failed',
           note: 'SasaPay OAuth token failure during deposit.',
         });
-        res.status(502).json({
-          ok: false,
-          error: `SasaPay Authorization Failure (${primaryTokAttempt.ok ? '' : primaryTokAttempt.errorMessage}). Verify Client ID, Client Secret, and Sandbox/Production mode in Admin Studio.${ipHint}`,
-        });
+        res.status(502).json({ ok: false, error: errMsg });
         return;
       }
 
@@ -8462,6 +8850,10 @@ async function startServer() {
             data.message ||
             data.ResponseDescription ||
             'SasaPay Hosted Checkout is not confirmed or enabled on this merchant account.';
+          initialLedgerEntry.status = 'failed';
+          initialLedgerEntry.resultDesc = errMsg;
+          initialLedgerEntry.updatedAt = Date.now();
+          persistPaymentLedgerSync();
           recordFinancialAudit({
             event: 'deposit_failed',
             reference,
@@ -8476,25 +8868,13 @@ async function startServer() {
           res.status(resp.status >= 400 ? resp.status : 502).json({ ok: false, error: errMsg });
           return;
         }
-        const ledgerEntry: PaymentLedgerEntry = {
-          reference,
-          uid: authUser.uid,
-          provider: 'sasapay',
-          type: 'deposit',
-          flow: 'sasapay-checkout',
-          channel,
-          amount: creditedAmount,
-          phone: localPhone,
-          currency: hostedPayload.Currency,
-          countryCode: requestedCountry,
-          merchantCode: effectiveMerchantCode,
-          providerRef: String(providerRef),
-          checkoutUrl,
-          status: 'pending',
-          resultDesc: 'SasaPay Hosted Checkout link generated; awaiting verified payment.',
-          updatedAt: Date.now(),
-        };
-        savePaymentLedgerEntry(ledgerEntry, String(providerRef));
+        initialLedgerEntry.providerRef = String(providerRef);
+        initialLedgerEntry.checkoutUrl = checkoutUrl;
+        initialLedgerEntry.currency = hostedPayload.Currency;
+        initialLedgerEntry.resultDesc = 'SasaPay Hosted Checkout link generated; awaiting verified payment.';
+        initialLedgerEntry.updatedAt = Date.now();
+        savePaymentLedgerEntry(initialLedgerEntry, String(providerRef), data.TransactionReference);
+        schedulePendingPaymentPoll(initialLedgerEntry);
         recordFinancialAudit({
           event: 'deposit_initiated',
           reference,
@@ -8590,6 +8970,10 @@ async function startServer() {
           const ipHint = egress.ip ? ` Whitelist server IP ${egress.ip} in SasaPay Portal.` : '';
           errorOut = `SasaPay ${rawErr} (mode: ${activeEnv}, MerchantCode: ${effectiveMerchantCode || 'missing'}). Confirm Client ID, Client Secret, and Merchant Code match your SasaPay ${activeEnv} account.${ipHint}`;
         }
+        initialLedgerEntry.status = 'failed';
+        initialLedgerEntry.resultDesc = errorOut;
+        initialLedgerEntry.updatedAt = Date.now();
+        persistPaymentLedgerSync();
         recordFinancialAudit({
           event: 'deposit_failed',
           reference,
@@ -8606,26 +8990,11 @@ async function startServer() {
         return;
       }
 
-      const ledgerEntry: PaymentLedgerEntry = {
-        reference,
-        uid: authUser.uid,
-        provider: 'sasapay',
-        type: 'deposit',
-        flow: 'sasapay-c2b',
-        channel,
-        networkCode,
-        amount: creditedAmount,
-        phone: localPhone,
-        currency: 'KES',
-        countryCode: 'KE',
-        merchantCode: effectiveMerchantCode,
-        providerRef: String(providerRef),
-        status: 'pending',
-        resultDesc: data.detail || data.CustomerMessage || `SasaPay ${channel.toUpperCase()} prompt sent.`,
-        updatedAt: Date.now(),
-      };
-      savePaymentLedgerEntry(ledgerEntry, String(providerRef), data.MerchantRequestID, data.TransactionReference);
-      schedulePendingPaymentPoll(ledgerEntry);
+      initialLedgerEntry.providerRef = String(providerRef);
+      initialLedgerEntry.resultDesc = data.detail || data.CustomerMessage || `SasaPay ${channel.toUpperCase()} prompt sent.`;
+      initialLedgerEntry.updatedAt = Date.now();
+      savePaymentLedgerEntry(initialLedgerEntry, String(providerRef), data.MerchantRequestID, data.TransactionReference);
+      schedulePendingPaymentPoll(initialLedgerEntry);
       recordFinancialAudit({
         event: 'deposit_initiated',
         reference,
@@ -9121,37 +9490,14 @@ async function startServer() {
       }
     } else if (
       entry.status === 'pending' &&
-      entry.flow === 'sasapay-c2b' &&
+      (entry.flow === 'sasapay-c2b' || entry.flow === 'sasapay-checkout') &&
       cfg.apiKey &&
       cfg.secretKey
     ) {
       try {
-        const verified = await querySasaPayTransactionStatus(
-          cfg,
-          entry.providerRef || reference,
-          entry.merchantCode || cfg.paybillCode || cfg.tillCode || cfg.merchantCode
-        );
-        if (verified.status === 'completed') {
-          if (
-            verified.amount !== undefined &&
-            Number.isFinite(verified.amount) &&
-            Math.abs(verified.amount - entry.amount) >= 0.01
-          ) {
-            entry.status = 'failed';
-            entry.resultDesc = 'SasaPay confirmed amount did not match the requested deposit amount.';
-          } else {
-            entry.status = 'completed';
-            entry.receiptNumber = verified.receiptNumber || entry.receiptNumber || entry.providerRef || reference;
-            entry.resultDesc = verified.resultDesc || 'SasaPay payment confirmed.';
-          }
-          entry.updatedAt = Date.now();
-        } else if (verified.status === 'failed') {
-          entry.status = 'failed';
-          entry.resultDesc = verified.resultDesc || 'SasaPay payment failed or was cancelled.';
-          entry.updatedAt = Date.now();
-        }
+        await verifyAndFinalizeSasaPayDeposit(entry, cfg, 'status-poll');
       } catch {
-        // Wait for SasaPay IPN callback or next poll
+        // Keep pending on transient poll error; background checker continues
       }
     }
 
@@ -9164,294 +9510,569 @@ async function startServer() {
       status: entry.status,
       receiptNumber: entry.receiptNumber,
       resultDesc: entry.resultDesc,
+      walletCreditStatus: entry.walletCreditStatus,
       wallet: playersWalletStore.get(authUser.uid) || null,
     });
   });
 
-  // Shared fail-closed SasaPay status-query helper with 401 OAuth token refresh
+  // Shared fail-closed SasaPay status helper:
+  // 1. Queries SasaPay's REAL synchronous endpoint POST /api/v1/transactions/status/
+  //    using { MerchantCode, MerchantTransactionReference } (instant HTTP 200 JSON).
+  // 2. Falls back to async POST /api/v1/transactions/status-query/ with exact casing
+  //    { MerchantCode, CheckoutRequestId, MerchantTransactionReference, CallbackUrl }
+  //    so SasaPay can push the final result to CallbackUrl when needed.
   async function querySasaPayTransactionStatus(
     cfg: ReturnType<typeof getGatewayRuntimeConfig>,
     checkoutRequestId: string,
-    merchantCode?: string
-  ): Promise<{
-    status: 'pending' | 'completed' | 'failed';
-    receiptNumber?: string;
-    resultDesc?: string;
-    amount?: number;
-  }> {
-    const sasaV1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
-    const sendQuery = async (forceRefresh: boolean) => {
-      const token = await getSasaPayToken(cfg.baseUrl, cfg.apiKey, cfg.secretKey, forceRefresh);
-      return fetch(`${sasaV1Base}/transactions/status-query/`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          CheckoutRequestID: checkoutRequestId,
-          MerchantCode: merchantCode || cfg.paybillCode || cfg.tillCode || cfg.merchantCode,
-        }),
-        signal: AbortSignal.timeout(8000),
-      });
+    merchantCode?: string,
+    merchantTransactionRef?: string
+  ): Promise<
+    SasaPayStatusQueryParsed & {
+      httpStatus: number;
+      error?: string;
+    }
+  > {
+    const primaryBase = resolveSasaPayApiV1Base(cfg.baseUrl);
+    const candidateBases = [primaryBase];
+    if (primaryBase.includes('sasapay.app')) {
+      const altBase = primaryBase.includes('sandbox.sasapay.app')
+        ? 'https://api.sasapay.app/api/v1'
+        : 'https://sandbox.sasapay.app/api/v1';
+      if (!candidateBases.includes(altBase)) candidateBases.push(altBase);
+    }
+
+    const effectiveMerchant = String(
+      merchantCode || cfg.paybillCode || cfg.tillCode || cfg.merchantCode || ''
+    ).trim();
+    const mtr = String(merchantTransactionRef || '').trim();
+    const callbackUrl = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/sasapay/callback');
+
+    const postJson = async (targetBase: string, endpoint: string, body: Record<string, string>) => {
+      const doReq = async (forceRefresh: boolean) => {
+        const token = await getSasaPayToken(targetBase, cfg.apiKey, cfg.secretKey, forceRefresh);
+        return fetch(`${targetBase}${endpoint}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(10000),
+        });
+      };
+      let res = await doReq(false);
+      if (res.status === 401) {
+        clearSasaPayTokenCache();
+        res = await doReq(true);
+      }
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      return { res, json };
     };
 
-    let r = await sendQuery(false);
-    if (r.status === 401) {
-      r = await sendQuery(true);
-    }
-    if (!r.ok) {
-      return { status: 'pending' };
-    }
-    const j = (await r.json()) as {
-      status?: boolean | string;
-      Status?: string;
-      TransactionStatus?: string;
-      ResultCode?: string | number;
-      ResultDesc?: string;
-      TransID?: string;
-      TransAmount?: string | number;
-      Amount?: string | number;
-      TransactionCode?: string;
-      SasaPayTransactionCode?: string;
-      MpesaReceiptNumber?: string;
-      MPesaReceiptNumber?: string;
-      Paid?: boolean | string;
-      data?: {
-        TransactionStatus?: string;
-        Status?: string;
-        status?: string;
-        ResultCode?: string | number;
-        ResultDesc?: string;
-        TransID?: string;
-        ThirdPartyTransID?: string;
-        TransactionCode?: string;
-        SasaPayTransactionCode?: string;
-        MpesaReceiptNumber?: string;
-        MPesaReceiptNumber?: string;
-        TransAmount?: string | number;
-        TransactionAmount?: string | number;
-        Amount?: string | number;
-        Paid?: boolean | string;
+    let lastHttpStatus = 0;
+    let lastError = '';
+
+    try {
+      // 1. Primary: synchronous /api/v1/transactions/status/ by MerchantTransactionReference
+      if (mtr) {
+        for (const base of candidateBases) {
+          try {
+            const { res, json } = await postJson(base, '/transactions/status/', {
+              MerchantCode: effectiveMerchant,
+              MerchantTransactionReference: mtr,
+            });
+            lastHttpStatus = res.status;
+            if (res.ok && json.status !== false && json.data && typeof json.data === 'object') {
+              const parsed = extractSasaPayStatusResult(json);
+              return { ...parsed, httpStatus: res.status };
+            }
+            if (res.status === 404 || res.status === 401 || res.status === 403) {
+              lastError = `HTTP ${res.status}: ${String(json.message || json.detail || 'Not found')}`;
+              continue;
+            }
+            if (res.ok && json.status === false) {
+              lastError = String(json.message || json.detail || 'Transaction not finalized yet.');
+            }
+          } catch (err) {
+            lastError = err instanceof Error ? err.message : 'Network error';
+          }
+        }
+      }
+
+      // 2. Fallback: async /api/v1/transactions/status-query/ with required CallbackUrl & CheckoutRequestId (lowercase d)
+      const fallbackBody: Record<string, string> = {
+        MerchantCode: effectiveMerchant,
+        CallbackUrl: callbackUrl,
       };
-    };
+      if (checkoutRequestId) fallbackBody.CheckoutRequestId = checkoutRequestId;
+      if (mtr) fallbackBody.MerchantTransactionReference = mtr;
 
-    const topStatusText = typeof j.status === 'string' ? j.status : '';
-    const stText = String(
-      j.data?.TransactionStatus ||
-        j.data?.Status ||
-        j.data?.status ||
-        j.TransactionStatus ||
-        j.Status ||
-        topStatusText ||
-        ''
-    )
-      .trim()
-      .toLowerCase();
-    const dataCodeRaw = j.data?.ResultCode ?? (j.data ? undefined : j.ResultCode);
-    const dataCode =
-      dataCodeRaw !== undefined && dataCodeRaw !== null ? String(dataCodeRaw).trim() : '';
-    const paidFlag = j.data?.Paid ?? j.Paid;
-    const paidExplicitlyTrue =
-      paidFlag === true || String(paidFlag ?? '').toLowerCase() === 'true';
-    const paidExplicitlyFalse =
-      paidFlag === false || String(paidFlag ?? '').toLowerCase() === 'false';
+      const { res, json } = await postJson(primaryBase, '/transactions/status-query/', fallbackBody);
+      lastHttpStatus = res.status;
+      if (!res.ok) {
+        const errDetails = json.errors ? ` ${JSON.stringify(json.errors)}` : '';
+        const errText = `${String(json.detail || json.message || json.ResponseDescription || `HTTP ${res.status}`).trim()}${errDetails}`;
+        return {
+          status: 'pending',
+          merchantCode: effectiveMerchant,
+          referenceCandidates: [],
+          receiptNumber: '',
+          amount: undefined,
+          currency: '',
+          resultCode: String(res.status),
+          resultDesc: `SasaPay status check pending (HTTP ${res.status}: ${errText})`,
+          statusText: 'pending',
+          paidFlag: undefined,
+          httpStatus: res.status,
+          error: lastError || `HTTP ${res.status}: ${errText}`,
+        };
+      }
 
-    const completedStatuses = new Set(['success', 'successful', 'completed', 'paid', 'settled']);
-    const pendingStatuses = new Set([
-      'pending',
-      'processing',
-      'initiated',
-      'queued',
-      'in_progress',
-      'in progress',
-    ]);
-    const failedStatuses = new Set([
-      'failed',
-      'fail',
-      'cancelled',
-      'canceled',
-      'expired',
-      'rejected',
-      'reversed',
-      'timeout',
-      'timed_out',
-      'insufficient_funds',
-    ]);
+      const msg = String(json.message || json.Message || '').trim();
+      // If SasaPay replied with async callback notice, strictly stay pending until callback or next sync check
+      if (/check your callback url/i.test(msg)) {
+        return {
+          status: 'pending',
+          merchantCode: effectiveMerchant,
+          referenceCandidates: [],
+          receiptNumber: '',
+          amount: undefined,
+          currency: '',
+          resultCode: '',
+          resultDesc: lastError || 'Awaiting confirmation from SasaPay.',
+          statusText: 'pending',
+          paidFlag: undefined,
+          httpStatus: res.status,
+        };
+      }
 
-    const receipt =
-      j.data?.MpesaReceiptNumber ||
-      j.data?.MPesaReceiptNumber ||
-      j.data?.TransactionCode ||
-      j.data?.SasaPayTransactionCode ||
-      j.data?.TransID ||
-      j.MpesaReceiptNumber ||
-      j.MPesaReceiptNumber ||
-      j.TransactionCode ||
-      j.SasaPayTransactionCode ||
-      j.TransID ||
-      j.data?.ThirdPartyTransID ||
-      undefined;
-    const amountRaw =
-      j.data?.TransAmount ??
-      j.data?.TransactionAmount ??
-      j.data?.Amount ??
-      j.TransAmount ??
-      j.Amount;
-    const amount = amountRaw !== undefined && amountRaw !== null && amountRaw !== ''
-      ? Number(amountRaw)
-      : undefined;
-    const resultDesc = j.data?.ResultDesc || j.ResultDesc;
-
-    if (
-      !paidExplicitlyFalse &&
-      (completedStatuses.has(stText) ||
-        (paidExplicitlyTrue && !pendingStatuses.has(stText) && !failedStatuses.has(stText)) ||
-        (dataCode === '0' && !pendingStatuses.has(stText) && !failedStatuses.has(stText)))
-    ) {
+      const parsed = extractSasaPayStatusResult(json);
+      return { ...parsed, httpStatus: res.status };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'SasaPay status network error.';
       return {
-        status: 'completed',
-        receiptNumber: receipt ? String(receipt) : undefined,
-        resultDesc: resultDesc || 'SasaPay payment confirmed.',
-        amount: amount !== undefined && Number.isFinite(amount) ? amount : undefined,
+        status: 'pending',
+        merchantCode: effectiveMerchant,
+        referenceCandidates: [],
+        receiptNumber: '',
+        amount: undefined,
+        currency: '',
+        resultCode: '',
+        resultDesc: `Verification temporarily unavailable: ${msg}`,
+        statusText: 'pending',
+        paidFlag: undefined,
+        httpStatus: lastHttpStatus,
+        error: msg,
       };
     }
-
-    if (
-      failedStatuses.has(stText) ||
-      paidExplicitlyFalse ||
-      (dataCode !== '' && dataCode !== '0' && !pendingStatuses.has(stText))
-    ) {
-      return {
-        status: 'failed',
-        resultDesc: resultDesc || 'SasaPay payment failed or was cancelled.',
-      };
-    }
-
-    return { status: 'pending', resultDesc };
   }
 
-  // SasaPay callback/IPN: treat notifications as hints only. Finalize only after
-  // an independent server-to-server status query confirms the exact amount and receipt.
+  // Unified, atomic, server-to-server deposit verifier (enforces ALL 7 checks before crediting).
+  async function verifyAndFinalizeSasaPayDeposit(
+    entry: PaymentLedgerEntry,
+    cfg: ReturnType<typeof getGatewayRuntimeConfig>,
+    sourceLabel: string
+  ): Promise<{
+    finalized: boolean;
+    verification: SasaPayVerificationResult;
+    reason: string;
+    httpStatus: number;
+  }> {
+    if (entry.status !== 'pending') {
+      return {
+        finalized: true,
+        verification: {
+          action: entry.status === 'completed' ? 'duplicate' : 'fail',
+          checks: entry.verificationChecks || {
+            providerConfirmed: entry.status === 'completed',
+            merchantMatches: true,
+            referenceMatches: true,
+            amountMatches: true,
+            currencyMatches: true,
+            receiptPresent: Boolean(entry.receiptNumber),
+            notAlreadyCredited: entry.status !== 'completed',
+          },
+          failedChecks: [],
+          reason: entry.resultDesc || `Already finalized (${entry.status}).`,
+          receiptNumber: entry.receiptNumber || '',
+          amount: entry.amount,
+          currency: entry.currency || 'KES',
+          merchantCode: entry.merchantCode || '',
+        },
+        reason: entry.resultDesc || `Already finalized (${entry.status}).`,
+        httpStatus: 200,
+      };
+    }
+
+    if (inFlightVerificationRefs.has(entry.reference)) {
+      return {
+        finalized: false,
+        verification: {
+          action: 'pending',
+          checks: {
+            providerConfirmed: false,
+            merchantMatches: true,
+            referenceMatches: true,
+            amountMatches: true,
+            currencyMatches: true,
+            receiptPresent: false,
+            notAlreadyCredited: true,
+          },
+          failedChecks: ['providerConfirmed'],
+          reason: 'Verification already in progress.',
+          receiptNumber: entry.receiptNumber || '',
+          amount: entry.amount,
+          currency: entry.currency || 'KES',
+          merchantCode: entry.merchantCode || '',
+        },
+        reason: 'Verification already in progress.',
+        httpStatus: 200,
+      };
+    }
+
+    inFlightVerificationRefs.add(entry.reference);
+    try {
+      const expectedMerchantCodes = [
+        entry.merchantCode,
+        cfg.merchantCode,
+        cfg.paybillCode,
+        cfg.tillCode,
+      ]
+        .map((c) => String(c || '').trim())
+        .filter(Boolean);
+
+      const queryRes = await querySasaPayTransactionStatus(
+        cfg,
+        entry.providerRef || entry.reference,
+        entry.merchantCode || cfg.paybillCode || cfg.tillCode || cfg.merchantCode,
+        entry.merchantTransactionRef || entry.reference
+      );
+
+      entry.lastCheckedAtIso = new Date().toISOString();
+
+      const walletRec = playersWalletStore.get(entry.uid);
+      const alreadyCredited = Boolean(
+        entry.creditedOnServer || walletRec?.creditedPaymentRefs?.includes(entry.reference)
+      );
+      const receiptOwner = queryRes.receiptNumber
+        ? usedProviderReceipts.get(queryRes.receiptNumber)
+        : undefined;
+      const receiptAlreadyUsed = Boolean(receiptOwner && receiptOwner !== entry.reference);
+
+      const verification = evaluateSasaPayVerification({
+        queryStatus: queryRes,
+        expectedReference: entry.reference,
+        expectedAliases: [
+          ...(entry.providerRef ? [entry.providerRef] : []),
+          ...(entry.merchantTransactionRef ? [entry.merchantTransactionRef] : []),
+          ...(Array.isArray(entry.providerAliases) ? entry.providerAliases : []),
+        ],
+        expectedAmount: entry.amount,
+        expectedCurrency: entry.currency || 'KES',
+        expectedMerchantCodes,
+        alreadyCredited,
+        receiptAlreadyUsed,
+      });
+
+      entry.verificationChecks = verification.checks;
+
+      if (verification.action === 'credit') {
+        entry.status = 'completed';
+        entry.receiptNumber = verification.receiptNumber;
+        entry.resultDesc = verification.reason;
+        entry.verificationError = undefined;
+        entry.updatedAt = Date.now();
+        usedProviderReceipts.set(verification.receiptNumber, entry.reference);
+        finalizePaymentLedgerEntry(entry);
+        recordFinancialAudit({
+          event: 'deposit_completed',
+          reference: entry.reference,
+          uid: entry.uid,
+          channel: entry.channel,
+          networkCode: entry.networkCode,
+          amount: entry.amount,
+          currency: entry.currency || 'KES',
+          status: 'completed',
+          note: `Verified via SasaPay API (${sourceLabel}) · Receipt ${verification.receiptNumber}.`,
+        });
+        return { finalized: true, verification, reason: verification.reason, httpStatus: queryRes.httpStatus };
+      }
+
+      if (verification.action === 'fail') {
+        entry.status = 'failed';
+        entry.resultDesc = verification.reason;
+        entry.verificationError = verification.reason;
+        entry.updatedAt = Date.now();
+        finalizePaymentLedgerEntry(entry);
+        recordFinancialAudit({
+          event: 'deposit_failed',
+          reference: entry.reference,
+          uid: entry.uid,
+          channel: entry.channel,
+          networkCode: entry.networkCode,
+          amount: entry.amount,
+          currency: entry.currency || 'KES',
+          status: 'failed',
+          note: `Verification failed (${sourceLabel}): ${verification.reason}`,
+        });
+        return { finalized: true, verification, reason: verification.reason, httpStatus: queryRes.httpStatus };
+      }
+
+      if (verification.action === 'duplicate') {
+        entry.verificationError = verification.reason;
+        entry.updatedAt = Date.now();
+        persistPaymentLedgerSync();
+        return { finalized: true, verification, reason: verification.reason, httpStatus: queryRes.httpStatus };
+      }
+
+      // Still pending — keep pending, persist exact diagnostic reason/HTTP error for Admin
+      entry.resultDesc = queryRes.error
+        ? `Verification pending (${queryRes.error})`
+        : verification.reason || 'Still pending confirmation from SasaPay.';
+      entry.verificationError = queryRes.error || (verification.failedChecks.length > 0 && verification.failedChecks[0] !== 'providerConfirmed' ? verification.reason : undefined);
+      entry.updatedAt = Date.now();
+      persistPaymentLedgerSync();
+      return { finalized: false, verification, reason: entry.resultDesc, httpStatus: queryRes.httpStatus };
+    } finally {
+      inFlightVerificationRefs.delete(entry.reference);
+    }
+  }
+
+  // SasaPay asynchronous callback & IPN handler:
+  // - Never blocks genuine callbacks behind Render proxy via hardcoded IP allowlists.
+  // - Never treats OAuth Client Secret as a webhook signing secret.
+  // - NEVER credits a wallet from callback payload alone: always runs server-to-server status-query verification.
   const handleSasaPayNotification = async (req: express.Request, res: express.Response) => {
+    const forwardedFor = String(req.headers['x-forwarded-for'] || '').split(',')[0]?.trim();
+    const remoteIp = (forwardedFor || String(req.ip || req.socket.remoteAddress || '')).replace(/^::ffff:/, '');
     const sasaCfg = getGatewayRuntimeConfig('sasapay');
-    const remoteIp = String(req.ip || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     const sigHeader = String(req.headers['x-sasapay-signature'] || req.headers['x-webhook-signature'] || '').trim();
     const rawPayload =
       (req as express.Request & { rawBody?: Buffer }).rawBody ||
       Buffer.from(JSON.stringify(req.body || {}));
 
-    // Only validate a signature when a dedicated webhook secret was explicitly configured.
-    // Never substitute the OAuth Client Secret: SasaPay does not document that as a webhook key.
-    if (sasaCfg.webhookSecret) {
-      const expected256 = crypto.createHmac('sha256', sasaCfg.webhookSecret).update(rawPayload).digest('hex');
-      const expected512 = crypto.createHmac('sha512', sasaCfg.webhookSecret).update(rawPayload).digest('hex');
-      if (!sigHeader || (!safeHexCompare(sigHeader, expected256) && !safeHexCompare(sigHeader, expected512))) {
-        recordPaymentCallbackLog({
-          provider: 'sasapay', reference: '', sourceIp: remoteIp, hmacValid: false,
-          outcome: 'rejected', statusCode: 401, note: 'Dedicated SasaPay webhook signature missing or invalid.',
-        });
-        res.status(401).json({ ok: false, error: 'Invalid or missing SasaPay webhook signature.' });
-        return;
-      }
+    const sigCheck = verifySasaPayWebhookSignature({
+      rawPayload,
+      signatureHeader: sigHeader,
+      dedicatedWebhookSecret: sasaCfg.webhookSecret,
+    });
+
+    const parsedCb = parseSasaPayCallbackPayload(req.body);
+    const primaryRef = parsedCb.primaryReference;
+
+    if (sigCheck.rejected) {
+      recordPaymentCallbackLog({
+        provider: 'sasapay',
+        reference: primaryRef,
+        sourceIp: remoteIp,
+        hmacValid: false,
+        outcome: 'rejected',
+        statusCode: 401,
+        amount: parsedCb.amount,
+        note: sigCheck.reason,
+      });
+      res.status(401).json({ ok: false, error: sigCheck.reason });
+      return;
     }
 
-    const root = (req.body || {}) as Record<string, unknown>;
-    const nested = root.data && typeof root.data === 'object'
-      ? root.data as Record<string, unknown> : {};
-    const body: Record<string, unknown> = { ...nested, ...root };
-    const candidates = [
-      body.MerchantRequestID, body.MerchantTransactionReference, body.OriginatorConversationID,
-      body.CheckoutRequestID, body.ConversationID, body.InvoiceNumber, body.BillRefNumber,
-      body.AccountReference, body.PaymentReference, body.TransactionReference, body.Reference,
-      body.AccountNumber, body.MerchantReference, body.ThirdPartyTransID,
-      nested.MerchantRequestID, nested.CheckoutRequestID, nested.AccountReference,
-      nested.PaymentReference, nested.TransactionReference, nested.Reference,
-    ].map(v => String(v ?? '').trim()).filter(Boolean);
-    const primaryRef = candidates[0] || '';
-    const entry = candidates.map(key => paymentLedger.get(key)).find(Boolean);
-
+    const entry = parsedCb.referenceCandidates.map((key) => paymentLedger.get(key)).find(Boolean);
     if (!entry || entry.provider !== 'sasapay') {
       recordPaymentCallbackLog({
-        provider: 'sasapay', reference: primaryRef, sourceIp: remoteIp, hmacValid: Boolean(sasaCfg.webhookSecret),
-        outcome: 'unknown', statusCode: 404, note: 'Callback reference not found in SwariBet payment ledger.',
+        provider: 'sasapay',
+        reference: primaryRef,
+        sourceIp: remoteIp,
+        hmacValid: sigCheck.valid,
+        outcome: 'unknown',
+        statusCode: 200,
+        amount: parsedCb.amount,
+        note: `Callback received for unknown reference (${primaryRef || 'missing'}).`,
       });
-      res.status(404).json({ ok: false, error: 'Payment reference not found.' });
+      res.status(200).json({ ok: true, received: true, matched: false });
       return;
     }
+
+    entry.callbackCount = (entry.callbackCount || 0) + 1;
+    entry.lastCallbackAtIso = new Date().toISOString();
+    // Register any new SasaPay identifiers received in the callback as lookup aliases
+    const newAliases = [
+      parsedCb.checkoutRequestId,
+      parsedCb.merchantTransactionRef,
+      ...parsedCb.referenceCandidates,
+    ].filter(Boolean);
+    if (newAliases.length > 0) {
+      const aliasSet = new Set<string>(Array.isArray(entry.providerAliases) ? entry.providerAliases : []);
+      for (const al of newAliases) {
+        paymentLedger.set(al, entry);
+        aliasSet.add(al);
+      }
+      entry.providerAliases = Array.from(aliasSet);
+    }
+
     if (entry.status !== 'pending') {
       recordPaymentCallbackLog({
-        provider: 'sasapay', reference: entry.reference, sourceIp: remoteIp, hmacValid: Boolean(sasaCfg.webhookSecret),
-        outcome: 'duplicate', statusCode: 200, note: `Duplicate ignored; already ${entry.status}.`,
+        provider: 'sasapay',
+        reference: entry.reference,
+        sourceIp: remoteIp,
+        hmacValid: sigCheck.valid,
+        outcome: 'duplicate',
+        statusCode: 200,
+        amount: parsedCb.amount,
+        note: `Duplicate ignored; already ${entry.status}.`,
       });
-      res.json({ ok: true, received: true, duplicate: true });
+      recordFinancialAudit({
+        event: 'callback_duplicate_ignored',
+        reference: entry.reference,
+        uid: entry.uid,
+        channel: entry.channel,
+        amount: entry.amount,
+        currency: entry.currency || 'KES',
+        status: entry.status,
+        note: `Duplicate callback ignored from ${remoteIp}; status already ${entry.status}.`,
+      });
+      persistPaymentLedgerSync();
+      res.status(200).json({ ok: true, received: true, duplicate: true });
       return;
     }
-    if (!sasaCfg.apiKey || !sasaCfg.secretKey) {
+
+    // For withdrawals (B2C), preserve verified callback handling when dedicated HMAC verified;
+    // for deposits, ALWAYS verify independently via SasaPay status-query API before crediting!
+    if (entry.type === 'deposit') {
+      if (!sasaCfg.apiKey || !sasaCfg.secretKey) {
+        recordPaymentCallbackLog({
+          provider: 'sasapay',
+          reference: entry.reference,
+          sourceIp: remoteIp,
+          hmacValid: sigCheck.valid,
+          outcome: 'pending',
+          statusCode: 200,
+          amount: parsedCb.amount,
+          note: 'Callback received; awaiting SasaPay API credentials to verify.',
+        });
+        persistPaymentLedgerSync();
+        res.status(200).json({ ok: true, received: true, verifiedViaApi: false, status: 'pending' });
+        return;
+      }
+
+      const outcome = await verifyAndFinalizeSasaPayDeposit(entry, sasaCfg, `callback:${remoteIp}`);
       recordPaymentCallbackLog({
-        provider: 'sasapay', reference: entry.reference, sourceIp: remoteIp, hmacValid: false,
-        outcome: 'pending', statusCode: 200, note: 'Callback received; API credentials are not configured for independent verification.',
+        provider: 'sasapay',
+        reference: entry.reference,
+        sourceIp: remoteIp,
+        hmacValid: sigCheck.valid,
+        outcome:
+          outcome.verification.action === 'credit'
+            ? 'completed'
+            : outcome.verification.action === 'fail'
+            ? 'failed'
+            : outcome.verification.action === 'duplicate'
+            ? 'duplicate'
+            : 'pending',
+        statusCode: 200,
+        amount: outcome.verification.amount ?? parsedCb.amount,
+        note:
+          outcome.verification.action === 'credit'
+            ? `API verified (${outcome.verification.receiptNumber}).`
+            : `Callback received; API check: ${outcome.reason}`,
       });
-      res.json({ ok: true, received: true, status: 'pending' });
+      // Ensure continuous polling keeps checking if SasaPay hasn't finalized status-query yet
+      if (!outcome.finalized) {
+        schedulePendingPaymentPoll(entry);
+      }
+      res.status(200).json({
+        ok: true,
+        received: true,
+        verifiedViaApi: outcome.finalized,
+        status: entry.status,
+      });
       return;
     }
 
-    try {
-      const verified = await querySasaPayTransactionStatus(
-        sasaCfg,
-        entry.providerRef || entry.reference,
-        entry.merchantCode || sasaCfg.paybillCode || sasaCfg.tillCode || sasaCfg.merchantCode
-      );
-      if (verified.status === 'completed') {
-        const amountMatches =
-          verified.amount !== undefined &&
-          Number.isFinite(verified.amount) &&
-          Math.abs(verified.amount - entry.amount) < 0.01;
-        const receipt = String(verified.receiptNumber || '').trim();
-        if (!amountMatches || !receipt) {
-          recordPaymentCallbackLog({
-            provider: 'sasapay', reference: entry.reference, sourceIp: remoteIp, hmacValid: false,
-            outcome: 'pending', statusCode: 200, amount: verified.amount,
-            note: 'Status query indicated success but amount or transaction receipt was missing/mismatched; no wallet credit issued.',
-          });
-          res.json({ ok: true, received: true, status: 'pending', verified: false });
-          return;
-        }
-        entry.status = 'completed';
-        entry.receiptNumber = receipt;
-        entry.resultDesc = verified.resultDesc || 'SasaPay payment confirmed by server-to-server status query.';
-        entry.updatedAt = Date.now();
-        finalizePaymentLedgerEntry(entry);
-        recordPaymentCallbackLog({
-          provider: 'sasapay', reference: entry.reference, sourceIp: remoteIp, hmacValid: false,
-          outcome: 'completed', statusCode: 200, amount: verified.amount,
-          note: `Independently verified receipt ${receipt}; wallet ledger finalized.`,
-        });
-        res.json({ ok: true, received: true, status: 'completed', verified: true });
-        return;
-      }
-      if (verified.status === 'failed') {
-        entry.status = 'failed';
-        entry.resultDesc = verified.resultDesc || 'SasaPay transaction failed or was cancelled.';
-        entry.updatedAt = Date.now();
-        finalizePaymentLedgerEntry(entry);
-        recordPaymentCallbackLog({
-          provider: 'sasapay', reference: entry.reference, sourceIp: remoteIp, hmacValid: false,
-          outcome: 'failed', statusCode: 200, note: entry.resultDesc,
-        });
-        res.json({ ok: true, received: true, status: 'failed', verified: true });
-        return;
-      }
-    } catch {
-      // Provider callback is only a notification; transient query errors leave the payment pending.
-    }
+    // Withdrawal (B2C) callback
+    const allowedMerchantCodes = new Set(
+      [sasaCfg.merchantCode, sasaCfg.paybillCode, sasaCfg.tillCode]
+        .map((c) => String(c || '').trim())
+        .filter(Boolean)
+    );
+    const merchantOk =
+      !parsedCb.merchantCode ||
+      allowedMerchantCodes.size === 0 ||
+      allowedMerchantCodes.has(parsedCb.merchantCode);
+    const amountOk =
+      parsedCb.amount !== undefined &&
+      Number.isFinite(parsedCb.amount) &&
+      Math.abs(parsedCb.amount - entry.amount) < 0.01;
+    const completedSet = new Set(['success', 'successful', 'completed', 'paid', 'settled']);
+    const failedSet = new Set(['failed', 'fail', 'cancelled', 'canceled', 'expired', 'rejected', 'reversed']);
 
-    recordPaymentCallbackLog({
-      provider: 'sasapay', reference: entry.reference, sourceIp: remoteIp, hmacValid: false,
-      outcome: 'pending', statusCode: 200, note: 'Callback acknowledged; SasaPay status query has not confirmed a final result.',
-    });
-    res.json({ ok: true, received: true, status: 'pending' });
+    if ((parsedCb.resultCode === '0' || completedSet.has(parsedCb.statusText) || parsedCb.paidFlag === true) && merchantOk && amountOk && !failedSet.has(parsedCb.statusText)) {
+      entry.status = 'completed';
+      entry.receiptNumber = parsedCb.receiptNumber || entry.receiptNumber;
+      entry.resultDesc = parsedCb.resultDesc || 'SasaPay payout confirmed.';
+      recordPaymentCallbackLog({
+        provider: 'sasapay',
+        reference: entry.reference,
+        sourceIp: remoteIp,
+        hmacValid: sigCheck.valid,
+        outcome: 'completed',
+        statusCode: 200,
+        amount: parsedCb.amount,
+        note: `Payout confirmed (${entry.receiptNumber || entry.reference}).`,
+      });
+    } else if ((parsedCb.resultCode && parsedCb.resultCode !== '0') || failedSet.has(parsedCb.statusText) || parsedCb.paidFlag === false) {
+      entry.status = 'failed';
+      entry.resultDesc = parsedCb.resultDesc || 'SasaPay payout failed or was rejected.';
+      recordPaymentCallbackLog({
+        provider: 'sasapay',
+        reference: entry.reference,
+        sourceIp: remoteIp,
+        hmacValid: sigCheck.valid,
+        outcome: 'failed',
+        statusCode: 200,
+        amount: parsedCb.amount,
+        note: entry.resultDesc,
+      });
+    } else {
+      recordPaymentCallbackLog({
+        provider: 'sasapay',
+        reference: entry.reference,
+        sourceIp: remoteIp,
+        hmacValid: sigCheck.valid,
+        outcome: 'pending',
+        statusCode: 200,
+        note: `Non-final payout callback (code=${parsedCb.resultCode || 'none'}, status=${parsedCb.statusText || 'none'}).`,
+      });
+    }
+    entry.updatedAt = Date.now();
+    finalizePaymentLedgerEntry(entry);
+    if (entry.status === 'completed') {
+      recordFinancialAudit({
+        event: 'withdraw_completed',
+        reference: entry.reference,
+        uid: entry.uid,
+        channel: entry.channel,
+        networkCode: entry.networkCode,
+        amount: entry.amount,
+        fee: entry.fee,
+        currency: entry.currency || 'KES',
+        status: 'completed',
+        note: entry.resultDesc,
+      });
+    } else if (entry.status === 'failed') {
+      recordFinancialAudit({
+        event: 'withdraw_failed_reversed',
+        reference: entry.reference,
+        uid: entry.uid,
+        channel: entry.channel,
+        networkCode: entry.networkCode,
+        amount: entry.amount,
+        fee: entry.fee,
+        currency: entry.currency || 'KES',
+        status: 'failed',
+        note: entry.resultDesc,
+      });
+    }
+    res.status(200).json({ ok: true, received: true });
   };
   app.get('/api/sasapay/callback', (_req, res) => {
     res.json({ ok: true, endpoint: 'sasapay-callback', status: 'ready' });

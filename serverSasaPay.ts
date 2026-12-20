@@ -372,3 +372,598 @@ export function createSasaPaySettingsStore(dataDir: string) {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Strict SasaPay Callback, Status-Query & 7-Check Verification Helpers
+// ---------------------------------------------------------------------------
+
+export interface ParsedSasaPayCallback {
+  referenceCandidates: string[];
+  primaryReference: string;
+  merchantCode: string;
+  checkoutRequestId: string;
+  merchantTransactionRef: string;
+  receiptNumber: string;
+  amount: number | undefined;
+  currency: string;
+  resultCode: string;
+  resultDesc: string;
+  statusText: string;
+  paidFlag: boolean | undefined;
+  hasNestedData: boolean;
+  mergedFields: Record<string, unknown>;
+}
+
+export interface SasaPayStatusQueryParsed {
+  status: 'pending' | 'completed' | 'failed';
+  merchantCode: string;
+  referenceCandidates: string[];
+  receiptNumber: string;
+  amount: number | undefined;
+  currency: string;
+  resultCode: string;
+  resultDesc: string;
+  statusText: string;
+  paidFlag: boolean | undefined;
+}
+
+export interface SasaPayVerificationChecks {
+  providerConfirmed: boolean;
+  merchantMatches: boolean;
+  referenceMatches: boolean;
+  amountMatches: boolean;
+  currencyMatches: boolean;
+  receiptPresent: boolean;
+  notAlreadyCredited: boolean;
+}
+
+export interface SasaPayVerificationInput {
+  queryStatus: SasaPayStatusQueryParsed;
+  expectedReference: string;
+  expectedAliases?: string[];
+  expectedAmount: number;
+  expectedCurrency?: string;
+  expectedMerchantCodes: string[];
+  alreadyCredited: boolean;
+  receiptAlreadyUsed?: boolean;
+}
+
+export interface SasaPayVerificationResult {
+  action: 'credit' | 'fail' | 'pending' | 'duplicate';
+  checks: SasaPayVerificationChecks;
+  failedChecks: string[];
+  reason: string;
+  receiptNumber: string;
+  amount: number | undefined;
+  currency: string;
+  merchantCode: string;
+}
+
+export interface WebhookSignatureCheckResult {
+  configured: boolean;
+  headerPresent: boolean;
+  valid: boolean;
+  rejected: boolean;
+  reason: string;
+}
+
+const SASAPAY_COMPLETED_STATUSES = new Set([
+  'success',
+  'successful',
+  'completed',
+  'complete',
+  'paid',
+  'settled',
+  'succeeded',
+]);
+
+const SASAPAY_PENDING_STATUSES = new Set([
+  'pending',
+  'processing',
+  'initiated',
+  'queued',
+  'in_progress',
+  'in progress',
+  'awaiting_payment',
+  'awaiting payment',
+]);
+
+const SASAPAY_FAILED_STATUSES = new Set([
+  'failed',
+  'fail',
+  'cancelled',
+  'canceled',
+  'expired',
+  'rejected',
+  'reversed',
+  'timeout',
+  'timed_out',
+  'insufficient_funds',
+  'declined',
+  'error',
+]);
+
+function parseNumericAmount(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value === 'string') {
+    const cleaned = value.replace(/[,\sKESkshUSDusd]/gi, '').trim();
+    if (!cleaned) return undefined;
+    const n = Number(cleaned);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return undefined;
+}
+
+function parseOptionalPaidBoolean(value: unknown): boolean | undefined {
+  if (value === true) return true;
+  if (value === false) return false;
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    if (lower === 'true' || lower === '1' || lower === 'yes') return true;
+    if (lower === 'false' || lower === '0' || lower === 'no') return false;
+  }
+  return undefined;
+}
+
+function unwrapNestedPayload(rawInput: unknown): {
+  merged: Record<string, unknown>;
+  nested: Record<string, unknown>;
+  hasNestedData: boolean;
+} {
+  const root =
+    rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)
+      ? (rawInput as Record<string, unknown>)
+      : {};
+  const level1Raw = root.data ?? root.Data ?? root.result ?? root.Result;
+  const level1 =
+    level1Raw && typeof level1Raw === 'object' && !Array.isArray(level1Raw)
+      ? (level1Raw as Record<string, unknown>)
+      : {};
+  const level2Raw = level1.data ?? level1.Data;
+  const level2 =
+    level2Raw && typeof level2Raw === 'object' && !Array.isArray(level2Raw)
+      ? (level2Raw as Record<string, unknown>)
+      : {};
+
+  // Merge deepest first, then let non-empty outer fields override ONLY if non-empty
+  const merged: Record<string, unknown> = {};
+  const applyNonEmpty = (src: Record<string, unknown>) => {
+    for (const [k, v] of Object.entries(src)) {
+      if (k === 'data' || k === 'Data' || k === 'result' || k === 'Result') continue;
+      if (v !== undefined && v !== null && v !== '') {
+        merged[k] = v;
+      }
+    }
+  };
+  applyNonEmpty(level2);
+  applyNonEmpty(level1);
+  applyNonEmpty(root);
+
+  return {
+    merged,
+    nested: Object.keys(level2).length > 0 ? level2 : level1,
+    hasNestedData: Object.keys(level1).length > 0 || Object.keys(level2).length > 0,
+  };
+}
+
+function collectUniqueStrings(values: unknown[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const val of values) {
+    if (val === undefined || val === null) continue;
+    const s = String(val).trim();
+    if (s && !seen.has(s)) {
+      seen.add(s);
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+export function parseSasaPayCallbackPayload(rawInput: unknown): ParsedSasaPayCallback {
+  const { merged, nested, hasNestedData } = unwrapNestedPayload(rawInput);
+
+  const referenceCandidates = collectUniqueStrings([
+    merged.MerchantTransactionReference,
+    merged.MerchantReference,
+    merged.MerchantRequestID,
+    merged.CheckoutRequestID,
+    merged.CheckoutRequestId,
+    merged.CheckoutId,
+    merged.PaymentReference,
+    merged.AccountReference,
+    merged.AccountNumber,
+    merged.OriginatorConversationID,
+    merged.ConversationID,
+    merged.InvoiceNumber,
+    merged.BillRefNumber,
+    merged.TransactionReference,
+    nested.MerchantTransactionReference,
+    nested.MerchantReference,
+    nested.MerchantRequestID,
+    nested.CheckoutRequestID,
+    nested.CheckoutRequestId,
+    nested.CheckoutId,
+    nested.PaymentReference,
+    nested.AccountReference,
+    nested.AccountNumber,
+  ]);
+
+  const merchantCode = String(
+    merged.MerchantCode ?? merged.BusinessShortCode ?? merged.ShortCode ?? ''
+  ).trim();
+  const checkoutRequestId = String(
+    merged.CheckoutRequestID ?? merged.CheckoutRequestId ?? merged.CheckoutId ?? ''
+  ).trim();
+  const merchantTransactionRef = String(
+    merged.MerchantTransactionReference ??
+      merged.MerchantReference ??
+      merged.PaymentReference ??
+      merged.AccountReference ??
+      ''
+  ).trim();
+  const receiptNumber = String(
+    merged.MpesaReceiptNumber ??
+      merged.MPesaReceiptNumber ??
+      merged.TransactionCode ??
+      merged.SasaPayTransactionCode ??
+      merged.TransID ??
+      merged.ThirdPartyTransactionCode ??
+      merged.ThirdPartyTransID ??
+      ''
+  ).trim();
+  const amount = parseNumericAmount(
+    merged.AmountPaid ??
+      merged.PaidAmount ??
+      merged.TransAmount ??
+      merged.TransactionAmount ??
+      merged.RequestedAmount ??
+      merged.NetAmount ??
+      merged.Amount
+  );
+  const currency = String(merged.Currency ?? merged.currency ?? '').trim().toUpperCase();
+  const resultCode = String(
+    nested.ResultCode ??
+      merged.ResultCode ??
+      nested.ResponseCode ??
+      nested.responseCode ??
+      merged.ResponseCode ??
+      merged.responseCode ??
+      ''
+  ).trim();
+  const resultDesc = String(
+    nested.ResultDescription ??
+      nested.ResultDesc ??
+      merged.ResultDescription ??
+      merged.ResultDesc ??
+      nested.ResponseDescription ??
+      merged.ResponseDescription ??
+      nested.Message ??
+      merged.Message ??
+      merged.message ??
+      merged.detail ??
+      ''
+  ).trim();
+  const statusText = String(
+    nested.TransactionStatus ??
+      nested.Status ??
+      nested.status ??
+      merged.TransactionStatus ??
+      merged.Status ??
+      (typeof merged.status === 'string' ? merged.status : '') ??
+      ''
+  )
+    .trim()
+    .toLowerCase();
+  const paidFlag = parseOptionalPaidBoolean(nested.Paid ?? merged.Paid);
+
+  return {
+    referenceCandidates,
+    primaryReference: referenceCandidates[0] || '',
+    merchantCode,
+    checkoutRequestId,
+    merchantTransactionRef,
+    receiptNumber,
+    amount,
+    currency,
+    resultCode,
+    resultDesc,
+    statusText,
+    paidFlag,
+    hasNestedData,
+    mergedFields: merged,
+  };
+}
+
+export function extractSasaPayStatusResult(rawInput: unknown): SasaPayStatusQueryParsed {
+  const parsed = parseSasaPayCallbackPayload(rawInput);
+  const { merged, nested } = unwrapNestedPayload(rawInput);
+
+  // Only treat ResultCode as authoritative from nested data or when no nested data exists,
+  // avoiding SasaPay API wrapper ResponseCode="0" / status=true meaning "HTTP query succeeded".
+  const hasNestedPayload = Object.keys(nested).length > 0;
+  const authoritativeCode = String(
+    hasNestedPayload
+      ? nested.ResultCode ?? ''
+      : merged.ResultCode ?? ''
+  ).trim();
+  const responseCode = String(merged.ResponseCode ?? '').trim();
+
+  const effectiveStatusText = String(
+    nested.TransactionStatus ??
+      nested.Status ??
+      nested.status ??
+      merged.TransactionStatus ??
+      merged.Status ??
+      (typeof merged.status === 'string' ? merged.status : '')
+  )
+    .trim()
+    .toLowerCase();
+
+  const isReversedFlag = parseOptionalPaidBoolean(nested.IsReversed ?? merged.IsReversed);
+  const isPendingText =
+    SASAPAY_PENDING_STATUSES.has(effectiveStatusText) ||
+    /\b(pending|processing|awaiting|in[ _-]?progress|initiated|queued|waiting for)\b/i.test(
+      parsed.resultDesc
+    );
+  const hasExplicitFailureText =
+    /\b(fail(ed|ure)?|cancel(l?ed)?|expir(ed|y)|reject(ed)?|revers(ed|al)|declin(ed)?|insufficient|timeout|timed[ _-]?out|wrong pin|invalid pin|ds timeout|unable to lock|not exist|not found)\b/i.test(
+      parsed.resultDesc
+    );
+  let status: 'pending' | 'completed' | 'failed' = 'pending';
+
+  if (
+    isReversedFlag === true ||
+    SASAPAY_FAILED_STATUSES.has(effectiveStatusText) ||
+    (!isPendingText &&
+      authoritativeCode !== '' &&
+      authoritativeCode !== '0' &&
+      (hasExplicitFailureText || (effectiveStatusText !== '' && !SASAPAY_COMPLETED_STATUSES.has(effectiveStatusText)) || parsed.paidFlag !== false))
+  ) {
+    // Only mark failed on explicit reversal, failed status text, or non-zero terminal ResultCode
+    // that is NOT accompanied by a pending description. Paid:false alone means "not paid yet".
+    status = 'failed';
+  } else if (
+    !isPendingText &&
+    (SASAPAY_COMPLETED_STATUSES.has(effectiveStatusText) ||
+      parsed.paidFlag === true ||
+      (authoritativeCode === '0' && parsed.receiptNumber !== ''))
+  ) {
+    status = 'completed';
+  } else if (
+    !hasNestedPayload &&
+    effectiveStatusText === '' &&
+    !isPendingText &&
+    responseCode !== '' &&
+    responseCode !== '0' &&
+    hasExplicitFailureText
+  ) {
+    // Only mark failed on explicit terminal failure text; otherwise keep pending
+    status = 'failed';
+  }
+
+  return {
+    status,
+    merchantCode: parsed.merchantCode,
+    referenceCandidates: parsed.referenceCandidates,
+    receiptNumber: parsed.receiptNumber,
+    amount: parsed.amount,
+    currency: parsed.currency,
+    resultCode: authoritativeCode || responseCode,
+    resultDesc: isReversedFlag === true ? 'SasaPay transaction was reversed.' : parsed.resultDesc,
+    statusText: effectiveStatusText,
+    paidFlag: parsed.paidFlag,
+  };
+}
+
+export function evaluateSasaPayVerification(
+  input: SasaPayVerificationInput
+): SasaPayVerificationResult {
+  const qs = input.queryStatus;
+  const expectedCurrency = String(input.expectedCurrency || 'KES').trim().toUpperCase();
+  const normalizedExpectedMerchants = new Set(
+    input.expectedMerchantCodes.map((m) => String(m || '').trim()).filter(Boolean)
+  );
+  const expectedRefs = new Set(
+    [input.expectedReference, ...(input.expectedAliases || [])]
+      .map((r) => String(r || '').trim())
+      .filter(Boolean)
+  );
+
+  // Check 7: idempotency
+  const notAlreadyCredited = !input.alreadyCredited && !input.receiptAlreadyUsed;
+
+  const baseChecks: SasaPayVerificationChecks = {
+    providerConfirmed: qs.status === 'completed',
+    merchantMatches:
+      normalizedExpectedMerchants.size === 0 ||
+      (qs.merchantCode !== '' ? normalizedExpectedMerchants.has(qs.merchantCode) : true),
+    referenceMatches:
+      qs.referenceCandidates.length === 0 ||
+      qs.referenceCandidates.some((ref) => expectedRefs.has(ref)),
+    amountMatches:
+      qs.amount !== undefined &&
+      Number.isFinite(qs.amount) &&
+      Math.abs(qs.amount - input.expectedAmount) < 0.01,
+    currencyMatches:
+      qs.currency === '' ? true : qs.currency.toUpperCase() === expectedCurrency,
+    receiptPresent: Boolean(qs.receiptNumber && qs.receiptNumber.trim().length > 0),
+    notAlreadyCredited,
+  };
+
+  if (input.alreadyCredited) {
+    return {
+      action: 'duplicate',
+      checks: baseChecks,
+      failedChecks: ['notAlreadyCredited'],
+      reason: 'Transaction has already been credited.',
+      receiptNumber: qs.receiptNumber,
+      amount: qs.amount,
+      currency: qs.currency || expectedCurrency,
+      merchantCode: qs.merchantCode,
+    };
+  }
+
+  if (input.receiptAlreadyUsed) {
+    return {
+      action: 'duplicate',
+      checks: baseChecks,
+      failedChecks: ['notAlreadyCredited'],
+      reason: `Receipt ${qs.receiptNumber} was already applied to another deposit.`,
+      receiptNumber: qs.receiptNumber,
+      amount: qs.amount,
+      currency: qs.currency || expectedCurrency,
+      merchantCode: qs.merchantCode,
+    };
+  }
+
+  if (qs.status === 'failed') {
+    return {
+      action: 'fail',
+      checks: baseChecks,
+      failedChecks: ['providerConfirmed'],
+      reason: qs.resultDesc || 'SasaPay confirmed payment failure or cancellation.',
+      receiptNumber: qs.receiptNumber,
+      amount: qs.amount,
+      currency: qs.currency || expectedCurrency,
+      merchantCode: qs.merchantCode,
+    };
+  }
+
+  if (qs.status !== 'completed') {
+    return {
+      action: 'pending',
+      checks: baseChecks,
+      failedChecks: ['providerConfirmed'],
+      reason: qs.resultDesc || 'Payment is still awaiting confirmation from SasaPay.',
+      receiptNumber: qs.receiptNumber,
+      amount: qs.amount,
+      currency: qs.currency || expectedCurrency,
+      merchantCode: qs.merchantCode,
+    };
+  }
+
+  // Provider reports completed: enforce EVERY remaining strict verification check
+  const failedChecks: string[] = [];
+  if (!baseChecks.merchantMatches) failedChecks.push('merchantMatches');
+  if (!baseChecks.referenceMatches) failedChecks.push('referenceMatches');
+  if (!baseChecks.amountMatches) failedChecks.push('amountMatches');
+  if (!baseChecks.currencyMatches) failedChecks.push('currencyMatches');
+  if (!baseChecks.receiptPresent) failedChecks.push('receiptPresent');
+
+  if (failedChecks.length > 0) {
+    const reasons: string[] = [];
+    if (!baseChecks.merchantMatches) {
+      reasons.push(`Merchant code mismatch (received ${qs.merchantCode || 'empty'}).`);
+    }
+    if (!baseChecks.referenceMatches) {
+      reasons.push(
+        `Transaction reference mismatch (received ${qs.referenceCandidates.join(', ') || 'empty'}).`
+      );
+    }
+    if (!baseChecks.amountMatches) {
+      reasons.push(
+        `Amount mismatch (expected ${input.expectedAmount.toFixed(2)}, received ${
+          qs.amount !== undefined ? qs.amount.toFixed(2) : 'missing'
+        }).`
+      );
+    }
+    if (!baseChecks.currencyMatches) {
+      reasons.push(
+        `Currency mismatch (expected ${expectedCurrency}, received ${qs.currency || 'missing'}).`
+      );
+    }
+    if (!baseChecks.receiptPresent) {
+      reasons.push('Missing provider transaction/receipt reference.');
+    }
+
+    // Security rule: explicit mismatch on merchant/reference/amount/currency stays uncredited (pending review / failed).
+    // Missing receipt stays pending so a subsequent query can retrieve it; explicit mismatch fails verification.
+    const onlyMissingReceipt = failedChecks.length === 1 && failedChecks[0] === 'receiptPresent';
+    return {
+      action: onlyMissingReceipt ? 'pending' : 'fail',
+      checks: baseChecks,
+      failedChecks,
+      reason: reasons.join(' '),
+      receiptNumber: qs.receiptNumber,
+      amount: qs.amount,
+      currency: qs.currency || expectedCurrency,
+      merchantCode: qs.merchantCode,
+    };
+  }
+
+  return {
+    action: 'credit',
+    checks: baseChecks,
+    failedChecks: [],
+    reason: qs.resultDesc || `SasaPay payment verified (${qs.receiptNumber}).`,
+    receiptNumber: qs.receiptNumber,
+    amount: qs.amount,
+    currency: qs.currency || expectedCurrency,
+    merchantCode: qs.merchantCode,
+  };
+}
+
+function constantTimeHexEqual(a: string, b: string): boolean {
+  const cleanA = String(a || '').trim().toLowerCase();
+  const cleanB = String(b || '').trim().toLowerCase();
+  if (!cleanA || !cleanB || cleanA.length !== cleanB.length) return false;
+  if (!/^[0-9a-f]+$/.test(cleanA) || !/^[0-9a-f]+$/.test(cleanB)) return false;
+  return crypto.timingSafeEqual(Buffer.from(cleanA, 'hex'), Buffer.from(cleanB, 'hex'));
+}
+
+/**
+ * Verifies SasaPay webhook HMAC ONLY against an explicitly configured dedicated webhook secret.
+ * Never falls back to OAuth Client Secret.
+ * If no dedicated secret is configured or no signature header is sent, returns rejected=false so
+ * the caller proceeds to independent server-to-server status-query verification.
+ */
+export function verifySasaPayWebhookSignature(params: {
+  rawPayload: Buffer | string;
+  signatureHeader?: string;
+  dedicatedWebhookSecret?: string;
+}): WebhookSignatureCheckResult {
+  const secret = String(params.dedicatedWebhookSecret || '').trim();
+  const header = String(params.signatureHeader || '').trim();
+  if (!secret) {
+    return {
+      configured: false,
+      headerPresent: Boolean(header),
+      valid: false,
+      rejected: false,
+      reason: 'No dedicated webhook signing secret configured; relying on server-to-server verification.',
+    };
+  }
+  if (!header) {
+    return {
+      configured: true,
+      headerPresent: false,
+      valid: false,
+      rejected: false,
+      reason: 'Signature header omitted by caller; verifying independently via SasaPay API.',
+    };
+  }
+  const buf = Buffer.isBuffer(params.rawPayload)
+    ? params.rawPayload
+    : Buffer.from(params.rawPayload || '', 'utf8');
+  const sha512 = crypto.createHmac('sha512', secret).update(buf).digest('hex');
+  const sha256 = crypto.createHmac('sha256', secret).update(buf).digest('hex');
+  const valid = constantTimeHexEqual(header, sha512) || constantTimeHexEqual(header, sha256);
+  if (!valid) {
+    return {
+      configured: true,
+      headerPresent: true,
+      valid: false,
+      rejected: true,
+      reason: 'Invalid webhook HMAC signature against dedicated webhook signing secret.',
+    };
+  }
+  return {
+    configured: true,
+    headerPresent: true,
+    valid: true,
+    rejected: false,
+    reason: 'Webhook HMAC signature verified.',
+  };
+}
+

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeft,
@@ -171,6 +171,20 @@ export const WalletModal: React.FC<WalletModalProps> = ({
     authorizationUrl?: string;
   } | null>(null);
   const [processing, setProcessing] = useState(false);
+  const autoReturnTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isOpen && autoReturnTimerRef.current !== null) {
+      window.clearTimeout(autoReturnTimerRef.current);
+      autoReturnTimerRef.current = null;
+    }
+    return () => {
+      if (autoReturnTimerRef.current !== null) {
+        window.clearTimeout(autoReturnTimerRef.current);
+        autoReturnTimerRef.current = null;
+      }
+    };
+  }, [isOpen]);
 
   const selectedCountry = useMemo(
     () => getCountryOption(selectedCountryCode),
@@ -620,17 +634,28 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         return;
       }
       const isPending = res.status === 'pending' || Boolean(res.authorizationUrl);
+      const baseSuccessText =
+        res.message ||
+        (res.bonusAwarded && res.bonusAwarded > 0
+          ? `Payment successful! ${numericAmount.toLocaleString()} + ${res.bonusAwarded.toLocaleString()} Welcome Bonus credited.`
+          : `Payment successful! ${numericAmount.toLocaleString()} credited.`);
       setNotice({
         type: isPending ? 'pending' : 'ok',
-        text:
-          res.message ||
-          (isPending
-            ? 'Awaiting SasaPay confirmation. Your balance updates only after server verification.'
-            : res.bonusAwarded && res.bonusAwarded > 0
-            ? `Payment confirmed · ${numericAmount.toLocaleString()} + ${res.bonusAwarded.toLocaleString()} Welcome Bonus credited!`
-            : `Payment confirmed · ${numericAmount.toLocaleString()} credited.`),
+        text: isPending
+          ? res.message ||
+            'Awaiting SasaPay confirmation. Your balance updates only after server verification.'
+          : `${baseSuccessText} Returning to game dashboard...`,
         ...(res.authorizationUrl ? { authorizationUrl: res.authorizationUrl } : {}),
       });
+      if (!isPending) {
+        if (autoReturnTimerRef.current !== null) {
+          window.clearTimeout(autoReturnTimerRef.current);
+        }
+        autoReturnTimerRef.current = window.setTimeout(() => {
+          autoReturnTimerRef.current = null;
+          onClose();
+        }, 2200);
+      }
     } finally {
       setProcessing(false);
     }

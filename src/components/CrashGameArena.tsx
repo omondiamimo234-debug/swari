@@ -471,12 +471,6 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
             {/* Right Tall Vibrant Spribe Bet / Cash Out / Cancel CTA */}
             <button
               type="button"
-              disabled={
-                Boolean(snap.paused) &&
-                !canCashOut &&
-                !panel.queuedForNextRound &&
-                !(snap.phase === 'waiting' && isActiveThisRound)
-              }
               onClick={() => handlePlaceOrCashout(which)}
               className={`col-span-6 sm:col-span-7 rounded-2xl font-display font-extrabold flex flex-col items-center justify-center px-3 py-3 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                 canCashOut
@@ -562,49 +556,42 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     }
 
     return (
-      <div className="rounded-2xl p-4 flex flex-col gap-3 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27]">
+      <div
+        className="rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3 bg-gradient-to-b from-[#131A26] to-[#0D131D] border shadow-xl"
+        style={{ borderColor: `${game.accentColor}40` }}
+      >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Bet Panel {which}
-            </span>
-            {panel.cashedOutAt !== null && panel.lastWinAmount !== null && (
-              <span className="text-[11px] font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                Won KSh {panel.lastWinAmount.toLocaleString()} ({panel.cashedOutAt.toFixed(2)}×)
-              </span>
-            )}
+          <div className="inline-flex items-center rounded-full bg-[#090D14] p-0.5 border border-white/10">
+            {(['bet', 'auto'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setPanelTab((prev) => ({ ...prev, [which]: tab }))}
+                className={`px-4 py-1 rounded-full text-xs font-bold capitalize transition-colors cursor-pointer ${
+                  activeTab === tab
+                    ? 'text-slate-950 shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+                style={activeTab === tab ? { backgroundColor: game.accentColor } : undefined}
+              >
+                {tab === 'bet' ? 'Bet' : 'Auto'}
+              </button>
+            ))}
           </div>
-          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={panel.autoCashOut}
-              disabled={isLocked}
-              onChange={(e) => update((p) => ({ ...p, autoCashOut: e.target.checked }))}
-              className="accent-emerald-600 rounded"
-            />
-            <span>Auto Cash Out</span>
-            <input
-              type="number"
-              step="0.1"
-              min="1.1"
-              max="100"
-              disabled={isLocked || !panel.autoCashOut}
-              value={panel.autoTarget}
-              onChange={(e) =>
-                update((p) => ({
-                  ...p,
-                  autoTarget: Math.max(1.1, Number(e.target.value) || 1.1),
-                }))
-              }
-              className="w-16 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-xs tabular-nums text-right"
-            />
-            <span>×</span>
-          </label>
+          {panel.cashedOutAt !== null && panel.lastWinAmount !== null ? (
+            <span className="text-[11px] font-mono font-bold text-emerald-400 tabular-nums">
+              +KSh {panel.lastWinAmount.toLocaleString()} ({panel.cashedOutAt.toFixed(2)}×)
+            </span>
+          ) : (
+            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              Deck {which}
+            </span>
+          )}
         </div>
 
         <div className="grid grid-cols-12 gap-3 items-stretch">
-          <div className="col-span-7 flex flex-col gap-2">
-            <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 py-1.5 gap-1">
+          <div className="col-span-6 sm:col-span-5 flex flex-col justify-between gap-2">
+            <div className="flex items-center rounded-xl border border-white/15 bg-[#080C13] px-1.5 py-1 gap-1">
               <button
                 type="button"
                 disabled={isLocked}
@@ -615,11 +602,10 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                   }))
                 }
                 aria-label="Decrease stake"
-                className="w-7 h-7 rounded bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 font-bold text-sm text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer shrink-0"
+                className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/15 font-bold text-sm text-white disabled:opacity-40 cursor-pointer shrink-0"
               >
-                -
+                −
               </button>
-              <span className="text-[11px] text-slate-500 ml-1">KSh</span>
               <input
                 type="number"
                 min={game.minBet}
@@ -632,7 +618,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                     stake: Math.max(game.minBet, Number(e.target.value) || game.minBet),
                   }))
                 }
-                className="w-full bg-transparent text-sm font-mono font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none disabled:opacity-60 min-w-0 text-center"
+                className="w-full bg-transparent text-sm font-mono font-black tabular-nums text-white focus:outline-none disabled:opacity-60 min-w-0 text-center"
               />
               <button
                 type="button"
@@ -644,21 +630,25 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                   }))
                 }
                 aria-label="Increase stake"
-                className="w-7 h-7 rounded bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 font-bold text-sm text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer shrink-0"
+                className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/15 font-bold text-sm text-white disabled:opacity-40 cursor-pointer shrink-0"
               >
                 +
               </button>
             </div>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               {[50, 100, 500, 1000].map((amt) => (
                 <button
                   key={amt}
                   type="button"
                   disabled={isLocked}
                   onClick={() => update((p) => ({ ...p, stake: amt }))}
-                  className="py-1.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-mono tabular-nums text-slate-700 dark:text-slate-200 disabled:opacity-50 cursor-pointer"
+                  className={`py-1 rounded-lg text-[11px] font-mono font-bold tabular-nums border transition-colors disabled:opacity-45 cursor-pointer ${
+                    panel.stake === amt
+                      ? 'bg-white/15 border-white/30 text-white'
+                      : 'bg-[#090D14] border-white/5 hover:border-white/20 text-slate-300'
+                  }`}
                 >
-                  {amt}
+                  {amt.toLocaleString()}
                 </button>
               ))}
             </div>
@@ -666,45 +656,79 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
 
           <button
             type="button"
-            disabled={Boolean(snap.paused) && !canCashOut && !panel.queuedForNextRound && !(snap.phase === 'waiting' && isActiveThisRound)}
             onClick={() => handlePlaceOrCashout(which)}
-            className={`col-span-5 rounded-xl font-extrabold text-sm flex flex-col items-center justify-center px-3 py-2.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-inner ${
+            className={`col-span-6 sm:col-span-7 rounded-2xl font-display font-black text-sm flex flex-col items-center justify-center px-3 py-3 transition-all active:scale-[0.985] cursor-pointer shadow-lg ${
               canCashOut
-                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                ? 'bg-gradient-to-b from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-slate-950 border border-amber-200/70'
                 : panel.queuedForNextRound || (snap.phase === 'waiting' && isActiveThisRound)
-                ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                ? 'bg-gradient-to-b from-rose-500 to-rose-700 hover:from-rose-400 hover:to-rose-600 text-white border border-rose-300/40'
+                : 'bg-gradient-to-b from-emerald-500 to-emerald-700 hover:from-emerald-400 hover:to-emerald-600 text-white border border-emerald-300/40'
             }`}
           >
             {canCashOut ? (
               <>
-                <span className="text-xs font-bold">Cash Out</span>
-                <span className="font-mono text-sm font-extrabold tabular-nums">
+                <span className="text-xs font-bold uppercase tracking-wider">Cash Out</span>
+                <span className="font-mono text-lg font-black tabular-nums mt-0.5">
                   KSh {potentialPayout.toLocaleString()}
                 </span>
               </>
             ) : panel.queuedForNextRound ? (
               <>
-                <span>Cancel</span>
-                <span className="text-[11px] opacity-90">Waiting next round</span>
+                <span className="text-base font-black uppercase">Cancel</span>
+                <span className="text-[11px] opacity-90">Queued next flight</span>
               </>
             ) : snap.phase === 'waiting' && isActiveThisRound ? (
               <>
-                <span>Cancel</span>
-                <span className="text-[11px] opacity-85 font-mono tabular-nums">
-                  KSh {panel.stake}
+                <span className="text-base font-black uppercase">Cancel</span>
+                <span className="text-xs opacity-90 font-mono tabular-nums">
+                  KSh {panel.stake.toLocaleString()}
                 </span>
               </>
             ) : (
               <>
-                <span>Bet</span>
-                <span className="text-[11px] opacity-90 font-mono tabular-nums">
-                  {isNextRoundMode ? `Next Round · KSh ${panel.stake}` : `KSh ${panel.stake}`}
+                <span className="text-base font-black tracking-wide">BET</span>
+                <span className="text-xs opacity-95 font-mono font-bold tabular-nums mt-0.5">
+                  {isNextRoundMode
+                    ? `Next Round · KSh ${panel.stake.toLocaleString()}`
+                    : `KSh ${panel.stake.toLocaleString()}`}
                 </span>
               </>
             )}
           </button>
         </div>
+
+        {activeTab === 'auto' && (
+          <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-3 flex-wrap">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={panel.autoCashOut}
+                disabled={isLocked}
+                onChange={(e) => update((p) => ({ ...p, autoCashOut: e.target.checked }))}
+                className="w-4 h-4 accent-emerald-500 rounded cursor-pointer"
+              />
+              <span>Auto Cash Out</span>
+            </label>
+            <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#080C13] border border-white/15 px-3 py-1">
+              <input
+                type="number"
+                step="0.1"
+                min="1.1"
+                max="100"
+                disabled={isLocked || !panel.autoCashOut}
+                value={panel.autoTarget}
+                onChange={(e) =>
+                  update((p) => ({
+                    ...p,
+                    autoTarget: Math.max(1.1, Number(e.target.value) || 1.1),
+                  }))
+                }
+                className="w-14 bg-transparent font-mono text-xs font-bold tabular-nums text-white text-right focus:outline-none disabled:opacity-45"
+              />
+              <span className="text-xs font-bold text-slate-400">×</span>
+            </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -824,29 +848,17 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
           </div>
         </div>
 
-        {/* Synchronized Recent Multipliers (Authentic Spribe history strip) */}
-        <div
-          className={`flex items-center gap-2 overflow-x-auto no-scrollbar pt-2.5 border-t ${
-            game.id === 'aviator'
-              ? 'border-slate-200 dark:border-slate-800 bg-[#111215] -mx-3.5 sm:-mx-4 -mb-3.5 sm:-mb-4 px-3.5 sm:px-4 py-2.5 rounded-b-xl'
-              : 'border-slate-100 dark:border-slate-800'
-          }`}
-        >
+        {/* Synchronized Recent Multipliers (Sleek dark studio history strip for all crash games) */}
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-2.5 border-t border-slate-200 dark:border-slate-800 bg-[#0E121B] -mx-3.5 sm:-mx-4 -mb-3.5 sm:-mb-4 px-3.5 sm:px-4 py-2.5 rounded-b-xl">
           {snap.history.map((val, idx) => (
             <span
               key={`${snap.roundIndex}-${idx}-${val}`}
               className={`font-mono text-xs font-bold tabular-nums shrink-0 ${
-                game.id === 'aviator'
-                  ? val >= 10
-                    ? 'text-[#F472B6]'
-                    : val >= 2
-                    ? 'text-[#B48EFF]'
-                    : 'text-[#34B4FF]'
-                  : val >= 10
-                  ? 'text-[#C017B4] dark:text-[#F472B6]'
+                val >= 10
+                  ? 'text-[#F472B6]'
                   : val >= 2
-                  ? 'text-[#7E22CE] dark:text-[#B48EFF]'
-                  : 'text-[#0284C7] dark:text-[#34B4FF]'
+                  ? 'text-[#B48EFF]'
+                  : 'text-[#34B4FF]'
               }`}
             >
               {val.toFixed(2)}×
@@ -858,11 +870,6 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
       {/* Main Arena + Dual Bet Panels */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         <div className="xl:col-span-8 flex flex-col gap-4">
-          {snap.paused && (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs font-bold text-amber-700 dark:text-amber-300">
-              {game.title} is temporarily paused by Admin. New bets are disabled until resumed.
-            </div>
-          )}
           <CrashVisualStage
             game={game}
             customImageUrl={customImageUrl}

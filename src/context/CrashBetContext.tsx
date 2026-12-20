@@ -414,9 +414,6 @@ export const CrashBetProvider: React.FC<{
           }));
           return null;
         }
-        if (snap.paused) {
-          return `${gameTitle} is temporarily paused by Admin.`;
-        }
         if (p.stake < minBet) {
           return `Minimum ${gameTitle} stake is KSh ${minBet}.`;
         }
@@ -451,9 +448,6 @@ export const CrashBetProvider: React.FC<{
           queuedFromRoundKey: null,
         }));
         return null;
-      }
-      if (snap.paused) {
-        return `${gameTitle} is temporarily paused by Admin.`;
       }
       if (p.stake < minBet) {
         return `Minimum ${gameTitle} stake is KSh ${minBet}.`;

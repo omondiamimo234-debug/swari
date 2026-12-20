@@ -3,8 +3,6 @@
 
 import {
   fetchPublicCrashState,
-  getCachedPublicCasinoConfig,
-  isGamePausedInConfig,
   ServerPublicCrashState,
   verifyCrashedRoundServer,
 } from './casinoControlClient';
@@ -26,8 +24,8 @@ export interface CrashRoundSnapshot {
   source?: 'server' | 'fallback';
 }
 
-const WAIT_MS = 2500;
-const CRASH_HOLD_MS = 2400;
+const WAIT_MS = 2200;
+const CRASH_HOLD_MS = 1800;
 const GROWTH_RATE = 0.14;
 const DAY_MS = 86_400_000;
 
@@ -246,12 +244,12 @@ function getGameShift(gameId: string): number {
 export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs()): CrashRoundSnapshot {
   const cached = serverCrashCache.get(gameId);
   const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const publicPaused = isGamePausedInConfig(getCachedPublicCasinoConfig(), gameId);
 
   if (cached && nowPerf - cached.receivedPerfMs < 15000) {
     const st = cached.state;
     const dtSec = Math.max(0, (nowPerf - cached.receivedPerfMs) / 1000);
-    const paused = Boolean(st.paused || publicPaused);
+    // Crash flights stay continuously live without pause interruptions
+    const paused = false;
 
     if (st.phase === 'waiting') {
       const waitProgress = Math.min(0.99, st.waitProgress + dtSec / (WAIT_MS / 1000));
@@ -279,46 +277,34 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
     }
 
     if (st.phase === 'flying') {
-      // STRICT MONOTONIC + ANTI-OVERSHOOT ENGINE:
-      // 1) Never extrapolate past the server's latest confirmed flying tip (prevents fake overshoot before crash).
-      // 2) Never allow displayedElapsedSec or displayedMultiplier to decrease within the same roundKey.
-      // 3) Advance smoothly every animation frame so digits climb cleanly: 1.00x -> 1.01x -> ... -> 1.23x.
+      // CONTINUOUS 60FPS MONOTONIC FLIGHT ENGINE (ZERO MID-FLIGHT PAUSES):
+      // Smoothly advances local flight time between HTTP polls (bounded lookahead <= 0.24s)
+      // while strictly guaranteeing elapsedFlightSec & multiplier NEVER go backwards.
       const prevVis = visualDisplayMap.get(gameId);
       const sameRound = Boolean(prevVis && prevVis.roundKey === st.roundKey);
-      const safeMaxElapsed = Math.max(
+      const liveEstimatedElapsed = Math.max(0, st.elapsedFlightSec) + Math.min(dtSec, 0.24);
+      const safeTargetElapsed = Math.max(
         sameRound ? prevVis!.displayedElapsedSec : 0,
-        Math.max(0, st.elapsedFlightSec)
-      );
-      const safeMaxMult = Math.max(
-        sameRound ? prevVis!.displayedMultiplier : 1.0,
-        Number(
-          Math.min(
-            Math.max(1.0, st.multiplier),
-            Math.pow(Math.E, GROWTH_RATE * safeMaxElapsed)
-          ).toFixed(2)
-        )
+        liveEstimatedElapsed
       );
 
       let nextElapsed: number;
       if (sameRound && prevVis) {
         const frameDtSec = Math.min(0.05, Math.max(0, (nowPerf - prevVis.lastPerfMs) / 1000));
-        const lag = safeMaxElapsed - prevVis.displayedElapsedSec;
-        // Glide smoothly toward confirmed server tip at steady velocity (never jerky, never backwards)
-        const rate = lag > 0.35 ? 1.45 : lag > 0.14 ? 1.18 : 1.0;
+        const lag = safeTargetElapsed - prevVis.displayedElapsedSec;
+        const rate = lag > 0.35 ? 1.38 : lag > 0.14 ? 1.15 : 1.0;
         nextElapsed = Math.max(
           prevVis.displayedElapsedSec,
-          Math.min(safeMaxElapsed, prevVis.displayedElapsedSec + frameDtSec * rate)
+          Math.min(safeTargetElapsed, prevVis.displayedElapsedSec + frameDtSec * rate)
         );
       } else {
-        // First frame observed mid-flight: anchor smoothly near confirmed tip
-        nextElapsed = Math.max(0, safeMaxElapsed - 0.05);
+        nextElapsed = Math.max(0, st.elapsedFlightSec);
       }
 
       const rawMult = Math.floor(Math.pow(Math.E, GROWTH_RATE * nextElapsed) * 100) / 100;
-      const clampedMult = Math.max(1.0, Math.min(safeMaxMult, rawMult));
       const finalMult = sameRound && prevVis
-        ? Math.max(prevVis.displayedMultiplier, clampedMult)
-        : clampedMult;
+        ? Math.max(prevVis.displayedMultiplier, Math.max(1.0, rawMult))
+        : Math.max(1.0, rawMult);
 
       visualDisplayMap.set(gameId, {
         roundKey: st.roundKey,
@@ -486,7 +472,7 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
     crashPoint: phase === 'crashed' ? matched.crashPoint : null,
     history,
     elapsedFlightSec,
-    paused: publicPaused,
+    paused: false,
     source: 'fallback',
   };
 }

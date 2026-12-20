@@ -67,8 +67,8 @@ export interface CasinoControlStateFile {
   updatedAtIso: string;
 }
 
-const WAIT_MS = 2500;
-const CRASH_HOLD_MS = 2400;
+const WAIT_MS = 2200;
+const CRASH_HOLD_MS = 1800;
 const GROWTH_RATE = 0.14;
 const DAY_MS = 86_400_000;
 

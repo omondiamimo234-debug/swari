@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Gift, Play, Timer, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { Gift, Play, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { CasinoGame } from '../../types/sportsbook';
 import { casinoAudio, isCasinoMuted, setCasinoMuted } from '../../utils/casinoAudio';
 import { requestCasinoOutcome } from '../../utils/casinoControlClient';
 import { readActiveGameState, writeActiveGameState } from '../../utils/walletPersistence';
+import { VirtualStadium3D } from './three/VirtualStadium3D';
 
 interface PersistedPickBoxState {
   mode?: 'pickabox' | 'match';
@@ -31,11 +32,46 @@ interface VirtualMatchArenaProps {
 }
 
 const MATCHUPS = [
-  { home: 'Nairobi City V', away: 'Mombasa Stars V', o1: 2.1, ox: 3.1, o2: 2.9 },
-  { home: 'Kisumu Lakers V', away: 'Eldoret Eagles V', o1: 2.2, ox: 3.05, o2: 2.8 },
-  { home: 'Gor Warriors V', away: 'Leopards Utd V', o1: 2.05, ox: 3.1, o2: 2.95 },
-  { home: 'Harambee Stars V', away: 'Atlas Lions V', o1: 2.25, ox: 3.0, o2: 2.75 },
+  {
+    home: 'Nairobi City V',
+    away: 'Mombasa Stars V',
+    homeColor: '#10b981',
+    awayColor: '#e11d48',
+    o1: 2.1,
+    ox: 3.1,
+    o2: 2.9,
+  },
+  {
+    home: 'Kisumu Lakers V',
+    away: 'Eldoret Eagles V',
+    homeColor: '#2563eb',
+    awayColor: '#f59e0b',
+    o1: 2.2,
+    ox: 3.05,
+    o2: 2.8,
+  },
+  {
+    home: 'Gor Warriors V',
+    away: 'Leopards Utd V',
+    homeColor: '#16a34a',
+    awayColor: '#2563eb',
+    o1: 2.05,
+    ox: 3.1,
+    o2: 2.95,
+  },
+  {
+    home: 'Harambee Stars V',
+    away: 'Atlas Lions V',
+    homeColor: '#dc2626',
+    awayColor: '#059669',
+    o1: 2.25,
+    ox: 3.0,
+    o2: 2.75,
+  },
 ];
+
+const MATCH_HOME_PLAYERS = ['M. Olunga #9', 'V. Wanyama #12', 'B. Omala #11', 'J. Okumu #5'];
+const MATCH_AWAY_PLAYERS = ['M. Kagere #14', 'A. Mwendwa #10', 'H. Juma #8', 'S. Abuya #6'];
 
 export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
   game,
@@ -83,7 +119,8 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
   const [minute, setMinute] = useState(0);
   const [score, setScore] = useState({ home: 0, away: 0 });
   const [ballPos, setBallPos] = useState({ x: 50, y: 50 });
-  const [commentary, setCommentary] = useState('Teams lined up at center circle');
+  const [activePlayer, setActivePlayer] = useState('M. Olunga #9');
+  const [commentary, setCommentary] = useState('Players warming up in 3D stadium — Kickoff when ready');
 
   const timerRef = useRef<number | null>(null);
   const actionLockRef = useRef(false);
@@ -370,27 +407,34 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
       const y = 20 + Math.round(Math.random() * 60);
       const event = goalEvents.find((ev) => ev.min === min);
 
+      const homeActor = MATCH_HOME_PLAYERS[Math.floor(Math.random() * MATCH_HOME_PLAYERS.length)];
+      const awayActor = MATCH_AWAY_PLAYERS[Math.floor(Math.random() * MATCH_AWAY_PLAYERS.length)];
+
       if (event) {
         if (event.team === 'home') {
           hGoals += 1;
-          setBallPos({ x: 92, y: 50 });
-          setCommentary(`GOAL! ${fixture.home} fires into the bottom corner (${min}')`);
+          setBallPos({ x: 94, y: 50 });
+          setActivePlayer(homeActor);
+          setCommentary(`GOAL! ${homeActor} fires ${fixture.home} ahead into the bottom corner (${min}')`);
           casinoAudio.gemSafe(3);
         } else {
           aGoals += 1;
-          setBallPos({ x: 8, y: 50 });
-          setCommentary(`GOAL! ${fixture.away} strikes on the break (${min}')`);
+          setBallPos({ x: 6, y: 50 });
+          setActivePlayer(awayActor);
+          setCommentary(`GOAL! ${awayActor} finishes on the break for ${fixture.away} (${min}')`);
           casinoAudio.gemSafe(3);
         }
         setScore({ home: hGoals, away: aGoals });
       } else {
         setBallPos({ x, y });
+        const actor = x >= 50 ? homeActor : awayActor;
+        setActivePlayer(actor);
         setCommentary(
           x > 58
-            ? `${fixture.home} pressing inside the box...`
+            ? `${actor} drives ${fixture.home} into the penalty area...`
             : x < 42
-            ? `${fixture.away} counter-attacking down the wing`
-            : 'Midfield battle for possession'
+            ? `${actor} leads a rapid ${fixture.away} wing counter`
+            : `${actor} sprays a sharp pass across midfield`
         );
       }
 
@@ -436,7 +480,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
         }
         setFixtureIdx((i) => (i + 1) % MATCHUPS.length);
       }
-    }, 260);
+    }, 420);
   };
 
   const toggleMute = () => {
@@ -562,70 +606,23 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
         </div>
       ) : (
         <div className="flex flex-col gap-5">
-          {/* Animated 2D Pitch + Scoreboard */}
-          <div className="rounded-xl bg-[#071A12] border border-emerald-500/30 p-4 flex flex-col gap-4">
-            <div className="flex items-center justify-between text-xs text-emerald-200">
-              <span className="font-bold">{currentFixture.home}</span>
-              <span className="font-mono text-xl font-black text-white tabular-nums px-3 py-1 rounded bg-black/50">
-                {score.home} - {score.away}
-              </span>
-              <span className="font-bold">{currentFixture.away}</span>
-            </div>
-
-            {/* 3D Broadcast-Tilted Stadium Pitch */}
-            <div className="relative h-52 sm:h-56 rounded-xl border border-emerald-500/40 bg-gradient-to-b from-[#040E0A] via-[#062317] to-[#04130D] overflow-hidden shadow-[inset_0_0_40px_rgba(0,0,0,0.8)]">
-              {/* Animated Stadium Floodlight Cones */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -top-6 left-[12%] w-28 h-48 bg-gradient-to-b from-emerald-100/25 via-emerald-300/5 to-transparent blur-md animate-floodlight-sweep"
-              />
-              <div
-                aria-hidden="true"
-                style={{ animationDelay: '-3s' }}
-                className="pointer-events-none absolute -top-6 right-[12%] w-28 h-48 bg-gradient-to-b from-amber-100/25 via-emerald-200/5 to-transparent blur-md animate-floodlight-sweep"
-              />
-
-              {/* 3D Perspective Grass Turf */}
-              <div
-                style={{
-                  transform: 'perspective(760px) rotateX(22deg) scale(0.96)',
-                  transformOrigin: 'center 62%',
-                }}
-                className="relative w-full h-[84%] mt-1"
-              >
-                <div
-                  className="absolute inset-0 rounded-md overflow-hidden border border-emerald-400/50 shadow-[0_14px_28px_rgba(0,0,0,0.75)]"
-                  style={{
-                    backgroundImage:
-                      'repeating-linear-gradient(90deg, rgba(16,185,129,0.22) 0 10%, rgba(6,78,59,0.34) 10% 20%)',
-                  }}
-                >
-                  <svg viewBox="0 0 200 100" preserveAspectRatio="none" className="relative w-full h-full">
-                    <rect x="4" y="4" width="192" height="92" fill="none" stroke="rgba(236,253,245,0.7)" strokeWidth="1.2" />
-                    <line x1="100" y1="4" x2="100" y2="96" stroke="rgba(236,253,245,0.7)" strokeWidth="1.2" />
-                    <circle cx="100" cy="50" r="16" fill="none" stroke="rgba(236,253,245,0.7)" strokeWidth="1.2" />
-                    <circle cx="100" cy="50" r="1.8" fill="#ECFDF5" />
-                    <rect x="4" y="26" width="24" height="48" fill="none" stroke="rgba(236,253,245,0.7)" strokeWidth="1.2" />
-                    <rect x="172" y="26" width="24" height="48" fill="none" stroke="rgba(236,253,245,0.7)" strokeWidth="1.2" />
-                  </svg>
-                  {/* Ball ground shadow + glowing 3D soccer ball */}
-                  <div
-                    style={{ left: `${ballPos.x}%`, top: `${ballPos.y}%` }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 transition-all duration-200"
-                  >
-                    <div className="absolute -inset-2 rounded-full bg-emerald-300/35 blur-sm" />
-                    <div className="relative w-4 h-4 rounded-full bg-gradient-to-br from-white via-slate-100 to-slate-400 border border-slate-900 shadow-[0_6px_10px_rgba(0,0,0,0.8)]" />
-                  </div>
-                </div>
-              </div>
-
-              <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between text-[11px] font-mono text-emerald-200 bg-black/75 border border-emerald-500/25 px-2.5 py-1 rounded">
-                <span className="truncate">{commentary}</span>
-                <span className="inline-flex items-center gap-1 shrink-0 ml-2 text-amber-300 font-bold">
-                  <Timer className="w-3 h-3" /> {minute}&apos;
-                </span>
-              </div>
-            </div>
+          {/* Real 3D Broadcast Stadium with 15 Articulated Human Players */}
+          <div className="rounded-xl bg-[#071A12] border border-emerald-500/30 p-3 sm:p-4 flex flex-col gap-4">
+            <VirtualStadium3D
+              ballX={ballPos.x}
+              ballY={ballPos.y}
+              homeTeam={currentFixture.home}
+              awayTeam={currentFixture.away}
+              homeScore={score.home}
+              awayScore={score.away}
+              homeColor={currentFixture.homeColor}
+              awayColor={currentFixture.awayColor}
+              minute={minute}
+              isPlaying={matchRunning}
+              eventText={commentary}
+              activePlayer={activePlayer}
+              heightClass="h-64 sm:h-72 lg:h-80"
+            />
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {(

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Play, Timer, Trophy } from 'lucide-react';
 import { BetSelection, MatchItem, OddsOption } from '../types/sportsbook';
 import { TeamCrest } from './TeamCrest';
+import { VirtualStadium3D } from './games/three/VirtualStadium3D';
 
 interface VirtualsViewProps {
   selections: BetSelection[];
@@ -11,10 +12,37 @@ interface VirtualsViewProps {
 }
 
 const VIRTUAL_LEAGUES = [
-  { id: 'kiron-league', label: 'Kiron Virtual League', provider: 'Kiron' },
-  { id: 'world-cup', label: 'Virtual World Cup', provider: 'Kiron' },
-  { id: 'pascal-turbo', label: 'Turbo League', provider: 'Pascal' },
+  {
+    id: 'kiron-league',
+    label: 'Kiron Virtual League',
+    provider: 'Kiron',
+    homeTeam: 'Nairobi City V',
+    awayTeam: 'Mombasa Stars V',
+    homeColor: '#10b981',
+    awayColor: '#e11d48',
+  },
+  {
+    id: 'world-cup',
+    label: 'Virtual World Cup',
+    provider: 'Kiron',
+    homeTeam: 'Kenya Stars V',
+    awayTeam: 'Morocco Atlas V',
+    homeColor: '#16a34a',
+    awayColor: '#dc2626',
+  },
+  {
+    id: 'pascal-turbo',
+    label: 'Turbo League',
+    provider: 'Pascal',
+    homeTeam: 'Kisumu Lakers V',
+    awayTeam: 'Eldoret Eagles V',
+    homeColor: '#2563eb',
+    awayColor: '#f59e0b',
+  },
 ];
+
+const HOME_PLAYERS = ['M. Olunga #9', 'V. Wanyama #12', 'B. Omala #11', 'J. Okumu #5', 'E. Omondi #7'];
+const AWAY_PLAYERS = ['M. Kagere #14', 'A. Mwendwa #10', 'H. Juma #8', 'S. Abuya #6', 'D. Ochieng #4'];
 
 const VIRTUAL_FIXTURES: MatchItem[] = [
   {
@@ -156,11 +184,17 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
   heroBgType,
 }) => {
   const [leagueId, setLeagueId] = useState(VIRTUAL_LEAGUES[0].id);
+  const activeLeague = VIRTUAL_LEAGUES.find((l) => l.id === leagueId) || VIRTUAL_LEAGUES[0];
   const [matchMinute, setMatchMinute] = useState(34);
   const [score, setScore] = useState({ home: 1, away: 0 });
-  const [ball, setBall] = useState({ x: 64, y: 46, eventText: 'Nairobi City V building down the right flank' });
+  const [ball, setBall] = useState({
+    x: 64,
+    y: 46,
+    player: 'M. Olunga #9',
+    eventText: 'M. Olunga #9 drives down the right flank past the full-back',
+  });
 
-  // Real-time animated virtual pitch loop
+  // Real-time animated 3D virtual match loop with named player commentary
   useEffect(() => {
     const timer = window.setInterval(() => {
       setMatchMinute((prev) => {
@@ -173,28 +207,52 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
 
       const x = 14 + Math.round(Math.random() * 72);
       const y = 18 + Math.round(Math.random() * 64);
-      const isGoal = x > 82 || x < 18;
-      if (isGoal && Math.random() > 0.72) {
-        if (x > 82) {
+      const homeActor = HOME_PLAYERS[Math.floor(Math.random() * HOME_PLAYERS.length)];
+      const awayActor = AWAY_PLAYERS[Math.floor(Math.random() * AWAY_PLAYERS.length)];
+      const isGoal = x > 80 || x < 20;
+
+      if (isGoal && Math.random() > 0.7) {
+        if (x > 80) {
           setScore((s) => ({ ...s, home: s.home + 1 }));
-          setBall({ x: 92, y: 50, eventText: 'GOAL! Nairobi City V strikes into the bottom corner!' });
+          setBall({
+            x: 94,
+            y: 48,
+            player: homeActor,
+            eventText: `GOAL! ${homeActor} rifles a clinical finish into the bottom corner!`,
+          });
         } else {
           setScore((s) => ({ ...s, away: s.away + 1 }));
-          setBall({ x: 8, y: 50, eventText: 'GOAL! Mombasa Stars V finishes on the counter!' });
+          setBall({
+            x: 6,
+            y: 52,
+            player: awayActor,
+            eventText: `GOAL! ${awayActor} curls it past the diving goalkeeper on the break!`,
+          });
         }
-      } else {
+      } else if (x > 62) {
         setBall({
           x,
           y,
-          eventText:
-            x > 60
-              ? 'High press in the attacking third'
-              : x < 40
-              ? 'Counter-attacking transition'
-              : 'Crisp midfield passing sequence',
+          player: homeActor,
+          eventText: `${homeActor} threads a through-ball into the 18-yard box`,
+        });
+      } else if (x < 38) {
+        setBall({
+          x,
+          y,
+          player: awayActor,
+          eventText: `${awayActor} bursts forward on a rapid counter-attack`,
+        });
+      } else {
+        const actor = Math.random() > 0.5 ? homeActor : awayActor;
+        setBall({
+          x,
+          y,
+          player: actor,
+          eventText: `${actor} switches play across midfield with a crisp lofted pass`,
         });
       }
-    }, 1100);
+    }, 1250);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -267,85 +325,66 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
           </div>
         </div>
 
-        {/* Live Animated 2D Pitch Simulation */}
-        <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+        {/* Live 3D Broadcast Stadium Simulation with Real Animated Players */}
+        <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
           <div className="lg:col-span-4 flex flex-col gap-3">
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span className="inline-flex items-center gap-1.5 text-rose-400 font-mono font-semibold">
                 <Play className="w-3.5 h-3.5 fill-current" />
-                LIVE · {matchMinute}&apos;
+                LIVE 3D · {matchMinute}&apos;
               </span>
               <span className="inline-flex items-center gap-1 font-mono tabular-nums">
                 <Timer className="w-3.5 h-3.5" />
-                Matchday 14
+                {activeLeague.label}
               </span>
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <TeamCrest name="Nairobi City V" size="md" />
-                <span className="text-sm font-bold text-white truncate">Nairobi City V</span>
+                <TeamCrest name={activeLeague.homeTeam} size="md" />
+                <span className="text-sm font-bold text-white truncate">
+                  {activeLeague.homeTeam}
+                </span>
               </div>
               <div className="px-3 py-1 rounded-lg bg-[#0B111B] border border-slate-700 font-mono text-lg font-extrabold text-emerald-400 tabular-nums shrink-0">
                 {score.home} - {score.away}
               </div>
               <div className="flex items-center gap-2 min-w-0 justify-end">
                 <span className="text-sm font-bold text-white truncate text-right">
-                  Mombasa Stars V
+                  {activeLeague.awayTeam}
                 </span>
-                <TeamCrest name="Mombasa Stars V" size="md" />
+                <TeamCrest name={activeLeague.awayTeam} size="md" />
               </div>
             </div>
 
-            <div className="text-xs text-emerald-300 font-medium">{ball.eventText}</div>
+            <div className="rounded-lg border border-slate-800 bg-[#0D1524] px-3 py-2.5 flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                <span>ON THE BALL</span>
+                <span className="text-emerald-400 font-bold">{ball.player}</span>
+              </div>
+              <div className="text-xs text-emerald-200 font-medium leading-snug">
+                {ball.eventText}
+              </div>
+            </div>
           </div>
 
-          {/* 2D Animated Pitch */}
-          <div className="lg:col-span-8 relative h-48 rounded-xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950 via-emerald-900/90 to-emerald-950 overflow-hidden">
-            <svg
-              viewBox="0 0 200 100"
-              preserveAspectRatio="none"
-              className="absolute inset-0 w-full h-full opacity-50"
-            >
-              <rect x="4" y="4" width="192" height="92" fill="none" stroke="#6EE7B7" strokeWidth="1" />
-              <line x1="100" y1="4" x2="100" y2="96" stroke="#6EE7B7" strokeWidth="1" />
-              <circle cx="100" cy="50" r="16" fill="none" stroke="#6EE7B7" strokeWidth="1" />
-              <rect x="4" y="25" width="24" height="50" fill="none" stroke="#6EE7B7" strokeWidth="1" />
-              <rect x="172" y="25" width="24" height="50" fill="none" stroke="#6EE7B7" strokeWidth="1" />
-            </svg>
-
-            {/* Moving team dots */}
-            {[
-              { x: Math.max(15, ball.x - 12), y: Math.max(20, ball.y - 10), color: 'bg-emerald-400' },
-              { x: Math.max(20, ball.x - 18), y: Math.min(80, ball.y + 14), color: 'bg-emerald-400' },
-              { x: Math.min(85, ball.x + 11), y: Math.max(22, ball.y - 8), color: 'bg-amber-400' },
-              { x: Math.min(82, ball.x + 16), y: Math.min(82, ball.y + 12), color: 'bg-amber-400' },
-            ].map((p, idx) => (
-              <span
-                key={idx}
-                style={{
-                  left: `${p.x}%`,
-                  top: `${p.y}%`,
-                  transform: 'translate(-50%, -50%)',
-                  transition: 'left 900ms ease-out, top 900ms ease-out',
-                }}
-                className={`absolute w-2.5 h-2.5 rounded-full ${p.color} border border-slate-950`}
-              />
-            ))}
-
-            {/* Animated Football */}
-            <div
-              style={{
-                left: `${ball.x}%`,
-                top: `${ball.y}%`,
-                transform: 'translate(-50%, -50%)',
-                transition: 'left 850ms cubic-bezier(0.16, 1, 0.3, 1), top 850ms cubic-bezier(0.16, 1, 0.3, 1)',
-              }}
-              className="absolute z-10"
-            >
-              <span className="absolute -inset-2.5 rounded-full bg-white/30 animate-ping" />
-              <span className="relative block w-3.5 h-3.5 rounded-full bg-white border-2 border-slate-950" />
-            </div>
+          {/* Real 3D Broadcast Stadium with 15 Articulated Human Players & Cheering Crowd */}
+          <div className="lg:col-span-8">
+            <VirtualStadium3D
+              ballX={ball.x}
+              ballY={ball.y}
+              homeTeam={activeLeague.homeTeam}
+              awayTeam={activeLeague.awayTeam}
+              homeScore={score.home}
+              awayScore={score.away}
+              homeColor={activeLeague.homeColor}
+              awayColor={activeLeague.awayColor}
+              minute={matchMinute}
+              isPlaying={true}
+              eventText={ball.eventText}
+              activePlayer={ball.player}
+              heightClass="h-64 sm:h-72 lg:h-80"
+            />
           </div>
         </div>
       </div>

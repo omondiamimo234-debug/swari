@@ -12731,19 +12731,37 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     // Always serve guaranteed PNG icons with separate `any` and padded `maskable` entries for true WebAPK installation
     const syncedIcons = [
       {
-        src: `/api/app-icon.png?size=192&v=${syncedVersion}`,
+        src: `/favicon-48x48.png?v=${syncedVersion}`,
+        sizes: '48x48',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: `/favicon-96x96.png?v=${syncedVersion}`,
+        sizes: '96x96',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: `/favicon-144x144.png?v=${syncedVersion}`,
+        sizes: '144x144',
+        type: 'image/png',
+        purpose: 'any',
+      },
+      {
+        src: `/favicon-192x192.png?v=${syncedVersion}`,
         sizes: '192x192',
         type: 'image/png',
         purpose: 'any',
       },
       {
-        src: `/api/app-icon.png?size=512&v=${syncedVersion}`,
+        src: `/logo-512x512.png?v=${syncedVersion}`,
         sizes: '512x512',
         type: 'image/png',
         purpose: 'any',
       },
       {
-        src: `/api/app-icon.png?size=512&maskable=1&v=${syncedVersion}`,
+        src: `/logo-512x512.png?v=${syncedVersion}`,
         sizes: '512x512',
         type: 'image/png',
         purpose: 'maskable',
@@ -13603,11 +13621,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     const safeSiteName = escapeHtmlAttr(siteName);
     const safeCanonical = escapeHtmlAttr(absCanonical);
     const safeUrl = escapeHtmlAttr(absUrl);
-    const safeOrgLogo = escapeHtmlAttr(
-      siteConfig.logoUrl
-        ? appendAssetVersion(absolutizeAssetUrl(origin, siteConfig.logoUrl), ogVersion)
-        : `${origin}/api/og-image.jpg?kind=home&v=${ogVersion}`
-    );
+    const orgLogoUrl = `${origin}/logo-512x512.png`;
 
     const dynamicJsonLd = JSON.stringify({
       '@context': 'https://schema.org',
@@ -13620,6 +13634,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           alternateName: ['Swari', 'Swari Bet', `${siteName} Kenya`, hostLabel],
           description,
           inLanguage: 'en',
+          image: orgLogoUrl,
           potentialAction: {
             '@type': 'SearchAction',
             target: `${origin}/?q={search_term_string}`,
@@ -13632,7 +13647,13 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           name: siteName,
           alternateName: ['Swari', 'Swari Bet'],
           url: `${origin}/`,
-          logo: safeOrgLogo.replace(/&amp;/g, '&').replace(/&quot;/g, '"'),
+          logo: {
+            '@type': 'ImageObject',
+            url: orgLogoUrl,
+            width: 512,
+            height: 512,
+          },
+          image: orgLogoUrl,
           description,
         },
         {
@@ -13659,7 +13680,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
               name: `What betting games are available on ${siteName} (Swari Bet)?`,
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: `${siteName} offers live football, basketball, tennis, and cricket betting, Daily and Mega Jackpots, virtual sports leagues, Aviator, JetX, Spaceman crash games, slots, roulette, and blackjack.`,
+                text: `${siteName} offers live betting across 10 sports — football, basketball, tennis, rugby, cricket, ice hockey, baseball, American football, volleyball, and MMA / UFC — plus Daily and Mega Jackpots, 3D live virtual sports, Spins Tournament casino slots, roulette, blackjack, and Aviator crash games up to 30,000×.`,
               },
             },
             {
@@ -13713,24 +13734,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         `<script id="swaribet-jsonld" type="application/ld+json">${dynamicJsonLd}</script>`
       );
 
-    if (customFavicon) {
-      const safeFavicon = escapeHtmlAttr(
-        appendAssetVersion(absolutizeAssetUrl(origin, customFavicon), ogVersion)
-      );
-      out = out.replace(
-        /<\/head>/i,
-        `<link rel="icon" href="${safeFavicon}" /><link rel="shortcut icon" href="${safeFavicon}" /></head>`
-      );
-    }
-    if (customAppleIcon) {
-      const safeAppleIcon = escapeHtmlAttr(
-        appendAssetVersion(absolutizeAssetUrl(origin, customAppleIcon), ogVersion)
-      );
-      out = out.replace(
-        /<\/head>/i,
-        `<link rel="apple-touch-icon" href="${safeAppleIcon}" /></head>`
-      );
-    }
+    // Same-origin /favicon.ico, /favicon-{48,96,144,192}.png & /apple-touch-icon.png are always served cleanly from index.html
+    // so Googlebot's favicon crawler never sees duplicate cross-origin or changing ?v= URLs.
 
     return out
       .replace(/<title>[^<]*<\/title>/i, `<title>${safeTitle}</title>`)
@@ -13793,6 +13798,15 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         [
           'User-agent: *',
           'Allow: /',
+          'Allow: /favicon.ico',
+          'Allow: /favicon-48x48.png',
+          'Allow: /favicon-96x96.png',
+          'Allow: /favicon-144x144.png',
+          'Allow: /favicon-192x192.png',
+          'Allow: /apple-touch-icon.png',
+          'Allow: /logo-512x512.png',
+          'Allow: /manifest.webmanifest',
+          'Allow: /api/app-icon.png',
           'Allow: /api/og-image.jpg',
           'Allow: /api/ai-post-cover/',
           'Allow: /images/ai/',
@@ -13831,6 +13845,11 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         changefreq: 'hourly',
         priority: '1.0',
         images: [
+          {
+            loc: `${origin}/logo-512x512.png`,
+            title: 'SwariBet Official Logo',
+            caption: 'SwariBet — Play • Bet • Win Big!',
+          },
           {
             loc: `${origin}/images/ai/swari_3d_football_live.jpg`,
             title: 'SwariBet Live Sports Betting — 10 Sports & Real-Time Odds',

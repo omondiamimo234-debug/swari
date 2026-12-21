@@ -8,8 +8,13 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="SwariBet" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/api/app-icon.png?size=192" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/api/app-icon.png?size=180&maskable=1" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
+    <link rel="icon" type="image/png" sizes="144x144" href="/favicon-144x144.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>SwariBet — Sports Betting Games, Live Odds &amp; Aviator</title>
     <meta
@@ -71,8 +76,14 @@
             "name": "SwariBet",
             "alternateName": ["Swari", "Swari Bet"],
             "url": "https://swaribet.shop/",
-            "logo": "https://swaribet.shop/api/og-image.jpg?kind=home",
-            "description": "SwariBet (Swari Bet) offers online sports betting games, live in-play odds, Mega Jackpots, virtual sports, and Aviator crash games with instant M-Pesa payouts."
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://swaribet.shop/logo-512x512.png",
+              "width": 512,
+              "height": 512
+            },
+            "image": "https://swaribet.shop/logo-512x512.png",
+            "description": "SwariBet (Swari Bet) offers online sports betting across 10 sports, live in-play odds, Mega Jackpots, Spins Tournament casino, virtual sports, and Aviator crash games with instant M-Pesa payouts."
           },
           {
             "@type": "WebApplication",

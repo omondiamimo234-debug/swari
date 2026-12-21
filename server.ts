@@ -1543,9 +1543,30 @@ function deriveMarketsFrom1X2(
   };
 }
 
-type ServerSportId = 'football' | 'basketball' | 'tennis' | 'cricket';
+type ServerSportId =
+  | 'football'
+  | 'basketball'
+  | 'tennis'
+  | 'rugby'
+  | 'cricket'
+  | 'hockey'
+  | 'baseball'
+  | 'american_football'
+  | 'volleyball'
+  | 'mma';
 
-const SPORTSCORE_SPORTS: ServerSportId[] = ['football', 'basketball', 'tennis', 'cricket'];
+const SPORTSCORE_SPORTS: ServerSportId[] = [
+  'football',
+  'basketball',
+  'tennis',
+  'rugby',
+  'cricket',
+  'hockey',
+  'baseball',
+  'american_football',
+  'volleyball',
+  'mma',
+];
 
 function getSportDurationMs(sport: string): number {
   switch (sport) {
@@ -1555,8 +1576,20 @@ function getSportDurationMs(sport: string): number {
       return 140 * 60_000;
     case 'tennis':
       return 120 * 60_000;
+    case 'rugby':
+      return 105 * 60_000;
     case 'cricket':
       return 210 * 60_000;
+    case 'hockey':
+      return 150 * 60_000;
+    case 'baseball':
+      return 190 * 60_000;
+    case 'american_football':
+      return 195 * 60_000;
+    case 'volleyball':
+      return 110 * 60_000;
+    case 'mma':
+      return 30 * 60_000;
     case 'virtuals':
       return 3 * 60_000;
     default:
@@ -1815,7 +1848,7 @@ function isFreshSportsbookMatch(match: {
   const startMs = typeof match.startTimeMs === 'number' && Number.isFinite(match.startTimeMs) ? match.startTimeMs : 0;
   if (match.isLive) {
     if (startMs <= 0) return true;
-    const maxLiveAgeMs = match.sport === 'cricket' ? 12 * 3600_000 : 4 * 3600_000;
+    const maxLiveAgeMs = match.sport === 'cricket' ? 48 * 3600_000 : 4 * 3600_000;
     return nowMs - startMs <= maxLiveAgeMs;
   }
   // Strictly real-time upcoming matches only (never show past/outdated kickoffs)
@@ -2124,6 +2157,7 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
       }
 
       if (freeFeeds) {
+        if (freeFeeds.sourceCounts.livescore > 0) activeFreeSources.push('livescore');
         if (freeFeeds.sourceCounts.espn > 0) activeFreeSources.push('espn');
         if (freeFeeds.sourceCounts.openligadb > 0) activeFreeSources.push('openligadb');
         if (freeFeeds.sourceCounts.thesportsdb > 0) activeFreeSources.push('thesportsdb');
@@ -2322,7 +2356,8 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
         new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Nairobi' }).format(new Date(ms));
 
       for (const sport of SPORTSCORE_SPORTS) {
-        const perSportLimit = sport === 'football' ? 540 : 90;
+        const perSportLimit =
+          sport === 'football' ? 600 : sport === 'basketball' ? 240 : sport === 'hockey' ? 120 : 90;
         const entries = Array.from(dedupedBySport.get(sport)?.values() || []);
         entries.sort((a, b) => {
           if (a.item.isLive !== b.item.isLive) return a.item.isLive ? -1 : 1;
@@ -2336,9 +2371,15 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
         combined.push(...entries.slice(0, perSportLimit));
       }
 
+      const sportOrderRank = (s: string) => {
+        const idx = SPORTSCORE_SPORTS.indexOf(s as ServerSportId);
+        return idx >= 0 ? idx : 99;
+      };
       combined.sort((a, b) => {
         if (a.item.isLive !== b.item.isLive) return a.item.isLive ? -1 : 1;
-        if (a.item.sport !== b.item.sport) return a.item.sport === 'football' ? -1 : 1;
+        const ra = sportOrderRank(a.item.sport);
+        const rb = sportOrderRank(b.item.sport);
+        if (ra !== rb) return ra - rb;
         const aToday = getEatDay(a._ts) === todayIso;
         const bToday = getEatDay(b._ts) === todayIso;
         if (aToday !== bToday) return aToday ? -1 : 1;

@@ -48,7 +48,13 @@ export const SPORTS_CATEGORIES: { id: SportId; label: string; count: number }[] 
   { id: 'football', label: 'Football', count: 0 },
   { id: 'basketball', label: 'Basketball', count: 0 },
   { id: 'tennis', label: 'Tennis', count: 0 },
+  { id: 'rugby', label: 'Rugby', count: 0 },
   { id: 'cricket', label: 'Cricket', count: 0 },
+  { id: 'hockey', label: 'Ice Hockey', count: 0 },
+  { id: 'baseball', label: 'Baseball', count: 0 },
+  { id: 'american_football', label: 'Am. Football', count: 0 },
+  { id: 'volleyball', label: 'Volleyball', count: 0 },
+  { id: 'mma', label: 'MMA / UFC', count: 0 },
 ];
 
 export const POPULAR_LEAGUES: { name: string; country: string; sport: Exclude<SportId, 'all'> }[] = [
@@ -56,10 +62,15 @@ export const POPULAR_LEAGUES: { name: string; country: string; sport: Exclude<Sp
   { name: 'FKF Premier League', country: 'Kenya', sport: 'football' },
   { name: 'Champions League', country: 'Europe', sport: 'football' },
   { name: 'La Liga', country: 'Spain', sport: 'football' },
+  { name: 'Serie A', country: 'Italy', sport: 'football' },
   { name: 'NBA', country: 'USA', sport: 'basketball' },
-  { name: 'EuroLeague', country: 'Europe', sport: 'basketball' },
   { name: 'ATP Tour', country: 'International', sport: 'tennis' },
-  { name: 'IPL / T20', country: 'International', sport: 'cricket' },
+  { name: 'United Rugby Championship', country: 'Europe', sport: 'rugby' },
+  { name: 'NHL', country: 'USA / Canada', sport: 'hockey' },
+  { name: 'NFL', country: 'USA', sport: 'american_football' },
+  { name: 'MLB', country: 'USA', sport: 'baseball' },
+  { name: 'UFC', country: 'International', sport: 'mma' },
+  { name: 'International Cricket', country: 'International', sport: 'cricket' },
 ];
 
 function buildMatchMarkets(

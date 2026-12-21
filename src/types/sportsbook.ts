@@ -17,7 +17,13 @@ export type SportId =
   | 'football'
   | 'basketball'
   | 'tennis'
+  | 'rugby'
   | 'cricket'
+  | 'hockey'
+  | 'baseball'
+  | 'american_football'
+  | 'volleyball'
+  | 'mma'
   | 'virtuals';
 
 export type MarketGroup = '1X2' | 'DC' | 'OU25' | 'BTTS' | 'HT1X2' | 'DNB';

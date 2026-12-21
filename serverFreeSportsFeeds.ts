@@ -1,12 +1,23 @@
 /**
  * Free-Forever Worldwide Real Sports Feeds Aggregator
- * Sources (100% free forever, zero paid API keys, zero credit card):
- *  1. ESPN Public Scoreboard API (site.api.espn.com) — Football (worldwide all leagues), Basketball (NBA/WNBA/NCAA), Tennis (ATP/WTA) + real bookmaker odds
- *  2. OpenLigaDB Public API (api.openligadb.de) — Bundesliga 1, Bundesliga 2, DFB Pokal
- *  3. TheSportsDB Public Free API (thesportsdb.com/api/v1/json/123) — Worldwide football, NBA & cricket fixtures
+ * Sources (100% free, zero paid API keys):
+ *  1. LiveScore Public API (prod-public-api.livescore.com) — Live + 3-day Football, Basketball, Ice Hockey, Cricket (EAT UTC+3)
+ *  2. ESPN Public Scoreboard API (site.api.espn.com) — Football (worldwide + top leagues + real bookmaker odds), Basketball (NBA/WNBA/NCAA), Tennis (ATP/WTA), Rugby, Cricket, Ice Hockey (NHL), Baseball (MLB), American Football (NFL/NCAAF), Volleyball, MMA (UFC)
+ *  3. OpenLigaDB Public API (api.openligadb.de) — Bundesliga 1, 2, 3 & DFB Pokal
+ *  4. TheSportsDB Public Free API (thesportsdb.com/api/v1/json/123) — Worldwide upcoming leagues & daily multi-sport events
  */
 
-export type FreeFeedSportId = 'football' | 'basketball' | 'tennis' | 'cricket';
+export type FreeFeedSportId =
+  | 'football'
+  | 'basketball'
+  | 'tennis'
+  | 'rugby'
+  | 'cricket'
+  | 'hockey'
+  | 'baseball'
+  | 'american_football'
+  | 'volleyball'
+  | 'mma';
 
 export interface FreeFeedOdds {
   o1: number;
@@ -20,7 +31,7 @@ export interface FreeFeedOdds {
 export interface FreeFeedNormalizedMatch {
   id: string;
   sport: FreeFeedSportId;
-  source: 'espn' | 'openligadb' | 'thesportsdb';
+  source: 'livescore' | 'espn' | 'openligadb' | 'thesportsdb';
   league: string;
   country: string;
   leagueLogo?: string;
@@ -43,6 +54,7 @@ export interface FreeFeedBatchResult {
   activeMatches: FreeFeedNormalizedMatch[];
   finishedFootball: FreeFeedNormalizedMatch[];
   sourceCounts: {
+    livescore: number;
     espn: number;
     openligadb: number;
     thesportsdb: number;
@@ -52,13 +64,17 @@ export interface FreeFeedBatchResult {
 const ESPN_LEAGUE_LABELS: Record<string, { league: string; country: string; popular: boolean }> = {
   'eng.1': { league: 'Premier League', country: 'England', popular: true },
   'eng.2': { league: 'Championship', country: 'England', popular: true },
+  'eng.3': { league: 'League One', country: 'England', popular: false },
   'eng.fa': { league: 'FA Cup', country: 'England', popular: true },
   'eng.league_cup': { league: 'EFL Cup', country: 'England', popular: true },
   'esp.1': { league: 'La Liga', country: 'Spain', popular: true },
+  'esp.2': { league: 'La Liga 2', country: 'Spain', popular: false },
   'esp.copa_del_rey': { league: 'Copa del Rey', country: 'Spain', popular: true },
   'ita.1': { league: 'Serie A', country: 'Italy', popular: true },
+  'ita.2': { league: 'Serie B', country: 'Italy', popular: false },
   'ita.coppa_italia': { league: 'Coppa Italia', country: 'Italy', popular: true },
   'ger.1': { league: 'Bundesliga', country: 'Germany', popular: true },
+  'ger.2': { league: '2. Bundesliga', country: 'Germany', popular: false },
   'ger.dfb_pokal': { league: 'DFB Pokal', country: 'Germany', popular: true },
   'fra.1': { league: 'Ligue 1', country: 'France', popular: true },
   'fra.coupe_de_france': { league: 'Coupe de France', country: 'France', popular: true },
@@ -75,17 +91,43 @@ const ESPN_LEAGUE_LABELS: Record<string, { league: string; country: string; popu
   'tur.1': { league: 'Super Lig', country: 'Turkey', popular: true },
   'bel.1': { league: 'Pro League', country: 'Belgium', popular: false },
   'sco.1': { league: 'Scottish Premiership', country: 'Scotland', popular: false },
+  'aus.1': { league: 'A-League', country: 'Australia', popular: false },
+  'ind.1': { league: 'Indian Super League', country: 'India', popular: false },
   'usa.1': { league: 'MLS', country: 'USA', popular: true },
   'mex.1': { league: 'Liga MX', country: 'Mexico', popular: false },
   'bra.1': { league: 'Brasileirao Serie A', country: 'Brazil', popular: true },
   'arg.1': { league: 'Liga Profesional', country: 'Argentina', popular: false },
-  'sau.1': { league: 'Saudi Pro League', country: 'Saudi Arabia', popular: true },
   'rsa.1': { league: 'South Africa PSL', country: 'South Africa', popular: true },
   'ken.1': { league: 'FKF Premier League', country: 'Kenya', popular: true },
   'uga.1': { league: 'Uganda Premier League', country: 'Uganda', popular: false },
   'tan.1': { league: 'Tanzania Ligi Kuu', country: 'Tanzania', popular: false },
   'conmebol.libertadores': { league: 'Copa Libertadores', country: 'South America', popular: true },
 };
+
+const POPULAR_LIVESCORE_COMPETITIONS = new Set([
+  'premier league',
+  'la liga',
+  'serie a',
+  'bundesliga',
+  'ligue 1',
+  'champions league',
+  'europa league',
+  'conference league',
+  'championship',
+  'eredivisie',
+  'primeira liga',
+  'super lig',
+  'nba',
+  'euroleague',
+  'nhl',
+  'khl',
+  'ipl',
+  'big bash',
+  'fkf premier league',
+  'caf champions league',
+  'a-league',
+  'nbl',
+]);
 
 function safeHttpsLogo(raw?: unknown): string | undefined {
   const s = String(raw || '').trim();
@@ -99,6 +141,49 @@ function safeHttpsLogo(raw?: unknown): string | undefined {
     return undefined;
   }
   return undefined;
+}
+
+function liveScoreTeamLogo(img?: unknown): string | undefined {
+  const raw = String(img || '').trim().replace(/^\/+/, '');
+  if (!raw || raw.includes('..') || raw.length > 200) return undefined;
+  if (raw.startsWith('enet/')) {
+    return safeHttpsLogo(`https://lsm-static-prod.livescore.com/medium/${raw}`);
+  }
+  return safeHttpsLogo(`https://storage.livescore.com/images/team/medium/${raw}`);
+}
+
+function parseLiveScoreEatTimestamp(esd: unknown): number {
+  const str = String(esd || '').trim();
+  if (!/^\d{14}$/.test(str)) return NaN;
+  const y = str.slice(0, 4);
+  const mo = str.slice(4, 6);
+  const d = str.slice(6, 8);
+  const h = str.slice(8, 10);
+  const mi = str.slice(10, 12);
+  const s = str.slice(12, 14);
+  // LiveScore query param /3 returns timestamps in UTC+3 (Africa/Nairobi EAT)
+  return Date.parse(`${y}-${mo}-${d}T${h}:${mi}:${s}+03:00`);
+}
+
+function formatYyyymmddNairobi(dayOffset: number): string {
+  const dt = new Date(Date.now() + dayOffset * 86_400_000);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Nairobi',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(dt);
+  return parts.replace(/-/g, '');
+}
+
+function formatIsoDateNairobi(dayOffset: number): string {
+  const dt = new Date(Date.now() + dayOffset * 86_400_000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Nairobi',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(dt);
 }
 
 /**
@@ -130,7 +215,7 @@ function extractEspnOdds(oddsObj: any, sport: FreeFeedSportId): FreeFeedOdds | u
     americanToDecimalOdds(ml.away?.open?.odds) ??
     americanToDecimalOdds(oddsObj.awayTeamOdds?.moneyLine);
   const ox =
-    sport === 'football'
+    sport === 'football' || sport === 'rugby'
       ? americanToDecimalOdds(ml.draw?.current?.odds) ??
         americanToDecimalOdds(ml.draw?.close?.odds) ??
         americanToDecimalOdds(ml.draw?.open?.odds) ??
@@ -169,7 +254,10 @@ function humanizeSeasonSlug(slug?: string): string {
   return clean.replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function inferEspnSoccerLeague(ev: any): { league: string; country: string; popular: boolean } {
+function inferEspnSoccerLeague(
+  ev: any,
+  fallback?: { league: string; country: string; popular: boolean }
+): { league: string; country: string; popular: boolean } {
   const comp = ev?.competitions?.[0];
   const odds0 = comp?.odds?.[0];
   const tagLeague =
@@ -182,6 +270,10 @@ function inferEspnSoccerLeague(ev: any): { league: string; country: string; popu
   const slug = String(tagLeague || '').toLowerCase().trim();
   if (slug && ESPN_LEAGUE_LABELS[slug]) {
     return ESPN_LEAGUE_LABELS[slug];
+  }
+
+  if (fallback && fallback.league !== 'International Football') {
+    return fallback;
   }
 
   const seasonSlug = String(ev?.season?.slug || '').toLowerCase();
@@ -231,7 +323,7 @@ async function safeFetchJson(url: string, timeoutMs = 5500): Promise<any | null>
     const res = await fetch(url, {
       headers: {
         Accept: 'application/json',
-        'User-Agent': 'SwariBet-Sportsbook/1.0',
+        'User-Agent': 'Mozilla/5.0 (compatible; SwariBet/1.0)',
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -242,6 +334,131 @@ async function safeFetchJson(url: string, timeoutMs = 5500): Promise<any | null>
   }
 }
 
+/* ===========================
+   1. LiveScore Public API
+   =========================== */
+async function fetchLiveScoreFeeds(): Promise<{
+  active: FreeFeedNormalizedMatch[];
+  finishedFootball: FreeFeedNormalizedMatch[];
+}> {
+  const active: FreeFeedNormalizedMatch[] = [];
+  const finishedFootball: FreeFeedNormalizedMatch[] = [];
+  const now = Date.now();
+  const seen = new Set<string>();
+
+  const d0 = formatYyyymmddNairobi(0);
+  const d1 = formatYyyymmddNairobi(1);
+  const d2 = formatYyyymmddNairobi(2);
+
+  const requests: Array<{ url: string; sport: FreeFeedSportId; isLiveFeed: boolean }> = [
+    { url: 'https://prod-public-api.livescore.com/v1/api/app/live/soccer/3?locale=en&MD=1', sport: 'football', isLiveFeed: true },
+    { url: 'https://prod-public-api.livescore.com/v1/api/app/live/basketball/3?locale=en&MD=1', sport: 'basketball', isLiveFeed: true },
+    { url: 'https://prod-public-api.livescore.com/v1/api/app/live/hockey/3?locale=en&MD=1', sport: 'hockey', isLiveFeed: true },
+    { url: 'https://prod-public-api.livescore.com/v1/api/app/live/cricket/3?locale=en&MD=1', sport: 'cricket', isLiveFeed: true },
+    { url: `https://prod-public-api.livescore.com/v1/api/app/date/soccer/${d0}/3?locale=en&MD=1`, sport: 'football', isLiveFeed: false },
+    { url: `https://prod-public-api.livescore.com/v1/api/app/date/soccer/${d1}/3?locale=en&MD=1`, sport: 'football', isLiveFeed: false },
+    { url: `https://prod-public-api.livescore.com/v1/api/app/date/soccer/${d2}/3?locale=en&MD=1`, sport: 'football', isLiveFeed: false },
+    { url: `https://prod-public-api.livescore.com/v1/api/app/date/basketball/${d0}/3?locale=en&MD=1`, sport: 'basketball', isLiveFeed: false },
+    { url: `https://prod-public-api.livescore.com/v1/api/app/date/basketball/${d1}/3?locale=en&MD=1`, sport: 'basketball', isLiveFeed: false },
+    { url: `https://prod-public-api.livescore.com/v1/api/app/date/hockey/${d0}/3?locale=en&MD=1`, sport: 'hockey', isLiveFeed: false },
+    { url: `https://prod-public-api.livescore.com/v1/api/app/date/hockey/${d1}/3?locale=en&MD=1`, sport: 'hockey', isLiveFeed: false },
+    { url: `https://prod-public-api.livescore.com/v1/api/app/date/cricket/${d0}/3?locale=en&MD=1`, sport: 'cricket', isLiveFeed: false },
+    { url: `https://prod-public-api.livescore.com/v1/api/app/date/cricket/${d1}/3?locale=en&MD=1`, sport: 'cricket', isLiveFeed: false },
+  ];
+
+  const payloads = await Promise.all(requests.map((r) => safeFetchJson(r.url, 5500)));
+
+  payloads.forEach((json, idx) => {
+    const reqMeta = requests[idx];
+    const stages = Array.isArray(json?.Stages) ? json.Stages : [];
+    for (const st of stages) {
+      const league = String(st?.Snm || reqMeta.sport.toUpperCase()).trim();
+      const country = String(st?.Cnm || 'International').trim();
+      const leagueLower = league.toLowerCase();
+      const popular = Array.from(POPULAR_LIVESCORE_COMPETITIONS).some((k) => leagueLower.includes(k));
+      const events = Array.isArray(st?.Events) ? st.Events : [];
+
+      for (const ev of events) {
+        const eid = String(ev?.Eid || '').trim();
+        const homeTeam = String(ev?.T1?.[0]?.Nm || '').trim();
+        const awayTeam = String(ev?.T2?.[0]?.Nm || '').trim();
+        if (!homeTeam || !awayTeam) continue;
+
+        const id = `ls-${reqMeta.sport}-${eid || `${homeTeam}-${awayTeam}`.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+        if (seen.has(id)) continue;
+
+        const startTimeMs = parseLiveScoreEatTimestamp(ev?.Esd);
+        if (!Number.isFinite(startTimeMs) || startTimeMs <= 0) continue;
+
+        const epsRaw = String(ev?.Eps || '').trim();
+        const epsUpper = epsRaw.toUpperCase();
+        if (
+          epsUpper.includes('POSTP') ||
+          epsUpper.includes('CANC') ||
+          epsUpper.includes('ABAND') ||
+          epsUpper.includes('SUSP') ||
+          epsUpper.includes('AWD')
+        ) {
+          continue;
+        }
+
+        const epr = Number(ev?.Epr ?? -1);
+        const isFinished =
+          epsUpper === 'FT' ||
+          epsUpper === 'AET' ||
+          epsUpper === 'AP' ||
+          epsUpper === 'ENDED' ||
+          epsUpper === 'FINAL' ||
+          epr === 2;
+        const isLive =
+          !isFinished &&
+          (reqMeta.isLiveFeed || epr === 1 || /\d+'|HT|1Q|2Q|3Q|4Q|OT|1P|2P|3P|BT|LIVE|INNINGS|DAY/i.test(epsRaw));
+
+        const homeScore = isLive || isFinished ? parseOptionalInt(ev?.Tr1) : undefined;
+        const awayScore = isLive || isFinished ? parseOptionalInt(ev?.Tr2) : undefined;
+
+        const maxLiveAgeMs = reqMeta.sport === 'cricket' ? 48 * 3600_000 : 4 * 3600_000;
+        if (isLive && now - startTimeMs > maxLiveAgeMs) continue;
+
+        const rec: FreeFeedNormalizedMatch = {
+          id,
+          sport: reqMeta.sport,
+          source: 'livescore',
+          league,
+          country,
+          homeTeam,
+          awayTeam,
+          homeLogo: liveScoreTeamLogo(ev?.T1?.[0]?.Img),
+          awayLogo: liveScoreTeamLogo(ev?.T2?.[0]?.Img),
+          startTimeMs,
+          isLive,
+          isFinished,
+          liveMinute: isLive ? epsRaw || 'Live' : isFinished ? 'FT' : undefined,
+          statusText: epsRaw || (isFinished ? 'FT' : undefined),
+          homeScore,
+          awayScore,
+          popular,
+        };
+
+        if (isFinished) {
+          if (reqMeta.sport === 'football' && homeScore !== undefined && awayScore !== undefined) {
+            seen.add(id);
+            finishedFootball.push(rec);
+          }
+        } else if (isLive || (startTimeMs >= now && startTimeMs <= now + 7 * 86_400_000)) {
+          seen.add(id);
+          active.push(rec);
+        }
+      }
+    }
+  });
+
+  return { active, finishedFootball };
+}
+
+/* ===========================
+   2. ESPN Public Scoreboard API
+   =========================== */
 function mapEspnEvent(
   ev: any,
   sport: FreeFeedSportId,
@@ -295,7 +512,11 @@ function mapEspnEvent(
 
   const leagueInfo =
     sport === 'football'
-      ? inferEspnSoccerLeague(ev)
+      ? inferEspnSoccerLeague(ev, {
+          league: fallbackLeague,
+          country: fallbackCountry,
+          popular: fallbackPopular,
+        })
       : { league: fallbackLeague, country: fallbackCountry, popular: fallbackPopular };
 
   const liveClock =
@@ -326,17 +547,6 @@ function mapEspnEvent(
   };
 }
 
-function formatYyyymmddNairobi(dayOffset: number): string {
-  const dt = new Date(Date.now() + dayOffset * 86_400_000);
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Africa/Nairobi',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(dt);
-  return parts.replace(/-/g, '');
-}
-
 async function fetchEspnWorldwideFeeds(): Promise<{
   active: FreeFeedNormalizedMatch[];
   finishedFootball: FreeFeedNormalizedMatch[];
@@ -344,10 +554,31 @@ async function fetchEspnWorldwideFeeds(): Promise<{
   const active: FreeFeedNormalizedMatch[] = [];
   const finishedFootball: FreeFeedNormalizedMatch[] = [];
   const now = Date.now();
+  const seen = new Set<string>();
 
   const soccerDates = [0, 1, 2, 3].map((offset) => formatYyyymmddNairobi(offset));
   const todayStr = soccerDates[0];
   const tomorrowStr = soccerDates[1];
+
+  const espnTopSoccerSlugs = [
+    'eng.1',
+    'eng.2',
+    'esp.1',
+    'ita.1',
+    'ger.1',
+    'fra.1',
+    'uefa.champions',
+    'uefa.europa',
+    'ned.1',
+    'por.1',
+    'tur.1',
+    'bel.1',
+    'sco.1',
+    'aus.1',
+    'bra.1',
+    'arg.1',
+    'usa.1',
+  ];
 
   const requests: Array<{
     url: string;
@@ -356,6 +587,7 @@ async function fetchEspnWorldwideFeeds(): Promise<{
     country: string;
     popular: boolean;
   }> = [
+    // Worldwide soccer across 4 days
     ...soccerDates.map((d) => ({
       url: `https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${d}`,
       sport: 'football' as const,
@@ -363,6 +595,22 @@ async function fetchEspnWorldwideFeeds(): Promise<{
       country: 'International',
       popular: false,
     })),
+    // Top soccer leagues directly (ensures real bookmaker odds & full upcoming slate)
+    ...espnTopSoccerSlugs.map((slug) => {
+      const meta = ESPN_LEAGUE_LABELS[slug] || {
+        league: slug.toUpperCase(),
+        country: 'International',
+        popular: false,
+      };
+      return {
+        url: `https://site.api.espn.com/apis/site/v2/sports/soccer/${slug}/scoreboard`,
+        sport: 'football' as const,
+        league: meta.league,
+        country: meta.country,
+        popular: meta.popular,
+      };
+    }),
+    // Basketball (NBA, NCAA Men, NCAA Women, WNBA)
     {
       url: `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${todayStr}`,
       sport: 'basketball',
@@ -378,12 +626,27 @@ async function fetchEspnWorldwideFeeds(): Promise<{
       popular: true,
     },
     {
-      url: `https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard?dates=${todayStr}`,
+      url: `https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard?limit=150&dates=${todayStr}`,
       sport: 'basketball',
       league: 'NCAA Basketball',
       country: 'USA',
       popular: false,
     },
+    {
+      url: `https://site.api.espn.com/apis/site/v2/sports/basketball/womens-college-basketball/scoreboard?limit=150&dates=${todayStr}`,
+      sport: 'basketball',
+      league: 'NCAA Women',
+      country: 'USA',
+      popular: false,
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/basketball/wnba/scoreboard',
+      sport: 'basketball',
+      league: 'WNBA',
+      country: 'USA',
+      popular: true,
+    },
+    // Tennis (ATP & WTA)
     {
       url: 'https://site.api.espn.com/apis/site/v2/sports/tennis/atp/scoreboard',
       sport: 'tennis',
@@ -398,6 +661,97 @@ async function fetchEspnWorldwideFeeds(): Promise<{
       country: 'International',
       popular: true,
     },
+    // Rugby
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/rugby/289234/scoreboard',
+      sport: 'rugby',
+      league: 'International Rugby',
+      country: 'International',
+      popular: true,
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/rugby/267979/scoreboard',
+      sport: 'rugby',
+      league: 'Gallagher Premiership',
+      country: 'England',
+      popular: true,
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/rugby/270557/scoreboard',
+      sport: 'rugby',
+      league: 'United Rugby Championship',
+      country: 'Europe',
+      popular: true,
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/rugby/270559/scoreboard',
+      sport: 'rugby',
+      league: 'Top 14',
+      country: 'France',
+      popular: false,
+    },
+    // Cricket
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/cricket/8037/scoreboard',
+      sport: 'cricket',
+      league: 'International Cricket',
+      country: 'International',
+      popular: true,
+    },
+    // Ice Hockey (NHL)
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard',
+      sport: 'hockey',
+      league: 'NHL',
+      country: 'USA / Canada',
+      popular: true,
+    },
+    {
+      url: `https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/scoreboard?dates=${tomorrowStr}`,
+      sport: 'hockey',
+      league: 'NHL',
+      country: 'USA / Canada',
+      popular: true,
+    },
+    // Baseball (MLB)
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/baseball/mlb/scoreboard',
+      sport: 'baseball',
+      league: 'MLB',
+      country: 'USA',
+      popular: true,
+    },
+    // American Football (NFL + College Football)
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard',
+      sport: 'american_football',
+      league: 'NFL',
+      country: 'USA',
+      popular: true,
+    },
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/football/college-football/scoreboard?limit=150',
+      sport: 'american_football',
+      league: 'NCAA Football',
+      country: 'USA',
+      popular: false,
+    },
+    // Volleyball
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/volleyball/womens-college-volleyball/scoreboard',
+      sport: 'volleyball',
+      league: 'NCAA Volleyball',
+      country: 'USA',
+      popular: false,
+    },
+    // MMA / UFC
+    {
+      url: 'https://site.api.espn.com/apis/site/v2/sports/mma/ufc/scoreboard',
+      sport: 'mma',
+      league: 'UFC',
+      country: 'International',
+      popular: true,
+    },
   ];
 
   const payloads = await Promise.all(requests.map((r) => safeFetchJson(r.url, 5500)));
@@ -407,12 +761,12 @@ async function fetchEspnWorldwideFeeds(): Promise<{
     const reqMeta = requests[idx];
 
     for (const ev of json.events) {
-      // Tennis events often nest individual singles matches under groupings[].competitions[]
+      // Tennis & MMA events often nest individual bouts/matches under groupings or competitions[]
       if (reqMeta.sport === 'tennis' && Array.isArray(ev?.groupings)) {
         const tournamentName = String(ev?.name || reqMeta.league).trim();
         for (const group of ev.groupings) {
           const comps = Array.isArray(group?.competitions) ? group.competitions : [];
-          for (const comp of comps.slice(0, 20)) {
+          for (const comp of comps.slice(0, 24)) {
             const syntheticEv = {
               id: comp?.id || ev?.id,
               date: comp?.date || ev?.date,
@@ -426,10 +780,30 @@ async function fetchEspnWorldwideFeeds(): Promise<{
               'International',
               true
             );
-            if (!mapped) continue;
+            if (!mapped || seen.has(mapped.id)) continue;
             if (!mapped.isFinished && (mapped.isLive || mapped.startTimeMs >= now)) {
+              seen.add(mapped.id);
               active.push(mapped);
             }
+          }
+        }
+        continue;
+      }
+
+      if (reqMeta.sport === 'mma' && Array.isArray(ev?.competitions) && ev.competitions.length > 1) {
+        const cardName = String(ev?.name || reqMeta.league).trim();
+        for (const comp of ev.competitions.slice(0, 14)) {
+          const syntheticEv = {
+            id: comp?.id || ev?.id,
+            date: comp?.date || ev?.date,
+            status: comp?.status || ev?.status,
+            competitions: [comp],
+          };
+          const mapped = mapEspnEvent(syntheticEv, 'mma', cardName, 'International', true);
+          if (!mapped || seen.has(mapped.id)) continue;
+          if (!mapped.isFinished && (mapped.isLive || mapped.startTimeMs >= now)) {
+            seen.add(mapped.id);
+            active.push(mapped);
           }
         }
         continue;
@@ -442,13 +816,15 @@ async function fetchEspnWorldwideFeeds(): Promise<{
         reqMeta.country,
         reqMeta.popular
       );
-      if (!mapped) continue;
+      if (!mapped || seen.has(mapped.id)) continue;
 
       if (mapped.isFinished) {
         if (mapped.sport === 'football' && mapped.homeScore !== undefined && mapped.awayScore !== undefined) {
+          seen.add(mapped.id);
           finishedFootball.push(mapped);
         }
-      } else if (mapped.isLive || (mapped.startTimeMs >= now && mapped.startTimeMs <= now + 7 * 86_400_000)) {
+      } else if (mapped.isLive || (mapped.startTimeMs >= now && mapped.startTimeMs <= now + 10 * 86_400_000)) {
+        seen.add(mapped.id);
         active.push(mapped);
       }
     }
@@ -457,6 +833,9 @@ async function fetchEspnWorldwideFeeds(): Promise<{
   return { active, finishedFootball };
 }
 
+/* ===========================
+   3. OpenLigaDB (Germany)
+   =========================== */
 async function fetchOpenLigaDbFeeds(): Promise<{
   active: FreeFeedNormalizedMatch[];
   finishedFootball: FreeFeedNormalizedMatch[];
@@ -468,6 +847,7 @@ async function fetchOpenLigaDbFeeds(): Promise<{
   const leagues = [
     { slug: 'bl1', name: 'Bundesliga', popular: true },
     { slug: 'bl2', name: '2. Bundesliga', popular: false },
+    { slug: 'bl3', name: '3. Liga', popular: false },
     { slug: 'dfb', name: 'DFB Pokal', popular: true },
   ];
 
@@ -517,7 +897,7 @@ async function fetchOpenLigaDbFeeds(): Promise<{
         if (homeScore !== undefined && awayScore !== undefined && now - startTimeMs <= 3 * 86_400_000) {
           finishedFootball.push(rec);
         }
-      } else if (isLive || (startTimeMs >= now && startTimeMs <= now + 7 * 86_400_000)) {
+      } else if (isLive || (startTimeMs >= now && startTimeMs <= now + 10 * 86_400_000)) {
         active.push(rec);
       }
     }
@@ -526,9 +906,14 @@ async function fetchOpenLigaDbFeeds(): Promise<{
   return { active, finishedFootball };
 }
 
+/* ===========================
+   4. TheSportsDB Public API
+   =========================== */
 async function fetchTheSportsDbFeeds(): Promise<FreeFeedNormalizedMatch[]> {
   const active: FreeFeedNormalizedMatch[] = [];
   const now = Date.now();
+  const seen = new Set<string>();
+  const todayIso = formatIsoDateNairobi(0);
 
   const leagues: Array<{ id: string; sport: FreeFeedSportId; league: string; country: string; popular: boolean }> = [
     { id: '4328', sport: 'football', league: 'Premier League', country: 'England', popular: true },
@@ -540,37 +925,58 @@ async function fetchTheSportsDbFeeds(): Promise<FreeFeedNormalizedMatch[]> {
     { id: '4460', sport: 'cricket', league: 'International Cricket', country: 'International', popular: true },
   ];
 
-  const payloads = await Promise.all(
-    leagues.map((l) =>
-      safeFetchJson(
-        `https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=${l.id}`,
-        4500
-      )
-    )
-  );
+  const daySports: Array<{ q: string; sport: FreeFeedSportId; fallbackLeague: string }> = [
+    { q: 'Volleyball', sport: 'volleyball', fallbackLeague: 'International Volleyball' },
+    { q: 'Ice Hockey', sport: 'hockey', fallbackLeague: 'International Ice Hockey' },
+    { q: 'Rugby', sport: 'rugby', fallbackLeague: 'International Rugby' },
+    { q: 'Cricket', sport: 'cricket', fallbackLeague: 'International Cricket' },
+  ];
+
+  const urls = [
+    ...leagues.map((l) => ({
+      url: `https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=${l.id}`,
+      sport: l.sport,
+      league: l.league,
+      country: l.country,
+      popular: l.popular,
+    })),
+    ...daySports.map((s) => ({
+      url: `https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=${todayIso}&s=${encodeURIComponent(s.q)}`,
+      sport: s.sport,
+      league: s.fallbackLeague,
+      country: 'International',
+      popular: false,
+    })),
+  ];
+
+  const payloads = await Promise.all(urls.map((u) => safeFetchJson(u.url, 4500)));
 
   payloads.forEach((json, idx) => {
     const events = Array.isArray(json?.events) ? json.events : [];
-    const lg = leagues[idx];
+    const meta = urls[idx];
     for (const ev of events) {
       const homeTeam = String(ev?.strHomeTeam || '').trim();
       const awayTeam = String(ev?.strAwayTeam || '').trim();
       if (!homeTeam || !awayTeam) continue;
 
+      const id = `tsdb-${meta.sport}-${String(ev?.idEvent || `${homeTeam}-${awayTeam}`).replace(/[^a-zA-Z0-9_-]/g, '')}`;
+      if (seen.has(id)) continue;
+
       const isoRaw =
         ev?.strTimestamp ||
         (ev?.dateEvent && ev?.strTime ? `${ev.dateEvent}T${ev.strTime}Z` : ev?.dateEvent);
       const startTimeMs = Date.parse(String(isoRaw || ''));
-      if (!Number.isFinite(startTimeMs) || startTimeMs < now || startTimeMs > now + 7 * 86_400_000) {
+      if (!Number.isFinite(startTimeMs) || startTimeMs < now || startTimeMs > now + 10 * 86_400_000) {
         continue;
       }
 
+      seen.add(id);
       active.push({
-        id: `tsdb-${lg.sport}-${String(ev?.idEvent || `${homeTeam}-${awayTeam}`).replace(/[^a-zA-Z0-9_-]/g, '')}`,
-        sport: lg.sport,
+        id,
+        sport: meta.sport,
         source: 'thesportsdb',
-        league: String(ev?.strLeague || lg.league).trim(),
-        country: lg.country,
+        league: String(ev?.strLeague || meta.league).trim(),
+        country: meta.country,
         homeTeam,
         awayTeam,
         homeLogo: safeHttpsLogo(ev?.strHomeTeamBadge),
@@ -578,7 +984,7 @@ async function fetchTheSportsDbFeeds(): Promise<FreeFeedNormalizedMatch[]> {
         startTimeMs,
         isLive: false,
         isFinished: false,
-        popular: lg.popular,
+        popular: meta.popular,
       });
     }
   });
@@ -593,16 +999,19 @@ export async function fetchAllFreeForeverWorldwideFeeds(): Promise<FreeFeedBatch
     return cachedFreeFeeds.data;
   }
 
-  const [espnRes, oldbRes, tsdbActive] = await Promise.all([
+  const [lsRes, espnRes, oldbRes, tsdbActive] = await Promise.all([
+    fetchLiveScoreFeeds().catch(() => ({ active: [], finishedFootball: [] })),
     fetchEspnWorldwideFeeds().catch(() => ({ active: [], finishedFootball: [] })),
     fetchOpenLigaDbFeeds().catch(() => ({ active: [], finishedFootball: [] })),
     fetchTheSportsDbFeeds().catch(() => []),
   ]);
 
+  // Put LiveScore first (rich live scores/statuses), then ESPN (real bookmaker odds enrich matching LiveScore fixtures), then OpenLigaDB & TheSportsDB
   const data: FreeFeedBatchResult = {
-    activeMatches: [...espnRes.active, ...oldbRes.active, ...tsdbActive],
-    finishedFootball: [...espnRes.finishedFootball, ...oldbRes.finishedFootball],
+    activeMatches: [...lsRes.active, ...espnRes.active, ...oldbRes.active, ...tsdbActive],
+    finishedFootball: [...lsRes.finishedFootball, ...espnRes.finishedFootball, ...oldbRes.finishedFootball],
     sourceCounts: {
+      livescore: lsRes.active.length,
       espn: espnRes.active.length,
       openligadb: oldbRes.active.length,
       thesportsdb: tsdbActive.length,

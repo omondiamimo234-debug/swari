@@ -342,7 +342,7 @@ function sanitizeErrorMessage(raw: string): string {
     .slice(0, 240);
 }
 
-let activeIconResolver: () => string = () => `${PUSH_DOMAIN}/assets/logo-192.png`;
+let activeIconResolver: () => string = () => `${PUSH_DOMAIN}/api/app-icon.png?size=192`;
 
 export function setPushIconResolver(fn: () => string): void {
   activeIconResolver = fn;
@@ -360,7 +360,7 @@ function resolveNotificationIcon(): string {
   } catch {
     // Fallback below
   }
-  return `${PUSH_DOMAIN}/assets/logo-192.png`;
+  return `${PUSH_DOMAIN}/api/app-icon.png?size=192`;
 }
 
 function resolveAbsoluteClickUrl(safeRelativeUrl: string): string {
@@ -983,7 +983,7 @@ export async function sendPushNotification(params: {
   const messaging = getMessaging(adminApp);
   const iconUrl = resolveNotificationIcon();
   const absLink = resolveAbsoluteClickUrl(safeUrl);
-  const requireInteraction = category === 'deposits' || category === 'account';
+  const requireInteraction = true;
 
   let sentCount = 0;
   let failureCount = 0;
@@ -1017,11 +1017,26 @@ export async function sendPushNotification(params: {
           icon: iconUrl,
           badge: badgeUrl,
           tag: eventId,
-          requireInteraction: requireInteraction ? 'true' : 'false',
+          requireInteraction: 'true',
+          urgency: 'high',
+        },
+        android: {
+          priority: 'high',
+          ttl: 86400 * 1000,
+          notification: {
+            title,
+            body,
+            icon: iconUrl,
+            sound: 'default',
+            priority: 'max',
+            visibility: 'public',
+            defaultVibrateTimings: false,
+            vibrateTimingsMillis: [300, 120, 300, 120, 450],
+          },
         },
         webpush: {
           headers: {
-            Urgency: category === 'deposits' || category === 'account' ? 'high' : 'normal',
+            Urgency: 'high',
             TTL: '86400',
           },
           notification: {
@@ -1033,7 +1048,7 @@ export async function sendPushNotification(params: {
             renotify: true,
             requireInteraction,
             silent: false,
-            vibrate: category === 'deposits' ? [200, 80, 200, 80, 320] : [180, 80, 180],
+            vibrate: [300, 120, 300, 120, 450],
             data: {
               url: safeUrl,
               eventId,

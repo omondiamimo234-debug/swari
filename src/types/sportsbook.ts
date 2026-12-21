@@ -345,6 +345,7 @@ export interface CasinoGame {
 
 export type PaymentProviderId =
   | 'sasapay'
+  | 'astropay'
   | 'paystack'
   | 'daraja'
   | 'custom';
@@ -416,6 +417,8 @@ export interface WalletTransaction {
   providerMode?:
     | 'sasapay-live'
     | 'sasapay-sandbox'
+    | 'astropay-live'
+    | 'astropay-sandbox'
     | 'paystack-live'
     | 'custom-live'
     | 'daraja-live'
@@ -663,6 +666,7 @@ export interface PaymentGatewayConfig {
 
 export interface PaymentGatewaysMap {
   sasapay: PaymentGatewayConfig;
+  astropay: PaymentGatewayConfig;
   paystack: PaymentGatewayConfig;
   daraja: PaymentGatewayConfig;
   custom: PaymentGatewayConfig;

@@ -61,25 +61,26 @@ messaging.onBackgroundMessage((payload) => {
 
   const title = String(notif.title || data.title || 'SwariBet').slice(0, 90);
   const body = String(notif.body || data.body || 'You have a new update on SwariBet.').slice(0, 260);
-  const icon = sanitizeImageUrl(notif.icon || data.icon || FALLBACK_ICON);
-  const badge = sanitizeImageUrl(notif.badge || data.badge || FALLBACK_BADGE);
+  const rawIcon = notif.icon || data.icon || FALLBACK_ICON;
+  const icon = new URL(sanitizeImageUrl(rawIcon), self.location.origin).href;
+  const rawBadge = notif.badge || data.badge || FALLBACK_BADGE;
+  const badge = new URL(sanitizeImageUrl(rawBadge), self.location.origin).href;
   const targetUrl = sanitizeTargetUrl(
     data.url || (payload && payload.fcmOptions && payload.fcmOptions.link) || '/'
   );
   const category = String(data.category || 'announcements');
   const tag = String(data.tag || data.eventId || `swaribet-${category}`);
-  const requireInteraction =
-    data.requireInteraction === 'true' || category === 'deposits' || category === 'account';
 
   const notificationOptions = {
     body,
     icon,
     badge,
     tag,
+    timestamp: Date.now(),
     renotify: true,
-    requireInteraction,
+    requireInteraction: true,
     silent: false,
-    vibrate: category === 'deposits' ? [200, 80, 200, 80, 320] : [180, 80, 180],
+    vibrate: [300, 120, 300, 120, 450],
     data: {
       url: targetUrl,
       eventId: String(data.eventId || ''),
@@ -88,7 +89,10 @@ messaging.onBackgroundMessage((payload) => {
   };
 
   if (notif.image || data.image) {
-    notificationOptions.image = sanitizeImageUrl(notif.image || data.image);
+    notificationOptions.image = new URL(
+      sanitizeImageUrl(notif.image || data.image),
+      self.location.origin
+    ).href;
   }
 
   return self.registration.showNotification(title, notificationOptions);

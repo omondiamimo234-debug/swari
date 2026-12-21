@@ -291,7 +291,25 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const estimatedTotalDebit = Math.max(0, withdrawAmount);
   const estimatedWithdrawNet = Math.max(0, withdrawAmount - estimatedWithdrawFee);
   const activeDepositChannelObj = enabledDepositChannels.find((c) => c.id === selectedDepositMethod);
-  const isHostedDepositSelected = Boolean(activeDepositChannelObj?.hosted);
+  const isAstroPayDeposit =
+    selectedDepositGateway === 'astropay' &&
+    depositGateways.some((g) => g.id === 'astropay');
+  const isAstroPayWithdraw =
+    selectedWithdrawGateway === 'astropay' &&
+    withdrawGateways.some((g) => g.id === 'astropay');
+  const isHostedDepositSelected = isAstroPayDeposit || Boolean(activeDepositChannelObj?.hosted);
+
+  useEffect(() => {
+    if (depositGateways.length > 0 && (!selectedDepositGateway || !depositGateways.some((g) => g.id === selectedDepositGateway))) {
+      setSelectedDepositGateway(depositGateways[0].id);
+    }
+  }, [depositGateways, selectedDepositGateway]);
+
+  useEffect(() => {
+    if (withdrawGateways.length > 0 && (!selectedWithdrawGateway || !withdrawGateways.some((g) => g.id === selectedWithdrawGateway))) {
+      setSelectedWithdrawGateway(withdrawGateways[0].id);
+    }
+  }, [withdrawGateways, selectedWithdrawGateway]);
 
   const matchingAccounts = useMemo(() => {
     const active = depositAccounts.filter((a) => a.active);
@@ -646,14 +664,15 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         ? SASAPAY_NETWORK_CODES.mpesa
         : undefined;
 
+    const depositProvider: PaymentProviderId = isAstroPayDeposit ? 'astropay' : 'sasapay';
     setProcessing(true);
     try {
-      const res = await onDeposit(numericAmount, phoneToSend, 'sasapay', {
+      const res = await onDeposit(numericAmount, phoneToSend, depositProvider, {
         countryCode: selectedCountry.code,
         currency: selectedCountry.currency,
-        network: selectedDepositMethod,
+        network: isAstroPayDeposit ? 'astropay' : selectedDepositMethod,
         channel: selectedDepositMethod,
-        ...(netCode ? { networkCode: netCode } : {}),
+        ...(netCode && !isAstroPayDeposit ? { networkCode: netCode } : {}),
         ...(isHostedDepositSelected ? { checkoutMode: 'payment_link' } : {}),
       });
       if (!res.ok) {
@@ -670,7 +689,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         type: isPending ? 'pending' : 'ok',
         text: isPending
           ? res.message ||
-            'Awaiting SasaPay confirmation. Your balance updates only after server verification.'
+            (isAstroPayDeposit
+              ? 'Complete your AstroPay checkout below. Your balance updates once confirmed.'
+              : 'Awaiting SasaPay confirmation. Your balance updates only after server verification.')
           : `${baseSuccessText} Returning to game dashboard...`,
         ...(res.authorizationUrl ? { authorizationUrl: res.authorizationUrl } : {}),
       });
@@ -704,24 +725,26 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       onLogin(parsedPhone.valid ? parsedPhone.normalizedSasaPay : cleanPhone(phoneInput));
       return;
     }
-    if (!parsedPhone.valid) {
-      setNotice({
-        type: 'err',
-        text: parsedPhone.error || `Enter a valid recipient number (${selectedCountry.phonePlaceholder}).`,
-      });
-      return;
-    }
-    if (!parsedPhone.isKenyan) {
-      setNotice({
-        type: 'err',
-        text: `SasaPay withdrawals are only available for Kenyan numbers (+254). International withdrawals (${selectedCountry.name}) are not enabled.`,
-      });
-      return;
+    if (!isAstroPayWithdraw) {
+      if (!parsedPhone.valid) {
+        setNotice({
+          type: 'err',
+          text: parsedPhone.error || `Enter a valid recipient number (${selectedCountry.phonePlaceholder}).`,
+        });
+        return;
+      }
+      if (!parsedPhone.isKenyan) {
+        setNotice({
+          type: 'err',
+          text: `SasaPay withdrawals are only available for Kenyan numbers (+254). International withdrawals (${selectedCountry.name}) are not enabled.`,
+        });
+        return;
+      }
     }
     if (withdrawAmount < effectiveLimits.minWithdraw || withdrawAmount > effectiveLimits.maxWithdraw) {
       setNotice({
         type: 'err',
-        text: `Withdrawal must be between KES ${effectiveLimits.minWithdraw.toLocaleString()} and KES ${effectiveLimits.maxWithdraw.toLocaleString()}.`,
+        text: `Withdrawal must be between ${isAstroPayWithdraw ? selectedCountry.currency : 'KES'} ${effectiveLimits.minWithdraw.toLocaleString()} and ${effectiveLimits.maxWithdraw.toLocaleString()}.`,
       });
       return;
     }
@@ -745,15 +768,21 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         ? SASAPAY_NETWORK_CODES.sasapay
         : SASAPAY_NETWORK_CODES.mpesa;
 
+    const withdrawProvider: PaymentProviderId = isAstroPayWithdraw ? 'astropay' : 'sasapay';
     setProcessing(true);
     try {
-      const res = await onWithdraw(withdrawAmount, parsedPhone.normalizedSasaPay, 'sasapay', {
-        countryCode: selectedCountry.code,
-        currency: 'KES',
-        network: selectedWithdrawMethod,
-        channel: selectedWithdrawMethod,
-        networkCode: netCode,
-      });
+      const res = await onWithdraw(
+        withdrawAmount,
+        parsedPhone.valid ? parsedPhone.normalizedSasaPay : phoneInput.trim(),
+        withdrawProvider,
+        {
+          countryCode: selectedCountry.code,
+          currency: isAstroPayWithdraw ? selectedCountry.currency : 'KES',
+          network: isAstroPayWithdraw ? 'astropay' : selectedWithdrawMethod,
+          channel: selectedWithdrawMethod,
+          ...(isAstroPayWithdraw ? {} : { networkCode: netCode }),
+        }
+      );
       if (!res.ok) {
         setNotice({ type: 'err', text: res.error || 'Could not complete payout.' });
         return;
@@ -762,7 +791,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         type: res.status === 'pending' || res.status === 'pending_review' ? 'pending' : 'ok',
         text:
           res.message ||
-          `Sent KES ${withdrawAmount.toLocaleString()} to ${parsedPhone.normalizedSasaPay} (${netCode}).`,
+          (isAstroPayWithdraw
+            ? `AstroPay payout of ${selectedCountry.currency} ${withdrawAmount.toLocaleString()} submitted.`
+            : `Sent KES ${withdrawAmount.toLocaleString()} to ${parsedPhone.normalizedSasaPay} (${netCode}).`),
       });
     } finally {
       setProcessing(false);
@@ -1180,34 +1211,70 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
               {depositChannel === 'gateway' && depositGateways.length > 0 ? (
                 <>
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-2">
-                      SasaPay Deposit Channel
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      {enabledDepositChannels.map((ch) => {
-                        const active = selectedDepositMethod === ch.id;
-                        return (
-                          <button
-                            key={ch.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedDepositMethod(ch.id);
-                              if (ch.id === 'mpesa' || ch.id === 'airtel') setKeNetworkOverride(ch.id);
-                            }}
-                            className={`min-h-[42px] px-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-orange-500/20 border-orange-500 text-orange-200'
-                                : 'bg-[#151922] border-white/[0.08] text-slate-300 hover:border-white/25'
-                            }`}
-                          >
-                            <div className="text-xs font-bold leading-tight">{ch.label}</div>
-                            <div className="text-[10px] text-slate-400 font-mono">{ch.hint}</div>
-                          </button>
-                        );
-                      })}
+                  {depositGateways.length > 1 && (
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-2">
+                        Payment Gateway
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {depositGateways.map((gw) => {
+                          const active = selectedDepositGateway === gw.id;
+                          return (
+                            <button
+                              key={gw.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedDepositGateway(gw.id);
+                                setNotice(null);
+                              }}
+                              className={`min-h-[40px] px-3 rounded-xl border text-xs font-extrabold cursor-pointer transition-colors ${
+                                active
+                                  ? 'bg-amber-500/20 border-amber-500 text-amber-200'
+                                  : 'bg-[#151922] border-white/[0.08] text-slate-300 hover:border-white/25'
+                              }`}
+                            >
+                              {gw.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+                  )}
+
+                  {isAstroPayDeposit ? (
+                    <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed">
+                      <strong>AstroPay Global Checkout:</strong> Pay securely with your AstroPay Wallet, card, or local methods. Descriptor appears as <strong>SWARI SHOP</strong>.
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-2">
+                        SasaPay Deposit Channel
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {enabledDepositChannels.map((ch) => {
+                          const active = selectedDepositMethod === ch.id;
+                          return (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedDepositMethod(ch.id);
+                                if (ch.id === 'mpesa' || ch.id === 'airtel') setKeNetworkOverride(ch.id);
+                              }}
+                              className={`min-h-[42px] px-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-orange-500/20 border-orange-500 text-orange-200'
+                                  : 'bg-[#151922] border-white/[0.08] text-slate-300 hover:border-white/25'
+                              }`}
+                            >
+                              <div className="text-xs font-bold leading-tight">{ch.label}</div>
+                              <div className="text-[10px] text-slate-400 font-mono">{ch.hint}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {selectedCountry.code !== 'KE' && (
                     <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-200">
@@ -1277,7 +1344,11 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                     {processing && <Loader2 className="w-4 h-4 animate-spin" />}
                     <span>
                       {processing
-                        ? 'Waiting for SasaPay confirmation...'
+                        ? isAstroPayDeposit
+                          ? 'Starting AstroPay checkout...'
+                          : 'Waiting for SasaPay confirmation...'
+                        : isAstroPayDeposit
+                        ? `Pay via AstroPay · ${selectedCountry.currency} ${numericAmount.toLocaleString()}`
                         : isHostedDepositSelected
                         ? `Continue to SasaPay Checkout · ${selectedCountry.currency} ${numericAmount.toLocaleString()}`
                         : `Pay KES ${numericAmount.toLocaleString()}`}
@@ -1416,34 +1487,66 @@ export const WalletModal: React.FC<WalletModalProps> = ({
 
           {tab === 'withdraw' && (
             <form onSubmit={handleWithdraw} className="flex flex-col gap-3.5">
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
-                  SasaPay Withdrawal Channel
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {enabledWithdrawChannels.map((ch) => {
-                    const active = selectedWithdrawMethod === ch.id;
-                    return (
-                      <button
-                        key={ch.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedWithdrawMethod(ch.id);
-                          if (ch.id === 'mpesa' || ch.id === 'airtel') setKeNetworkOverride(ch.id);
-                        }}
-                        className={`min-h-[40px] px-3 rounded-xl border text-left transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200'
-                            : 'bg-[#151922] border-white/[0.08] text-slate-300 hover:border-white/25'
-                        }`}
-                      >
-                        <div className="text-xs font-bold leading-tight">{ch.label}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">{ch.hint}</div>
-                      </button>
-                    );
-                  })}
+              {withdrawGateways.length > 1 && (
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
+                    Payout Gateway
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {withdrawGateways.map((gw) => {
+                      const active = selectedWithdrawGateway === gw.id;
+                      return (
+                        <button
+                          key={gw.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedWithdrawGateway(gw.id);
+                            setNotice(null);
+                          }}
+                          className={`min-h-[38px] px-3 rounded-xl border text-xs font-extrabold cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200'
+                              : 'bg-[#151922] border-white/[0.08] text-slate-300 hover:border-white/25'
+                          }`}
+                        >
+                          {gw.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {!isAstroPayWithdraw && (
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">
+                    SasaPay Withdrawal Channel
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {enabledWithdrawChannels.map((ch) => {
+                      const active = selectedWithdrawMethod === ch.id;
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedWithdrawMethod(ch.id);
+                            if (ch.id === 'mpesa' || ch.id === 'airtel') setKeNetworkOverride(ch.id);
+                          }}
+                          className={`min-h-[40px] px-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200'
+                              : 'bg-[#151922] border-white/[0.08] text-slate-300 hover:border-white/25'
+                          }`}
+                        >
+                          <div className="text-xs font-bold leading-tight">{ch.label}</div>
+                          <div className="text-[10px] text-slate-400 font-mono">{ch.hint}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -1543,8 +1646,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 type="submit"
                 disabled={
                   processing ||
-                  !parsedPhone.valid ||
-                  !parsedPhone.isKenyan ||
+                  (!isAstroPayWithdraw && (!parsedPhone.valid || !parsedPhone.isKenyan)) ||
                   estimatedTotalDebit > safeRealBalance ||
                   withdrawAmount < effectiveLimits.minWithdraw
                 }
@@ -1553,9 +1655,13 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 {processing && <Loader2 className="w-4 h-4 animate-spin" />}
                 <span>
                   {processing
-                    ? 'Submitting SasaPay Payout...'
+                    ? isAstroPayWithdraw
+                      ? 'Submitting AstroPay Payout...'
+                      : 'Submitting SasaPay Payout...'
                     : estimatedTotalDebit > safeRealBalance
                     ? `Insufficient Real Balance (KES ${safeRealBalance.toLocaleString()})`
+                    : isAstroPayWithdraw
+                    ? `Withdraw via AstroPay · ${selectedCountry.currency} ${withdrawAmount.toLocaleString()}`
                     : `Withdraw KES ${withdrawAmount.toLocaleString()}`}
                 </span>
               </button>

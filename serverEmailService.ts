@@ -16,6 +16,7 @@ export interface SendEmailParams {
   ctaUrl?: string;
   badge?: string;
   imageUrl?: string;
+  logoUrl?: string;
 }
 
 export interface SendEmailResult {
@@ -114,6 +115,11 @@ function getGmailTransporter(): Transporter | null {
   return cachedTransporter;
 }
 
+function resolveDefaultLogoUrl(): string {
+  const base = (process.env.APP_URL || process.env.PUBLIC_APP_URL || 'https://swaribet.shop').replace(/\/+$/, '');
+  return `${base}/api/app-icon.png?size=192`;
+}
+
 function buildSwariBetEmailHtml(params: SendEmailParams): string {
   const safeBadge = escapeHtml(params.badge || 'SWARIBET LIVE UPDATE');
   const safeHeadline = escapeHtml(params.headline);
@@ -122,6 +128,10 @@ function buildSwariBetEmailHtml(params: SendEmailParams): string {
   const safeCtaUrl = escapeHtml(sanitizeSafeUrl(params.ctaUrl));
   const rawImg = String(params.imageUrl || '').trim();
   const safeImgUrl = /^https?:\/\//i.test(rawImg) ? escapeHtml(rawImg) : '';
+  const rawLogo = String(params.logoUrl || '').trim();
+  const safeLogoUrl = escapeHtml(
+    /^https?:\/\//i.test(rawLogo) ? rawLogo : resolveDefaultLogoUrl()
+  );
 
   return `<!doctype html>
 <html lang="en">
@@ -131,6 +141,21 @@ function buildSwariBetEmailHtml(params: SendEmailParams): string {
     <tr>
       <td align="center">
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#0c121e;border:1px solid #1e293b;border-radius:16px;overflow:hidden;">
+          <tr>
+            <td style="padding:16px 24px;background:#05080d;border-bottom:1px solid rgba(251,191,36,0.28);">
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td style="padding-right:12px;vertical-align:middle;">
+                    <img src="${safeLogoUrl}" alt="SwariBet Logo" width="40" height="40" style="width:40px;height:40px;border-radius:10px;display:block;border:1px solid rgba(251,191,36,0.45);object-fit:cover;" />
+                  </td>
+                  <td style="vertical-align:middle;">
+                    <div style="font-size:18px;font-weight:900;letter-spacing:0.3px;color:#ffffff;line-height:1.1;">Swari<span style="color:#fbbf24;">Bet</span></div>
+                    <div style="font-size:10px;font-weight:700;letter-spacing:1px;color:#94a3b8;text-transform:uppercase;margin-top:2px;">Official Notification</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
           ${safeImgUrl ? `<tr><td style="padding:0;background:#05080d;"><img src="${safeImgUrl}" alt="${safeHeadline}" width="600" style="width:100%;max-width:600px;height:auto;display:block;border:0;" /></td></tr>` : ''}
           <tr>
             <td style="padding:20px 24px 10px 24px;background:#0c121e;">
@@ -179,6 +204,12 @@ export async function sendSwariBetEmail(params: SendEmailParams): Promise<SendEm
       from: `"${fromName.replace(/"/g, '')}" <${user}>`,
       to: params.to.trim(),
       subject: String(params.subject || params.headline).slice(0, 140),
+      priority: 'high',
+      headers: {
+        'X-Priority': '1 (Highest)',
+        'X-MSMail-Priority': 'High',
+        Importance: 'High',
+      },
       text: textBody,
       html: buildSwariBetEmailHtml(params),
     });

@@ -12,8 +12,14 @@ self.addEventListener('push', (event) => {
   const body = String(payload.body || payload.message || 'Check out the latest update on SwariBet.').slice(0, 240);
   const url = String(payload.url || '/');
   const tag = String(payload.tag || 'swaribet-alert');
-  const icon = String(payload.icon || new URL('/api/app-icon.png?size=192', self.location.origin).href);
-  const badge = String(payload.badge || new URL('/api/app-badge.png?size=96', self.location.origin).href);
+  const rawIcon = String(payload.icon || '').trim();
+  const icon = rawIcon
+    ? new URL(rawIcon, self.location.origin).href
+    : new URL('/api/app-icon.png?size=192', self.location.origin).href;
+  const rawBadge = String(payload.badge || '').trim();
+  const badge = rawBadge
+    ? new URL(rawBadge, self.location.origin).href
+    : new URL('/api/app-badge.png?size=96', self.location.origin).href;
 
   event.waitUntil(
     self.registration.showNotification(title, {
@@ -21,10 +27,11 @@ self.addEventListener('push', (event) => {
       icon,
       badge,
       tag,
+      timestamp: Date.now(),
       renotify: true,
       requireInteraction: true,
       silent: false,
-      vibrate: [250, 100, 250, 100, 350],
+      vibrate: [300, 120, 300, 120, 450],
       data: { url },
     })
   );

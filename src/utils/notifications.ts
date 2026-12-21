@@ -130,10 +130,22 @@ export async function showLockscreenNotification(opts: {
 
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     try {
-      navigator.vibrate(variant === 'deposit' ? [200, 80, 200, 80, 320] : [200, 100, 220]);
+      navigator.vibrate([300, 120, 300, 120, 450]);
     } catch {
       // Ignore vibration denial
     }
+  }
+
+  // Best-effort screen wake lock while the app tab is active (browsers do not allow waking a locked OS screen from JS)
+  try {
+    const wl = (navigator as unknown as { wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+    if (wl && document.visibilityState === 'visible') {
+      void wl.request('screen').then((sentinel) => {
+        window.setTimeout(() => void sentinel.release().catch(() => {}), 8000);
+      }).catch(() => {});
+    }
+  } catch {
+    // Ignore unsupported wake lock
   }
 
   if (typeof window === 'undefined' || typeof Notification === 'undefined') {
@@ -143,22 +155,28 @@ export async function showLockscreenNotification(opts: {
     return false;
   }
 
-  const resolvedIcon =
-    icon && icon.trim()
-      ? icon.trim()
-      : `${window.location.origin}/api/app-icon.png?size=192`;
+  const resolvedIcon = (() => {
+    const candidate = icon && icon.trim() ? icon.trim() : '/api/app-icon.png?size=192';
+    try {
+      return new URL(candidate, window.location.origin).href;
+    } catch {
+      return `${window.location.origin}/api/app-icon.png?size=192`;
+    }
+  })();
   const resolvedBadge = `${window.location.origin}/api/app-badge.png?size=96`;
 
   const notifOptions: NotificationOptions & {
     renotify?: boolean;
     vibrate?: number[];
+    timestamp?: number;
   } = {
     body,
     tag,
+    timestamp: Date.now(),
     renotify: true,
     requireInteraction: true,
     silent: false,
-    vibrate: [250, 100, 250, 100, 350],
+    vibrate: [300, 120, 300, 120, 450],
     icon: resolvedIcon,
     badge: resolvedBadge,
     data: { url },

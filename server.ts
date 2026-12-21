@@ -76,6 +76,15 @@ import {
   fetchAllFreeForeverWorldwideFeeds,
   type FreeFeedNormalizedMatch,
 } from './serverFreeSportsFeeds';
+import {
+  checkAstroPayDepositStatus,
+  initAstroPayCashout,
+  initAstroPayDeposit,
+  normalizeAstroPayStatus,
+  parseAstroPayCallbackPayload,
+  resolveAstroPayBaseUrl,
+  verifyAstroPayWebhookSignature,
+} from './serverAstroPay';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -456,7 +465,7 @@ const API_INTEGRATIONS_FILE = path.join(DATA_DIR, 'api_integrations.json');
 const DEPOSIT_ACCOUNTS_FILE = path.join(DATA_DIR, 'deposit_accounts.json');
 const MANUAL_DEPOSITS_FILE = path.join(DATA_DIR, 'manual_deposits.json');
 
-type PaymentProviderId = 'sasapay' | 'paystack' | 'daraja' | 'custom';
+type PaymentProviderId = 'sasapay' | 'astropay' | 'paystack' | 'daraja' | 'custom';
 
 interface PaymentGatewayConfig {
   provider: PaymentProviderId;
@@ -486,6 +495,7 @@ interface PaymentGatewayConfig {
 
 interface PaymentGatewaysMap {
   sasapay: PaymentGatewayConfig;
+  astropay: PaymentGatewayConfig;
   paystack: PaymentGatewayConfig;
   daraja: PaymentGatewayConfig;
   custom: PaymentGatewayConfig;
@@ -680,6 +690,29 @@ function defaultGatewayFor(provider: PaymentProviderId): PaymentGatewayConfig {
         withdrawPath: '/payments/b2c/',
         quotePath: '',
       };
+    case 'astropay':
+      return {
+        provider: 'astropay',
+        label: 'AstroPay',
+        enabled: false,
+        allowDeposit: true,
+        allowWithdraw: true,
+        environment: 'sandbox',
+        baseUrl: 'https://onetouch-api-sandbox.astropay.com',
+        apiKey: '',
+        secretKey: '',
+        webhookSecret: '',
+        merchantCode: '',
+        callbackUrl: `${getPublicAppOrigin()}/api/astropay/callback`,
+        ipnUrl: `${getPublicAppOrigin()}/api/astropay/callback`,
+        shortcode: '',
+        passkey: '',
+        initiatorName: '',
+        securityCredential: '',
+        depositPath: '/merchant/v1/deposit/init',
+        withdrawPath: '/merchant/v2/cashout/init',
+        quotePath: '',
+      };
     case 'daraja':
       return {
         provider: 'daraja',
@@ -759,6 +792,7 @@ function defaultAdminIntegrations(): AdminIntegrationsStore {
       primaryProvider: 'sasapay',
       gateways: {
         sasapay: defaultGatewayFor('sasapay'),
+        astropay: defaultGatewayFor('astropay'),
         paystack: defaultGatewayFor('paystack'),
         daraja: defaultGatewayFor('daraja'),
         custom: defaultGatewayFor('custom'),
@@ -786,6 +820,8 @@ function sanitizeGatewayConfig(
   let candidateBase = raw?.baseUrl !== undefined ? String(raw.baseUrl || '').trim() : def.baseUrl;
   if (provider === 'sasapay' && (!candidateBase || candidateBase.includes('sasapay.app'))) {
     candidateBase = env === 'production' ? 'https://api.sasapay.app/api/v1' : 'https://sandbox.sasapay.app/api/v1';
+  } else if (provider === 'astropay' && (!candidateBase || candidateBase.includes('astropay.com'))) {
+    candidateBase = resolveAstroPayBaseUrl(undefined, env);
   } else if (provider === 'daraja' && (!candidateBase || candidateBase.includes('safaricom.co.ke'))) {
     candidateBase = env === 'production' ? 'https://api.safaricom.co.ke' : 'https://sandbox.safaricom.co.ke';
   }
@@ -853,7 +889,7 @@ try {
       if (rawPayment.gateways && typeof rawPayment.gateways === 'object') {
         const primaryRaw = String(rawPayment.primaryProvider || 'sasapay').toLowerCase();
         const primaryProvider: PaymentProviderId =
-          primaryRaw === 'paystack' || primaryRaw === 'daraja' || primaryRaw === 'custom'
+          primaryRaw === 'astropay' || primaryRaw === 'paystack' || primaryRaw === 'daraja' || primaryRaw === 'custom'
             ? primaryRaw
             : 'sasapay';
         adminIntegrationsStore = {
@@ -861,6 +897,7 @@ try {
             primaryProvider,
             gateways: {
               sasapay: sanitizeGatewayConfig('sasapay', rawGateways.sasapay),
+              astropay: sanitizeGatewayConfig('astropay', rawGateways.astropay),
               paystack: sanitizeGatewayConfig('paystack', rawGateways.paystack),
               daraja: sanitizeGatewayConfig('daraja', rawGateways.daraja),
               custom: sanitizeGatewayConfig('custom', rawGateways.custom),
@@ -883,7 +920,11 @@ try {
         // Migrate legacy single-gateway store cleanly (excluding any removed legacy providers)
         const legacyProviderRaw = String(rawPayment.provider || '').toLowerCase();
         const mappedProvider: PaymentProviderId | null =
-          legacyProviderRaw === 'sasapay' || legacyProviderRaw === 'paystack' || legacyProviderRaw === 'daraja' || legacyProviderRaw === 'custom'
+          legacyProviderRaw === 'sasapay' ||
+          legacyProviderRaw === 'astropay' ||
+          legacyProviderRaw === 'paystack' ||
+          legacyProviderRaw === 'daraja' ||
+          legacyProviderRaw === 'custom'
             ? legacyProviderRaw
             : null;
         if (mappedProvider) {
@@ -951,6 +992,8 @@ interface PaymentLedgerEntry {
     | 'sasapay-c2b'
     | 'sasapay-b2c'
     | 'sasapay-checkout'
+    | 'astropay-deposit'
+    | 'astropay-cashout'
     | 'paystack-charge'
     | 'paystack-transfer'
     | 'daraja-stk'
@@ -1386,6 +1429,8 @@ function getGatewayRuntimeConfig(provider: PaymentProviderId) {
   const depositCredentialsReady =
     provider === 'sasapay'
       ? Boolean(apiKey && secretKey && merchantCode)
+      : provider === 'astropay'
+      ? Boolean(apiKey && secretKey)
       : provider === 'paystack'
       ? Boolean(secretKey || apiKey)
       : provider === 'daraja'
@@ -1395,6 +1440,8 @@ function getGatewayRuntimeConfig(provider: PaymentProviderId) {
   const withdrawCredentialsReady =
     provider === 'sasapay'
       ? Boolean(apiKey && secretKey && merchantCode)
+      : provider === 'astropay'
+      ? Boolean(apiKey && secretKey)
       : provider === 'paystack'
       ? Boolean(secretKey)
       : provider === 'daraja'
@@ -1427,16 +1474,37 @@ function getGatewayRuntimeConfig(provider: PaymentProviderId) {
 }
 
 function getActiveGatewayList() {
-  // SasaPay-exclusive: only SasaPay is exposed/executed for deposits and withdrawals.
-  // Historical ledger records for other providers remain preserved and readable.
-  return [getGatewayRuntimeConfig('sasapay')];
+  return [getGatewayRuntimeConfig('sasapay'), getGatewayRuntimeConfig('astropay')];
 }
 
 function resolvePaymentConfig(
-  _operation: 'deposit' | 'withdraw',
-  _requestedProvider?: string
+  operation: 'deposit' | 'withdraw',
+  requestedProvider?: string
 ) {
-  return getGatewayRuntimeConfig('sasapay');
+  const reqId = String(requestedProvider || '').trim().toLowerCase();
+  if (reqId === 'astropay' || reqId === 'sasapay') {
+    const chosen = getGatewayRuntimeConfig(reqId);
+    if (operation === 'deposit' ? chosen.depositConfigured : chosen.withdrawConfigured) {
+      return chosen;
+    }
+  }
+  const primaryId = adminIntegrationsStore.payment.primaryProvider;
+  if (primaryId === 'astropay' || primaryId === 'sasapay') {
+    const primary = getGatewayRuntimeConfig(primaryId);
+    if (operation === 'deposit' ? primary.depositConfigured : primary.withdrawConfigured) {
+      return primary;
+    }
+  }
+  const sasa = getGatewayRuntimeConfig('sasapay');
+  const astro = getGatewayRuntimeConfig('astropay');
+  if (operation === 'deposit') {
+    if (sasa.depositConfigured) return sasa;
+    if (astro.depositConfigured) return astro;
+    return sasa;
+  }
+  if (sasa.withdrawConfigured) return sasa;
+  if (astro.withdrawConfigured) return astro;
+  return sasa;
 }
 
 function getPaymentConfig() {
@@ -4897,11 +4965,11 @@ async function startServer() {
       // Keep broadcast resilient even if FCM is not configured yet
     }
 
-    // Also run Gmail broadcast to deliverable player emails when Gmail SMTP is configured
+    // Force-send Gmail broadcast to all deliverable player emails whenever Gmail SMTP is configured
     const gmailStatus = getGmailConfigStatus();
     let emailSent = 0;
     let emailFailed = 0;
-    if (req.body?.sendEmail !== false && aiAutomationState.gmailEnabled && gmailStatus.configured) {
+    if (req.body?.sendEmail !== false && gmailStatus.configured) {
       try {
         const audience = await collectAutomationAudience('all');
         if (audience.emails.length > 0) {
@@ -4922,6 +4990,13 @@ async function startServer() {
       }
     }
 
+    const smsConfigured = Boolean(
+      (process.env.AFRICASTALKING_API_KEY && process.env.AFRICASTALKING_USERNAME) ||
+        (process.env.TWILIO_ACCOUNT_SID &&
+          process.env.TWILIO_AUTH_TOKEN &&
+          process.env.TWILIO_FROM_NUMBER)
+    );
+
     res.json({
       ok: true,
       notification: record,
@@ -4931,6 +5006,7 @@ async function startServer() {
       emailSent,
       emailFailed,
       emailConfigured: gmailStatus.configured,
+      smsConfigured,
     });
   });
 
@@ -5680,7 +5756,41 @@ async function startServer() {
         }
       }
     } catch {
-      // Fallback to branded SVG badge below
+      // Fallback to bundled real SwariBet logo below
+    }
+    try {
+      const localLogoPath = path.resolve(__dirname, 'public', 'logo-512x512.png');
+      if (fs.existsSync(localLogoPath)) {
+        const rawLogo = fs.readFileSync(localLogoPath);
+        if (isMaskable) {
+          const innerSize = Math.round(size * 0.72);
+          const inner = await sharp(rawLogo)
+            .resize(innerSize, innerSize, { fit: 'contain', background: { r: 11, g: 17, b: 27, alpha: 0 } })
+            .png()
+            .toBuffer();
+          const padded = await sharp({
+            create: {
+              width: size,
+              height: size,
+              channels: 4,
+              background: { r: 11, g: 17, b: 27, alpha: 1 },
+            },
+          })
+            .composite([{ input: inner, gravity: 'center' }])
+            .png()
+            .toBuffer();
+          res.send(padded);
+          return;
+        }
+        const png = await sharp(rawLogo)
+          .resize(size, size, { fit: 'cover', position: 'centre' })
+          .png()
+          .toBuffer();
+        res.send(png);
+        return;
+      }
+    } catch {
+      // Final SVG fallback below
     }
     const radius = isMaskable ? 0 : Math.round(size * 0.22);
     const fontSize = Math.round(size * (isMaskable ? 0.44 : 0.56));
@@ -8862,6 +8972,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
             primaryProvider: remote.payment.primaryProvider || defs.payment.primaryProvider,
             gateways: {
               sasapay: sanitizeGatewayConfig('sasapay', remote.payment.gateways.sasapay || {}, defs.payment.gateways.sasapay),
+              astropay: sanitizeGatewayConfig('astropay', remote.payment.gateways.astropay || {}, defs.payment.gateways.astropay),
               paystack: sanitizeGatewayConfig('paystack', remote.payment.gateways.paystack || {}, defs.payment.gateways.paystack),
               daraja: sanitizeGatewayConfig('daraja', remote.payment.gateways.daraja || {}, defs.payment.gateways.daraja),
               custom: sanitizeGatewayConfig('custom', remote.payment.gateways.custom || {}, defs.payment.gateways.custom),
@@ -8906,6 +9017,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     }
     const nextGateways: PaymentGatewaysMap = {
       sasapay: adminIntegrationsStore.payment.gateways.sasapay,
+      astropay: adminIntegrationsStore.payment.gateways.astropay,
       paystack: adminIntegrationsStore.payment.gateways.paystack,
       daraja: adminIntegrationsStore.payment.gateways.daraja,
       custom: adminIntegrationsStore.payment.gateways.custom,
@@ -8915,7 +9027,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       Record<PaymentProviderId, Partial<PaymentGatewayConfig>>
     >;
 
-    for (const pid of ['sasapay', 'paystack', 'daraja', 'custom'] as PaymentProviderId[]) {
+    for (const pid of ['sasapay', 'astropay', 'paystack', 'daraja', 'custom'] as PaymentProviderId[]) {
       const incoming = incomingGateways[pid];
       if (!incoming) continue;
       if (incoming.baseUrl !== undefined) {
@@ -8944,7 +9056,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
 
     const reqPrimary = String(rawPayment.primaryProvider || adminIntegrationsStore.payment.primaryProvider || 'sasapay').toLowerCase();
     const primaryProvider: PaymentProviderId =
-      reqPrimary === 'paystack' || reqPrimary === 'daraja' || reqPrimary === 'custom'
+      reqPrimary === 'astropay' || reqPrimary === 'paystack' || reqPrimary === 'daraja' || reqPrimary === 'custom'
         ? reqPrimary
         : 'sasapay';
 
@@ -9181,7 +9293,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     const raw = (req.body || {}) as Partial<PaymentGatewayConfig>;
     const providerRaw = String(raw.provider || 'sasapay').toLowerCase();
     const provider: PaymentProviderId =
-      providerRaw === 'paystack' || providerRaw === 'daraja' || providerRaw === 'custom'
+      providerRaw === 'astropay' || providerRaw === 'paystack' || providerRaw === 'daraja' || providerRaw === 'custom'
         ? providerRaw
         : 'sasapay';
     const current = getGatewayRuntimeConfig(provider);
@@ -9267,6 +9379,37 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           error: fallbackEgress?.ip
             ? `${primaryAttempt.errorMessage} Server outbound IP to whitelist: ${fallbackEgress.ip}.`
             : primaryAttempt.errorMessage,
+        });
+        return;
+      }
+
+      if (provider === 'astropay') {
+        if (!apiKey || !secretKey) {
+          res.status(400).json({
+            ok: false,
+            error: 'Enter AstroPay API Key (Merchant-Gateway-Api-Key) and Secret Key.',
+          });
+          return;
+        }
+        const astroBase = resolveAstroPayBaseUrl(baseUrl, merged.environment);
+        const probe = await checkAstroPayDepositStatus({
+          baseUrl: astroBase,
+          apiKey,
+          secretKey,
+          depositExternalId: 'SWARI-CONN-PROBE',
+        });
+        // A 404 / "not found" response proves authentication & TLS reached AstroPay OneTouch
+        const rawErr = String(probe.error || '').toLowerCase();
+        if (probe.ok || rawErr.includes('not found') || rawErr.includes('404')) {
+          res.json({
+            ok: true,
+            message: `AstroPay (${merged.environment}) connected at ${astroBase}. No customer charge was made.`,
+          });
+          return;
+        }
+        res.status(502).json({
+          ok: false,
+          error: probe.error || 'AstroPay authentication failed. Check API Key, Secret Key, and Environment.',
         });
         return;
       }
@@ -12519,6 +12662,410 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       return;
     }
     res.json({ ok: true, received: true });
+  });
+
+  // ---------------------------------------------------------------------------
+  // AstroPay OneTouch Merchant API Routes (Deposit, Cashout, Webhook, Status)
+  // ---------------------------------------------------------------------------
+  app.post('/api/astropay/deposit', requireFirebaseAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const cfg = getGatewayRuntimeConfig('astropay');
+    if (!cfg.depositConfigured) {
+      res.status(503).json({
+        ok: false,
+        code: 'PAYMENT_API_NOT_CONFIGURED',
+        error: 'AstroPay deposits are disabled until API Key & Secret Key are enabled in Admin Studio.',
+      });
+      return;
+    }
+    const rawAmount = parsePaymentAmount(req.body?.amount);
+    if (!Number.isFinite(rawAmount) || rawAmount < 1 || rawAmount > 250000) {
+      res.status(400).json({ ok: false, error: 'Deposit amount must be between 1 and 250,000.' });
+      return;
+    }
+    const amount = Number(rawAmount.toFixed(2));
+    const requestedCountry = String(req.body?.countryCode || 'KE').trim().toUpperCase().slice(0, 2) || 'KE';
+    const requestedCurrency = String(req.body?.currency || 'USD').trim().toUpperCase().slice(0, 3) || 'USD';
+    const rawPhone = String(req.body?.phone || '').trim().slice(0, 32);
+    const reference = `SWARIAP${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const astroBase = resolveAstroPayBaseUrl(cfg.baseUrl, cfg.environment);
+    const callbackUrl = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/astropay/callback', req);
+    const redirectUrl = `${getPublicAppOrigin(req)}/api/astropay/return?ref=${encodeURIComponent(reference)}`;
+
+    const result = await initAstroPayDeposit({
+      baseUrl: astroBase,
+      apiKey: cfg.apiKey,
+      secretKey: cfg.secretKey,
+      depositPath: cfg.depositPath,
+      amount,
+      currency: requestedCurrency,
+      country: requestedCountry,
+      merchantDepositId: reference,
+      merchantUserId: authUser.uid,
+      callbackUrl,
+      redirectUrl,
+      description: 'SWARI SHOP',
+    });
+
+    if (!result.ok || !result.url) {
+      recordFinancialAudit({
+        event: 'deposit_failed',
+        reference,
+        uid: authUser.uid,
+        actorEmail: authUser.email,
+        amount,
+        currency: requestedCurrency,
+        status: 'failed',
+        note: result.error || 'AstroPay deposit init failed.',
+      });
+      res.status(502).json({
+        ok: false,
+        error: result.error || 'AstroPay could not start your deposit.',
+      });
+      return;
+    }
+
+    const entry: PaymentLedgerEntry = {
+      reference,
+      providerRef: result.depositId || reference,
+      uid: authUser.uid,
+      provider: 'astropay',
+      type: 'deposit',
+      flow: 'astropay-deposit',
+      amount,
+      creditedAmount: amount,
+      fee: 0,
+      phone: rawPhone,
+      currency: requestedCurrency,
+      countryCode: requestedCountry,
+      checkoutUrl: result.url,
+      status: 'pending',
+      resultDesc: 'AstroPay checkout started. Complete payment to credit your wallet.',
+      updatedAt: Date.now(),
+    };
+    savePaymentLedgerEntry(entry, result.depositId);
+    recordFinancialAudit({
+      event: 'deposit_initiated',
+      reference,
+      uid: authUser.uid,
+      actorEmail: authUser.email,
+      amount,
+      currency: requestedCurrency,
+      status: 'pending',
+      note: `AstroPay checkout initiated (${requestedCountry}/${requestedCurrency}).`,
+    });
+
+    res.json({
+      ok: true,
+      mode: cfg.environment === 'production' ? 'astropay-live' : 'astropay-sandbox',
+      status: 'pending',
+      checkoutRequestId: reference,
+      authorizationUrl: result.url,
+      creditedAmount: amount,
+      currency: requestedCurrency,
+      message: `Complete your ${requestedCurrency} ${amount.toLocaleString()} SWARI SHOP payment on AstroPay.`,
+    });
+  });
+
+  app.post('/api/astropay/withdraw', requireFirebaseAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const cfg = getGatewayRuntimeConfig('astropay');
+    if (!cfg.withdrawConfigured) {
+      res.status(503).json({
+        ok: false,
+        code: 'PAYMENT_API_NOT_CONFIGURED',
+        error: 'AstroPay withdrawals are disabled until enabled in Admin Studio.',
+      });
+      return;
+    }
+    const rawAmount = parsePaymentAmount(req.body?.amount);
+    if (!Number.isFinite(rawAmount) || rawAmount < 1 || rawAmount > 250000) {
+      res.status(400).json({ ok: false, error: 'Withdrawal amount must be between 1 and 250,000.' });
+      return;
+    }
+    const amount = Number(rawAmount.toFixed(2));
+    const requestedCountry = String(req.body?.countryCode || 'KE').trim().toUpperCase().slice(0, 2) || 'KE';
+    const requestedCurrency = String(req.body?.currency || 'USD').trim().toUpperCase().slice(0, 3) || 'USD';
+    const rawPhone = String(req.body?.phone || '').trim().slice(0, 32);
+
+    const walletRec = playersWalletStore.get(authUser.uid);
+    const seenPending = new Set<string>();
+    let pendingWithdrawTotal = 0;
+    for (const item of paymentLedger.values()) {
+      if (
+        item.uid === authUser.uid &&
+        item.type === 'withdraw' &&
+        (item.status === 'pending' || item.status === 'pending_review') &&
+        !seenPending.has(item.reference)
+      ) {
+        seenPending.add(item.reference);
+        pendingWithdrawTotal += Number(item.totalDebit ?? item.amount) || 0;
+      }
+    }
+    const realBal = Math.max(0, Number(walletRec?.realBalance) || 0);
+    const availableForWithdraw = Math.max(0, realBal - pendingWithdrawTotal);
+    if (!walletRec || amount > availableForWithdraw) {
+      res.status(400).json({
+        ok: false,
+        error: `Insufficient available real balance. Available: ${availableForWithdraw.toLocaleString()}.`,
+      });
+      return;
+    }
+
+    const reference = `SWARIAPOUT${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const astroBase = resolveAstroPayBaseUrl(cfg.baseUrl, cfg.environment);
+    const callbackUrl = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/astropay/callback', req);
+
+    const result = await initAstroPayCashout({
+      baseUrl: astroBase,
+      apiKey: cfg.apiKey,
+      secretKey: cfg.secretKey,
+      withdrawPath: cfg.withdrawPath,
+      amount,
+      currency: requestedCurrency,
+      country: requestedCountry,
+      merchantCashoutId: reference,
+      merchantUserId: authUser.uid,
+      callbackUrl,
+      phone: rawPhone || undefined,
+    });
+
+    if (!result.ok) {
+      recordFinancialAudit({
+        event: 'withdraw_failed_reversed',
+        reference,
+        uid: authUser.uid,
+        actorEmail: authUser.email,
+        amount,
+        currency: requestedCurrency,
+        status: 'failed',
+        note: result.error || 'AstroPay cashout failed.',
+      });
+      res.status(502).json({ ok: false, error: result.error || 'AstroPay cashout failed.' });
+      return;
+    }
+
+    const entry: PaymentLedgerEntry = {
+      reference,
+      providerRef: result.cashoutId || reference,
+      uid: authUser.uid,
+      provider: 'astropay',
+      type: 'withdraw',
+      flow: 'astropay-cashout',
+      amount,
+      fee: 0,
+      totalDebit: amount,
+      phone: rawPhone,
+      currency: requestedCurrency,
+      countryCode: requestedCountry,
+      status: 'pending',
+      resultDesc: `AstroPay payout initiated (${result.status || 'PENDING'}).`,
+      updatedAt: Date.now(),
+    };
+    savePaymentLedgerEntry(entry, result.cashoutId);
+    res.json({
+      ok: true,
+      mode: cfg.environment === 'production' ? 'astropay-live' : 'astropay-sandbox',
+      status: 'pending',
+      checkoutRequestId: reference,
+      message: `AstroPay payout of ${requestedCurrency} ${amount.toLocaleString()} submitted.`,
+    });
+  });
+
+  app.post('/api/astropay/callback', (req, res) => {
+    const cfg = getGatewayRuntimeConfig('astropay');
+    const sigHeader = String(req.headers['signature'] || req.headers['x-astropay-signature'] || '');
+    const rawPayload =
+      (req as express.Request & { rawBody?: Buffer }).rawBody ||
+      Buffer.from(JSON.stringify(req.body || {}));
+    const secret = cfg.webhookSecret || cfg.secretKey;
+    const verification = verifyAstroPayWebhookSignature({
+      rawPayload,
+      signatureHeader: sigHeader,
+      secretKey: secret,
+    });
+    if (verification.rejected) {
+      res.status(401).json({ ok: false, error: 'Invalid AstroPay signature.' });
+      return;
+    }
+    const parsed = parseAstroPayCallbackPayload(req.body);
+    const entry =
+      (parsed.merchantRef ? paymentLedger.get(parsed.merchantRef) : undefined) ||
+      (parsed.providerRef ? paymentLedger.get(parsed.providerRef) : undefined);
+    if (entry && entry.provider === 'astropay' && (entry.status === 'pending' || entry.status === 'pending_review')) {
+      if (parsed.statusNormalized === 'approved') {
+        const expectedAmt = Number(entry.creditedAmount ?? entry.amount);
+        if (entry.type === 'deposit' && parsed.amount !== undefined && Math.abs(parsed.amount - expectedAmt) > 0.05) {
+          entry.verificationError = `AstroPay amount mismatch: expected ${expectedAmt}, got ${parsed.amount}.`;
+          entry.status = 'pending_review';
+        } else {
+          entry.status = 'completed';
+          entry.receiptNumber = parsed.providerRef || entry.providerRef || entry.reference;
+          entry.resultDesc = 'AstroPay confirmed transaction.';
+        }
+      } else if (parsed.statusNormalized === 'failed') {
+        entry.status = 'failed';
+        entry.resultDesc = `AstroPay transaction ${parsed.statusRaw || 'failed'}.`;
+      }
+      entry.callbackCount = (entry.callbackCount || 0) + 1;
+      entry.updatedAt = Date.now();
+      finalizePaymentLedgerEntry(entry);
+    }
+    res.status(200).json({ ok: true, received: true });
+  });
+
+  app.get('/api/astropay/status/:ref', requireFirebaseAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const ref = String(req.params.ref || '').trim().slice(0, 120);
+    const entry = paymentLedger.get(ref);
+    if (!entry || entry.provider !== 'astropay') {
+      res.status(404).json({ ok: false, error: 'AstroPay transaction not found.' });
+      return;
+    }
+    if (entry.uid !== authUser.uid && !isServerAdminEmail(authUser.email)) {
+      res.status(403).json({ ok: false, error: 'Forbidden.' });
+      return;
+    }
+    if (entry.type === 'deposit' && entry.status === 'pending' && entry.providerRef) {
+      const cfg = getGatewayRuntimeConfig('astropay');
+      if (cfg.apiKey && cfg.secretKey) {
+        const live = await checkAstroPayDepositStatus({
+          baseUrl: resolveAstroPayBaseUrl(cfg.baseUrl, cfg.environment),
+          apiKey: cfg.apiKey,
+          secretKey: cfg.secretKey,
+          depositExternalId: entry.providerRef,
+        });
+        if (live.ok) {
+          const norm = normalizeAstroPayStatus(live.status);
+          if (norm === 'approved') {
+            const expectedAmt = Number(entry.creditedAmount ?? entry.amount);
+            if (live.amount === undefined || Math.abs(live.amount - expectedAmt) <= 0.05) {
+              entry.status = 'completed';
+              entry.receiptNumber = entry.providerRef || entry.reference;
+              entry.resultDesc = 'AstroPay deposit confirmed.';
+              entry.updatedAt = Date.now();
+              finalizePaymentLedgerEntry(entry);
+            }
+          } else if (norm === 'failed') {
+            entry.status = 'failed';
+            entry.resultDesc = `AstroPay deposit ${live.status || 'failed'}.`;
+            entry.updatedAt = Date.now();
+            finalizePaymentLedgerEntry(entry);
+          }
+        }
+      }
+    }
+    const walletRec = playersWalletStore.get(entry.uid);
+    res.json({
+      ok: true,
+      status: entry.status,
+      receiptNumber: entry.receiptNumber,
+      resultDesc: entry.resultDesc,
+      wallet: walletRec
+        ? { balance: walletRec.balance, realBalance: walletRec.realBalance, fakeBalance: walletRec.fakeBalance }
+        : null,
+    });
+  });
+
+  app.get('/api/astropay/return', (req, res) => {
+    const ref = String(req.query.ref || '').trim().slice(0, 120);
+    const safeParam = ref ? `&reference=${encodeURIComponent(ref)}` : '';
+    res.redirect(`/?wallet=astropay${safeParam}`);
+  });
+
+  // Real Admin SMS Sender (supports Africa's Talking or Twilio env vars — never fakes SMS delivery)
+  app.post('/api/admin/sms/send', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    const toRaw = String(req.body?.to || '').trim();
+    const message = String(req.body?.message || '').trim().slice(0, 480);
+    if (!toRaw || !message) {
+      res.status(400).json({ ok: false, error: 'Recipient phone number and message are required.' });
+      return;
+    }
+    const recipients = toRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => /^\+?[0-9]{9,15}$/.test(s))
+      .map((s) => (s.startsWith('+') ? s : `+${s}`))
+      .slice(0, 100);
+    if (recipients.length === 0) {
+      res.status(400).json({ ok: false, error: 'Provide valid international phone numbers (e.g. +2547XXXXXXXX).' });
+      return;
+    }
+    const atKey = String(process.env.AFRICASTALKING_API_KEY || '').trim();
+    const atUser = String(process.env.AFRICASTALKING_USERNAME || '').trim();
+    const atFrom = String(process.env.AFRICASTALKING_SENDER_ID || 'SWARI').trim();
+    const twSid = String(process.env.TWILIO_ACCOUNT_SID || '').trim();
+    const twToken = String(process.env.TWILIO_AUTH_TOKEN || '').trim();
+    const twFrom = String(process.env.TWILIO_FROM_NUMBER || '').trim();
+
+    if (atKey && atUser) {
+      try {
+        const endpoint =
+          atUser.toLowerCase() === 'sandbox'
+            ? 'https://api.sandbox.africastalking.com/version1/messaging'
+            : 'https://api.africastalking.com/version1/messaging';
+        const form = new URLSearchParams({
+          username: atUser,
+          to: recipients.join(','),
+          message,
+          ...(atFrom && atUser.toLowerCase() !== 'sandbox' ? { from: atFrom } : {}),
+        });
+        const smsRes = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/x-www-form-urlencoded',
+            apiKey: atKey,
+          },
+          body: form.toString(),
+          signal: AbortSignal.timeout(15000),
+        });
+        const data = (await smsRes.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!smsRes.ok) {
+          res.status(502).json({ ok: false, provider: 'africastalking', error: `SMS failed (HTTP ${smsRes.status}).`, raw: data });
+          return;
+        }
+        res.json({ ok: true, provider: 'africastalking', sent: recipients.length, raw: data });
+        return;
+      } catch (err) {
+        res.status(502).json({ ok: false, error: err instanceof Error ? err.message : 'SMS request failed.' });
+        return;
+      }
+    }
+
+    if (twSid && twToken && twFrom) {
+      let sent = 0;
+      let failed = 0;
+      let lastError = '';
+      const authHeader = `Basic ${Buffer.from(`${twSid}:${twToken}`).toString('base64')}`;
+      for (const phone of recipients) {
+        try {
+          const form = new URLSearchParams({ To: phone, From: twFrom, Body: message });
+          const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twSid)}/Messages.json`, {
+            method: 'POST',
+            headers: { Authorization: authHeader, 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: form.toString(),
+            signal: AbortSignal.timeout(15000),
+          });
+          if (r.ok) sent += 1;
+          else {
+            failed += 1;
+            lastError = `HTTP ${r.status}`;
+          }
+        } catch (err) {
+          failed += 1;
+          lastError = err instanceof Error ? err.message : 'Network error';
+        }
+      }
+      res.status(sent > 0 ? 200 : 502).json({ ok: sent > 0, provider: 'twilio', sent, failed, ...(lastError ? { error: lastError } : {}) });
+      return;
+    }
+
+    res.status(503).json({
+      ok: false,
+      smsConfigured: false,
+      error: 'SMS provider is not configured on the server. Set AFRICASTALKING_API_KEY & AFRICASTALKING_USERNAME (or TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER).',
+    });
   });
 
   // Direct auth-gated Paystack verification endpoint (works even if server ledger restarted during checkout)

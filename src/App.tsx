@@ -292,6 +292,28 @@ const DEFAULT_ADMIN_INTEGRATIONS: AdminApiIntegrations = {
         withdrawPath: '/payments/b2c/',
         quotePath: '',
       },
+      astropay: {
+        provider: 'astropay',
+        label: 'AstroPay',
+        enabled: false,
+        allowDeposit: true,
+        allowWithdraw: true,
+        environment: 'sandbox',
+        baseUrl: 'https://onetouch-api-sandbox.astropay.com',
+        apiKey: '',
+        secretKey: '',
+        webhookSecret: '',
+        merchantCode: '',
+        callbackUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/astropay/callback`,
+        ipnUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/astropay/callback`,
+        shortcode: '',
+        passkey: '',
+        initiatorName: '',
+        securityCredential: '',
+        depositPath: '/merchant/v1/deposit/init',
+        withdrawPath: '/merchant/v2/cashout/init',
+        quotePath: '',
+      },
       paystack: {
         provider: 'paystack',
         label: 'Paystack',
@@ -3616,12 +3638,12 @@ export default function App() {
       const incomingGws = (rawPay.gateways || {}) as Partial<PaymentGatewaysMap>;
       const primaryId: PaymentProviderId =
         rawPay.primaryProvider &&
-        ['sasapay', 'paystack', 'daraja', 'custom'].includes(
+        ['sasapay', 'astropay', 'paystack', 'daraja', 'custom'].includes(
           rawPay.primaryProvider
         )
           ? rawPay.primaryProvider
           : rawPay.provider &&
-              ['sasapay', 'paystack', 'daraja', 'custom'].includes(
+              ['sasapay', 'astropay', 'paystack', 'daraja', 'custom'].includes(
                 rawPay.provider
               )
             ? rawPay.provider
@@ -3631,6 +3653,7 @@ export default function App() {
           primaryProvider: primaryId,
           gateways: {
             sasapay: { ...baseGws.sasapay, ...(incomingGws.sasapay || {}) },
+            astropay: { ...baseGws.astropay, ...(incomingGws.astropay || {}) },
             paystack: { ...baseGws.paystack, ...(incomingGws.paystack || {}) },
             daraja: { ...baseGws.daraja, ...(incomingGws.daraja || {}) },
             custom: { ...baseGws.custom, ...(incomingGws.custom || {}) },
@@ -4193,6 +4216,10 @@ export default function App() {
     const cleanPhone = normalizePhoneForStorage(phone, activeCountry.code);
     try {
       let idToken = await firebaseUser.getIdToken();
+      const chosenProvider: PaymentProviderId =
+        provider === 'astropay' ? 'astropay' : 'sasapay';
+      const depositEndpoint =
+        chosenProvider === 'astropay' ? '/api/astropay/deposit' : '/api/mpesa/deposit';
       const depositPayload = JSON.stringify({
         amount,
         phone: cleanPhone || phone,
@@ -4202,9 +4229,9 @@ export default function App() {
         ...(opts?.channel ? { channel: opts.channel } : {}),
         ...(opts?.networkCode ? { networkCode: opts.networkCode } : {}),
         ...(opts?.checkoutMode ? { checkoutMode: opts.checkoutMode } : {}),
-        provider: 'sasapay',
+        provider: chosenProvider,
       });
-      let res = await fetch('/api/mpesa/deposit', {
+      let res = await fetch(depositEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -4214,7 +4241,7 @@ export default function App() {
       });
       if (res.status === 401) {
         idToken = await firebaseUser.getIdToken(true);
-        res = await fetch('/api/mpesa/deposit', {
+        res = await fetch(depositEndpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -4227,7 +4254,7 @@ export default function App() {
       const data = await safeParseJson<{
         ok?: boolean;
         code?: string;
-        mode?: 'sasapay-live' | 'paystack-live' | 'custom-live' | 'daraja-live' | 'daraja-sandbox';
+        mode?: 'sasapay-live' | 'astropay-live' | 'astropay-sandbox' | 'paystack-live' | 'custom-live' | 'daraja-live' | 'daraja-sandbox';
         status?: 'pending' | 'completed' | 'failed';
         checkoutRequestId?: string;
         receiptNumber?: string;
@@ -4684,7 +4711,13 @@ export default function App() {
     }
     try {
       const idToken = await firebaseUser.getIdToken();
-      const res = await fetch('/api/mpesa/withdraw', {
+      const chosenWithdrawProvider: PaymentProviderId =
+        provider === 'astropay' ? 'astropay' : 'sasapay';
+      const withdrawEndpoint =
+        chosenWithdrawProvider === 'astropay' ? '/api/astropay/withdraw' : '/api/mpesa/withdraw';
+      const statusBaseEndpoint =
+        chosenWithdrawProvider === 'astropay' ? '/api/astropay/status' : '/api/mpesa/status';
+      const res = await fetch(withdrawEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -4698,7 +4731,7 @@ export default function App() {
           network: opts?.channel || opts?.network || activeCountry.defaultNetwork,
           ...(opts?.channel ? { channel: opts.channel } : {}),
           ...(opts?.networkCode ? { networkCode: opts.networkCode } : {}),
-          provider: 'sasapay',
+          provider: chosenWithdrawProvider,
           recipientName: firebaseUser.displayName || profile?.displayName || 'SwariBet Player',
         }),
       });
@@ -4706,7 +4739,7 @@ export default function App() {
       const data = await safeParseJson<{
         ok?: boolean;
         code?: string;
-        mode?: 'sasapay-live' | 'paystack-live' | 'custom-live' | 'daraja-live' | 'daraja-sandbox';
+        mode?: 'sasapay-live' | 'astropay-live' | 'astropay-sandbox' | 'paystack-live' | 'custom-live' | 'daraja-live' | 'daraja-sandbox';
         status?: 'pending' | 'completed' | 'failed';
         checkoutRequestId?: string;
         receiptNumber?: string;
@@ -4734,7 +4767,7 @@ export default function App() {
         while (Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, 3000));
           const pollRes = await fetch(
-            `/api/mpesa/status/${encodeURIComponent(data.checkoutRequestId)}`,
+            `${statusBaseEndpoint}/${encodeURIComponent(data.checkoutRequestId)}`,
             { headers: { Authorization: `Bearer ${idToken}` } }
           );
           if (pollRes.ok) {

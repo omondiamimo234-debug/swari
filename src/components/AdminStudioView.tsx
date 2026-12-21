@@ -1190,8 +1190,12 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
         passkey: g.passkey.trim(),
         initiatorName: g.initiatorName.trim(),
         securityCredential: g.securityCredential.trim(),
-        depositPath: g.depositPath.trim() || '/payments/request-payment/',
-        withdrawPath: g.withdrawPath.trim() || '/payments/b2c/',
+        depositPath:
+          g.depositPath.trim() ||
+          (g.provider === 'astropay' ? '/merchant/v1/deposit/init' : '/payments/request-payment/'),
+        withdrawPath:
+          g.withdrawPath.trim() ||
+          (g.provider === 'astropay' ? '/merchant/v2/cashout/init' : '/payments/b2c/'),
         quotePath: g.quotePath.trim(),
       };
     };
@@ -1199,6 +1203,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       primaryProvider: src.primaryProvider,
       gateways: {
         sasapay: cleanGateway('sasapay'),
+        astropay: cleanGateway('astropay'),
         paystack: cleanGateway('paystack'),
         daraja: cleanGateway('daraja'),
         custom: cleanGateway('custom'),
@@ -4382,21 +4387,23 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               </div>
 
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                SwariBet operates exclusively on <strong>SasaPay</strong> for all new deposits and withdrawals.
+                Configure <strong>SasaPay</strong> (M-Pesa / Airtel / Kenya) and <strong>AstroPay</strong> (Global Wallet &amp; Cards) side-by-side.
                 Historical transaction records from prior providers remain preserved in the ledger.
               </p>
 
               <AdminSasaPayPanel />
 
-              {/* Gateway Sub-Tab (SasaPay Exclusive) */}
-              <div className="grid grid-cols-1 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              {/* Gateway Sub-Tabs (SasaPay & AstroPay) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
                 {(
                   [
-                    { id: 'sasapay', name: 'SasaPay (Exclusive Active Gateway)' },
+                    { id: 'sasapay', name: 'SasaPay (M-Pesa / Kenya)' },
+                    { id: 'astropay', name: 'AstroPay (Global Wallet & Cards)' },
                   ] as const
                 ).map((gTab) => {
                   const gw = paymentForm.gateways[gTab.id];
                   const isSelected = gatewayTab === gTab.id;
+                  const isTabPrimary = paymentForm.primaryProvider === gTab.id;
                   return (
                     <button
                       key={gTab.id}
@@ -4413,9 +4420,11 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     >
                       <span className="truncate">{gTab.name}</span>
                       <span className="flex items-center gap-1 shrink-0">
-                        <span className="text-[9px] font-extrabold uppercase text-amber-500">
-                          Primary
-                        </span>
+                        {isTabPrimary && (
+                          <span className="text-[9px] font-extrabold uppercase text-amber-500">
+                            Primary
+                          </span>
+                        )}
                         <span
                           className={`w-2 h-2 rounded-full ${
                             gw?.enabled ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-slate-600'
@@ -4466,6 +4475,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                           {gatewayTab === 'sasapay'
                             ? 'Real-Time M-Pesa C2B STK Money In & B2C Money Out via SasaPay'
+                            : gatewayTab === 'astropay'
+                            ? 'Global AstroPay OneTouch Hosted Deposits & Cashouts (HMAC-SHA256 Signed · SWARI SHOP Descriptor)'
                             : gatewayTab === 'paystack'
                             ? 'Paystack M-Pesa Mobile Money & Card Money In / Transfers Money Out'
                             : gatewayTab === 'daraja'
@@ -4548,6 +4559,14 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                                 environment === 'production'
                                   ? 'https://api.sasapay.app/api/v1'
                                   : 'https://sandbox.sasapay.app/api/v1';
+                            } else if (
+                              gatewayTab === 'astropay' &&
+                              (!nextBase || nextBase.includes('astropay.com'))
+                            ) {
+                              nextBase =
+                                environment === 'production'
+                                  ? 'https://onetouch-api.astropay.com'
+                                  : 'https://onetouch-api-sandbox.astropay.com';
                             } else if (
                               gatewayTab === 'paystack' &&
                               (!nextBase || nextBase.includes('paystack.co'))
@@ -4698,6 +4717,18 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                               className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
                             />
                           </div>
+                        ) : gatewayTab === 'astropay' ? (
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                              AstroPay Merchant Reference / Label (Optional)
+                            </label>
+                            <input
+                              value={activeGw.merchantCode}
+                              onChange={(e) => patchActiveGw({ merchantCode: e.target.value })}
+                              placeholder="SWARI SHOP"
+                              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
+                            />
+                          </div>
                         ) : (
                           <div>
                             <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -4736,6 +4767,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                             ? 'Daraja Consumer Key'
                             : gatewayTab === 'sasapay'
                             ? 'SasaPay Client ID'
+                            : gatewayTab === 'astropay'
+                            ? 'AstroPay API Key (Merchant-Gateway-Api-Key)'
                             : gatewayTab === 'paystack'
                             ? 'Paystack Public Key (pk_live_... / pk_test_...)'
                             : 'API Key / Client ID'}
@@ -4748,6 +4781,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                           placeholder={
                             gatewayTab === 'paystack'
                               ? 'pk_test_... or pk_live_...'
+                              : gatewayTab === 'astropay'
+                              ? 'Paste AstroPay API Key'
                               : 'Enter key / Client ID'
                           }
                           className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
@@ -4759,6 +4794,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                             ? 'Daraja Consumer Secret'
                             : gatewayTab === 'sasapay'
                             ? 'SasaPay Client Secret'
+                            : gatewayTab === 'astropay'
+                            ? 'AstroPay Secret Key (HMAC Signature)'
                             : gatewayTab === 'paystack'
                             ? 'Paystack Secret Key (sk_live_... / sk_test_...)'
                             : 'Secret Key'}
@@ -4771,6 +4808,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                           placeholder={
                             gatewayTab === 'paystack'
                               ? 'sk_test_... or sk_live_...'
+                              : gatewayTab === 'astropay'
+                              ? 'Paste AstroPay Secret Key'
                               : 'Enter secret key'
                           }
                           className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"

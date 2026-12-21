@@ -99,6 +99,7 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
   const [sharedCode, setSharedCode] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedBetId, setExpandedBetId] = useState<string | null>(null);
+  const [betsSubTab, setBetsSubTab] = useState<'placed' | 'complete' | 'lost'>('placed');
 
   useEffect(() => {
     if (!message) return;
@@ -596,8 +597,56 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
             <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
               No bets placed yet. Your sports &amp; jackpot tickets will appear here.
             </div>
-          ) : (
-            placedBets.map((bet) => {
+          ) : (() => {
+            const placedList = placedBets.filter((b) => b.status === 'open');
+            const completeList = placedBets.filter(
+              (b) => b.status === 'won' || b.status === 'cashed_out'
+            );
+            const lostList = placedBets.filter((b) => b.status === 'lost');
+            const visibleBets =
+              betsSubTab === 'placed'
+                ? placedList
+                : betsSubTab === 'complete'
+                ? completeList
+                : lostList;
+
+            return (
+              <>
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                  {(
+                    [
+                      { id: 'placed' as const, label: `Placed (${placedList.length})` },
+                      { id: 'complete' as const, label: `Complete (${completeList.length})` },
+                      { id: 'lost' as const, label: `Lost (${lostList.length})` },
+                    ]
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setBetsSubTab(t.id)}
+                      className={`py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        betsSubTab === t.id
+                          ? t.id === 'lost'
+                            ? 'bg-rose-600 text-white shadow-sm'
+                            : 'bg-emerald-600 text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+
+                {visibleBets.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                    {betsSubTab === 'placed'
+                      ? 'No active placed bets right now.'
+                      : betsSubTab === 'complete'
+                      ? 'No completed winning tickets yet.'
+                      : 'No lost tickets.'}
+                  </div>
+                ) : (
+                  visibleBets.map((bet) => {
               const ev = evaluations[bet.id];
               const localMeta = getLocalTicketMeta(bet.id);
               const isExpanded = expandedBetId === bet.id;
@@ -722,6 +771,8 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                             >
                               {legStatus === 'live'
                                 ? `Live ${evLeg?.liveMinute || ''}`
+                                : legStatus === 'awaiting_result'
+                                ? 'Awaiting Result'
                                 : legStatus}
                             </span>
                           </div>
@@ -762,8 +813,20 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                     <span className="text-slate-500 font-mono tabular-nums">
                       Stake: KSh {bet.stake.toLocaleString()}
                     </span>
-                    <span className="font-mono font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                      Win: KSh {bet.potentialWin.toLocaleString()}
+                    <span
+                      className={`font-mono font-bold tabular-nums ${
+                        bet.status === 'lost'
+                          ? 'text-slate-400 dark:text-slate-500'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {bet.status === 'lost'
+                        ? 'Payout: KSh 0'
+                        : bet.status === 'won'
+                        ? `Won: KSh ${bet.potentialWin.toLocaleString()}`
+                        : bet.status === 'cashed_out'
+                        ? `Cashed: KSh ${(bet.cashoutValue ?? Math.round(bet.stake * 0.92)).toLocaleString()}`
+                        : `Win: KSh ${bet.potentialWin.toLocaleString()}`}
                     </span>
                   </div>
 
@@ -790,7 +853,10 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                 </div>
               );
             })
-          )}
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
     </div>

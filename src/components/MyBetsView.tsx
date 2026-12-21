@@ -70,7 +70,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
   onBrowseSports,
 }) => {
   const [viewMode, setViewMode] = useState<'tickets' | 'livescores'>(initialViewMode);
-  const [filter, setFilter] = useState<'all' | 'open' | 'won' | 'cashed_out' | 'lost'>('all');
+  const [filter, setFilter] = useState<'placed' | 'complete' | 'lost'>('placed');
   const [ticketQuery, setTicketQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -182,7 +182,9 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
 
   const filtered = useMemo(() => {
     return placedBets.filter((b) => {
-      if (filter !== 'all' && b.status !== filter) return false;
+      if (filter === 'placed' && b.status !== 'open') return false;
+      if (filter === 'complete' && b.status !== 'won' && b.status !== 'cashed_out') return false;
+      if (filter === 'lost' && b.status !== 'lost') return false;
       if (ticketQuery.trim()) {
         const q = ticketQuery.toLowerCase();
         const matchText = b.selections.map((s) => s.matchLabel.toLowerCase()).join(' ');
@@ -277,19 +279,22 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
 
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100 dark:border-slate-800">
               {[
-                { id: 'all', label: `All (${placedBets.length})` },
-                { id: 'open', label: `Open (${placedBets.filter((b) => b.status === 'open').length})` },
-                { id: 'won', label: `Won (${placedBets.filter((b) => b.status === 'won').length})` },
-                { id: 'cashed_out', label: 'Cashed Out' },
+                { id: 'placed', label: `Placed (${placedBets.filter((b) => b.status === 'open').length})` },
+                {
+                  id: 'complete',
+                  label: `Complete (${placedBets.filter((b) => b.status === 'won' || b.status === 'cashed_out').length})`,
+                },
                 { id: 'lost', label: `Lost (${placedBets.filter((b) => b.status === 'lost').length})` },
               ].map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setFilter(tab.id as typeof filter)}
-                  className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[36px] ${
+                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[36px] ${
                     filter === tab.id
-                      ? 'bg-emerald-600 text-white'
+                      ? tab.id === 'lost'
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-emerald-600 text-white'
                       : 'bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300'
                   }`}
                 >
@@ -710,10 +715,18 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
           <Receipt className="w-8 h-8 text-slate-400" />
           <div>
             <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-              No tickets in this view
+              {filter === 'placed'
+                ? 'No active placed bets right now'
+                : filter === 'complete'
+                ? 'No completed winning tickets yet'
+                : 'No lost tickets'}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Place a sports multi-bet, virtual ticket, or jackpot slip to follow it here.
+              {filter === 'placed'
+                ? 'Place a sports multi-bet, virtual ticket, or jackpot slip to follow it here.'
+                : filter === 'complete'
+                ? 'Winning and cashed-out tickets will appear in this tab.'
+                : 'Settled lost tickets stay hidden here away from your active bets.'}
             </p>
           </div>
           <button
@@ -808,9 +821,17 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                     </div>
                   </div>
                   <div className="rounded-lg bg-slate-50 dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-800 px-3 py-2">
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">Possible Payout</div>
-                    <div className="font-mono text-xs sm:text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5">
-                      KES {bet.potentialWin.toLocaleString()}
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {bet.status === 'lost' ? 'Payout' : bet.status === 'won' ? 'Won' : 'Possible Payout'}
+                    </div>
+                    <div
+                      className={`font-mono text-xs sm:text-sm font-bold tabular-nums mt-0.5 ${
+                        bet.status === 'lost'
+                          ? 'text-slate-400 dark:text-slate-500'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      KES {bet.status === 'lost' ? '0' : bet.potentialWin.toLocaleString()}
                     </div>
                   </div>
                   <div className="rounded-lg bg-slate-50 dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-800 px-3 py-2">

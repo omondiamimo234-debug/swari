@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, Music, Share2, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, Check, Music, Share2, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
 import { CrashPanelState, useCrashBets } from '../context/CrashBetContext';
 import { CasinoGame, WalletLedgerEntry } from '../types/sportsbook';
 import { isCasinoMuted, setCasinoMuted } from '../utils/casinoAudio';
@@ -19,7 +19,9 @@ import {
   pollServerCrashState,
   syncServerClock,
 } from '../utils/crashScheduleEngine';
+import { buildRoundNumber, formatRoundTimeHHMMSS } from '../utils/provablyFair';
 import { CrashVisualStage } from './games/CrashVisualStage';
+import { ProvablyFairRoundModal } from './games/ProvablyFairRoundModal';
 
 interface CrashGameArenaProps {
   game: CasinoGame;
@@ -196,6 +198,12 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     1: 'bet',
     2: 'bet',
   });
+  const [selectedFairRound, setSelectedFairRound] = useState<{
+    roundNumber: number;
+    multiplier: number;
+    timestamp: string;
+    mode: 'round' | 'info';
+  } | null>(null);
 
   const prevRoundPhaseRef = useRef<{ gameId: string; roundKey: string; phase: CrashRoundPhase }>({
     gameId: game.id,
@@ -848,22 +856,56 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
           </div>
         </div>
 
-        {/* Synchronized Recent Multipliers (Sleek dark studio history strip for all crash games) */}
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pt-2.5 border-t border-slate-200 dark:border-slate-800 bg-[#0E121B] -mx-3.5 sm:-mx-4 -mb-3.5 sm:-mb-4 px-3.5 sm:px-4 py-2.5 rounded-b-xl">
-          {snap.history.map((val, idx) => (
-            <span
-              key={`${snap.roundIndex}-${idx}-${val}`}
-              className={`font-mono text-xs font-bold tabular-nums shrink-0 ${
-                val >= 10
-                  ? 'text-[#F472B6]'
-                  : val >= 2
-                  ? 'text-[#B48EFF]'
-                  : 'text-[#34B4FF]'
-              }`}
-            >
-              {val.toFixed(2)}×
-            </span>
-          ))}
+        {/* Synchronized Recent Multipliers (Click any multiplier to inspect its unique Round & SHA512 hash) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2.5 border-t border-slate-200 dark:border-slate-800 bg-[#0E121B] -mx-3.5 sm:-mx-4 -mb-3.5 sm:-mb-4 px-3.5 sm:px-4 py-2 rounded-b-xl">
+          <button
+            type="button"
+            onClick={() => {
+              const latestVal = snap.history[0] ?? 1.95;
+              const rn = buildRoundNumber(game.id, snap.roundIndex, 1);
+              setSelectedFairRound({
+                roundNumber: rn,
+                multiplier: latestVal,
+                timestamp: formatRoundTimeHHMMSS(Date.now() - 14_000),
+                mode: 'info',
+              });
+            }}
+            title="What is Provably Fair?"
+            aria-label="What is Provably Fair?"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-[#38D11A]/40 bg-[#1B3316] hover:bg-[#24441D] text-[10px] font-bold text-[#86EFAC] shrink-0 cursor-pointer transition-colors"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-[#4ADE80]" />
+            <span className="hidden sm:inline">Fair</span>
+          </button>
+
+          {snap.history.map((val, idx) => {
+            const roundNum = buildRoundNumber(game.id, snap.roundIndex, idx + 1);
+            const approxMs = Date.now() - (idx + 1) * 14_000;
+            return (
+              <button
+                key={`${snap.roundIndex}-${idx}-${val}`}
+                type="button"
+                onClick={() =>
+                  setSelectedFairRound({
+                    roundNumber: roundNum,
+                    multiplier: val,
+                    timestamp: formatRoundTimeHHMMSS(approxMs),
+                    mode: 'round',
+                  })
+                }
+                title={`Round ${roundNum} — Click to view SHA512 hash`}
+                className={`px-2 py-0.5 rounded-full font-mono text-xs font-bold tabular-nums shrink-0 cursor-pointer border border-transparent hover:border-white/25 hover:bg-white/10 active:scale-95 transition-all ${
+                  val >= 10
+                    ? 'text-[#F472B6]'
+                    : val >= 2
+                    ? 'text-[#B48EFF]'
+                    : 'text-[#34B4FF]'
+                }`}
+              >
+                {val.toFixed(2)}×
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -1061,6 +1103,20 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Provably Fair Round Verification & SHA512 Hash Modal */}
+      {selectedFairRound && (
+        <ProvablyFairRoundModal
+          isOpen={true}
+          initialMode={selectedFairRound.mode}
+          gameId={game.id}
+          gameTitle={game.title}
+          roundNumber={selectedFairRound.roundNumber}
+          multiplier={selectedFairRound.multiplier}
+          timestamp={selectedFairRound.timestamp}
+          onClose={() => setSelectedFairRound(null)}
+        />
+      )}
     </div>
   );
 };

@@ -249,19 +249,10 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
         onMouseLeave={() => {
           hoveredRef.current = false;
         }}
-        className="relative w-full max-w-[460px] max-h-[90dvh] flex flex-col overflow-hidden rounded-3xl border-2 border-amber-400 bg-[#050806] text-white shadow-[0_0_32px_rgba(245,158,11,0.42),inset_0_0_0_1px_rgba(254,240,138,0.45)]"
+        className="relative w-full max-w-[460px] max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0A0F18] text-white shadow-2xl"
       >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -left-16 bottom-8 w-48 h-48 rounded-full bg-emerald-500/20 blur-3xl z-0"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-12 -bottom-12 w-52 h-52 rounded-full bg-red-600/25 blur-3xl z-0"
-        />
-
         {displayMediaUrl && (
-          <div className="relative w-full min-h-[160px] max-h-[54dvh] flex items-center justify-center overflow-hidden bg-[#050806] border-b border-amber-400/50">
+          <div className="relative w-full aspect-[16/9] max-h-[54dvh] overflow-hidden bg-[#0A0F18]">
             {isFlashVideo(visibleAd) ? (
               <video
                 src={displayMediaUrl}
@@ -270,7 +261,7 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
                 loop
                 playsInline
                 preload="auto"
-                className="relative z-10 w-full h-auto max-h-[54dvh] object-contain object-center block"
+                className="w-full h-full object-cover object-center block"
               />
             ) : (
               <img
@@ -285,20 +276,13 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
                     setImgFallback(true);
                   }
                 }}
-                className="relative z-10 w-full h-auto max-h-[54dvh] object-cover object-center block"
+                className="w-full h-full object-cover object-center block"
               />
             )}
-            <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 pr-2.5 pl-1 py-1 rounded-xl bg-black/80 border border-amber-400/90 shadow-lg">
-              <img
-                src="/assets/aistudio/48uir294af.ucarecd.net-1280x800-full-20261217-101125_09d4fed9.png"
-                alt="SwariBet"
-                className="w-7 h-7 rounded-md object-cover bg-black"
-              />
-              <span className="text-xs font-black italic tracking-tight">
-                <span className="text-slate-100">Swari</span>
-                <span className="text-amber-400">Bet</span>
-              </span>
-            </div>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0A0F18] via-[#0A0F18]/50 to-transparent"
+            />
           </div>
         )}
 
@@ -306,43 +290,38 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
           type="button"
           onClick={handleDismiss}
           aria-label="Close flash advert"
-          className="absolute top-2.5 right-2.5 z-20 min-w-[36px] min-h-[36px] rounded-full bg-black/80 hover:bg-black text-amber-200 flex items-center justify-center cursor-pointer border border-amber-400/70"
+          className="absolute top-2.5 right-2.5 z-20 min-w-[34px] min-h-[34px] rounded-full bg-black/60 hover:bg-black/85 text-white/90 flex items-center justify-center cursor-pointer backdrop-blur-sm border border-white/15"
         >
           <X className="w-4 h-4" />
         </button>
 
-        <div className="relative z-10 p-4 flex flex-col gap-2.5 shrink-0">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div
-              className={`inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide ${
-                isSupportAd ? 'text-emerald-400' : 'text-amber-300'
-              }`}
-            >
-              {isSupportAd ? (
-                <Headset className="w-3.5 h-3.5" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5" />
-              )}
-              <span>{isSupportAd ? '24/7 SwariBet Support Desk' : 'Official SwariBet Post'}</span>
-            </div>
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-b from-red-600 to-red-900 border border-amber-400 text-[10px] font-black italic text-white">
-              Play • Bet • <span className="text-yellow-300">Win Big!</span>
-            </span>
+        <div className="relative z-10 px-4 pb-4 pt-2 flex flex-col gap-2 shrink-0">
+          <div
+            className={`inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wide ${
+              isSupportAd ? 'text-emerald-400' : 'text-amber-400'
+            }`}
+          >
+            {isSupportAd ? (
+              <Headset className="w-3.5 h-3.5" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            <span>{isSupportAd ? '24/7 SwariBet Support Desk' : 'Featured on SwariBet'}</span>
           </div>
-          <h3 className="text-base font-black italic leading-snug text-white pr-4">
+          <h3 className="text-base font-bold leading-snug text-white pr-2">
             {visibleAd.title}
           </h3>
           {visibleAd.message && (
-            <p className="text-xs text-amber-50/85 leading-relaxed line-clamp-3">
+            <p className="text-xs text-slate-300 leading-relaxed line-clamp-2">
               {visibleAd.message}
             </p>
           )}
-          <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+          <div className="pt-1.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={handleCta}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-black cursor-pointer min-h-[38px] whitespace-nowrap shrink-0 bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-500 hover:from-yellow-200 hover:to-amber-400 text-slate-950 border border-yellow-100/70 shadow-[0_0_12px_rgba(245,158,11,0.4)]"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer min-h-[36px] whitespace-nowrap shrink-0 bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors"
               >
                 <span>{visibleAd.ctaLabel || (isSupportAd ? 'Open Live Support' : 'Play Now')}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -352,23 +331,23 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
                 <button
                   type="button"
                   onClick={() => handleOpenSupport(isSupportAd ? 'help' : 'chat')}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-black/70 hover:bg-black border border-amber-400/50 text-emerald-300 text-xs font-bold cursor-pointer min-h-[38px] whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-emerald-300 text-xs font-semibold cursor-pointer min-h-[36px] whitespace-nowrap shrink-0 transition-colors"
                 >
                   <Headset className="w-3.5 h-3.5" />
                   <span>{isSupportAd ? 'Help Centre' : 'Live Support'}</span>
                 </button>
               )}
             </div>
-            <span className="text-[11px] font-mono text-amber-300 tabular-nums">
+            <span className="text-[11px] font-mono text-slate-400 tabular-nums">
               {Math.max(1, Math.ceil((progressPct / 100) * (FLASH_DURATION_MS / 1000)))}s
             </span>
           </div>
         </div>
 
         {/* Auto-dismiss countdown bar (pauses on hover) */}
-        <div className="h-1.5 w-full bg-red-950 shrink-0">
+        <div className="h-1 w-full bg-white/10 shrink-0">
           <div
-            className="h-full transition-[width] duration-75 ease-linear bg-gradient-to-r from-red-500 via-amber-400 to-yellow-200"
+            className="h-full transition-[width] duration-75 ease-linear bg-gradient-to-r from-emerald-400 to-amber-400"
             style={{ width: `${progressPct}%` }}
           />
         </div>

@@ -1,11 +1,12 @@
 import { FlashAdvertPoster, NavSection } from '../types/sportsbook';
 import { resolveAiImage } from '../utils/aiImageResolver';
 
-const slideAviatorImg = resolveAiImage('slide_aviator_flight_1797796338496.jpg');
-const slideJetxImg = resolveAiImage('slide_jetx_supersonic_1797796337645.jpg');
-const slideAvionixImg = resolveAiImage('slide_avionix_interceptor_1797796340193.jpg');
+const slideAviatorImg = '/images/ai/swari_3d_aviator_crash.jpg';
+const slideSpinsTournamentImg = '/images/ai/swari_3d_spins_tournament.jpg';
+const slideCasinoVipImg = '/images/ai/swari_3d_casino_vip.jpg';
+const slideFootballLiveImg = '/images/ai/swari_3d_football_live.jpg';
+const slideMegaJackpotImg = '/images/ai/swari_3d_mega_jackpot.jpg';
 const slideVirtualFootballImg = resolveAiImage('slide_virtual_football_3d_1797796340366.jpg');
-const slideSpacemanImg = resolveAiImage('slide_spaceman_orbit_1797796340331.jpg');
 const slideVipJackpotImg = resolveAiImage('slide_vip_jackpot_support_1797796340263.jpg');
 
 export interface FeaturedGameSlide {
@@ -27,19 +28,31 @@ export interface FeaturedGameSlide {
 
 export const SLIDESHOW_AI_ART = {
   aviator: slideAviatorImg,
-  jetx: slideJetxImg,
-  avionix: slideAvionixImg,
+  spins: slideSpinsTournamentImg,
+  casinoVip: slideCasinoVipImg,
+  footballLive: slideFootballLiveImg,
+  megaJackpot: slideMegaJackpotImg,
   virtualFootball: slideVirtualFootballImg,
-  spaceman: slideSpacemanImg,
   jackpotVip: slideVipJackpotImg,
 } as const;
 
 export const MOST_PLAYED_GAME_SLIDES: FeaturedGameSlide[] = [
   {
+    id: 'featured-spins-tournament',
+    kicker: 'Spins Tournament · Daily Cash Drops',
+    title: 'Daily Spins Frenzy',
+    subtitle: 'Spin top video slots, climb the live leaderboard, and win instant KES M-Pesa prizes.',
+    imageUrl: slideSpinsTournamentImg,
+    ctaLabel: 'Play Slots',
+    href: '/casino?category=Spins%20Tournament',
+    gameId: 'gates-of-olympus',
+    meta: 'Instant Entry · Min KES 10 · Instant Payouts',
+  },
+  {
     id: 'featured-aviator',
     kicker: 'Most Played Crash · #1 in Kenya',
-    title: 'Aviator Live Multiplier Flight',
-    subtitle: 'Cash out before takeoff at up to 30,000× with instant KES M-Pesa payouts and dual auto-cashout.',
+    title: 'Aviator Live Flight',
+    subtitle: 'Cash out up to 30,000× with dual auto-cashout and instant KES M-Pesa payouts.',
     imageUrl: slideAviatorImg,
     ctaLabel: 'Play Aviator',
     href: '/casino/play/spribe/aviator',
@@ -47,48 +60,37 @@ export const MOST_PLAYED_GAME_SLIDES: FeaturedGameSlide[] = [
     meta: 'Spribe · Min KES 10 · 95% RTP · Up to 30,000×',
   },
   {
-    id: 'featured-jetx',
-    kicker: 'Supersonic Crash · Most Played',
-    title: 'JetX Twin-Engine Fighter',
-    subtitle: 'Afterburner altitude climbs with dual-bet cockpit controls and continuous zero-pause rounds.',
-    imageUrl: slideJetxImg,
-    ctaLabel: 'Play JetX',
-    href: '/casino/play/smartsoft/jetx',
-    gameId: 'jetx',
-    meta: 'SmartSoft · Min KES 10 · Up to 30,000×',
+    id: 'featured-casino-vip',
+    kicker: 'VIP Live Casino Tables',
+    title: 'Roulette, Blackjack & VIP Cards',
+    subtitle: 'Experience crystal-clear live tables and instant settlement directly in Kenyan Shillings.',
+    imageUrl: slideCasinoVipImg,
+    ctaLabel: 'Open Live Tables',
+    href: '/casino/play/vip/roulette',
+    gameId: 'vip-roulette',
+    meta: 'Live Studio · 24/7 Open Tables',
   },
   {
-    id: 'featured-avionix',
-    kicker: 'Stealth Interceptor · Top Trending',
-    title: 'Avionix Stratosphere Climb',
-    subtitle: 'Carbon-titanium supersonic cockpit with live Mach telemetry and uninterrupted high multipliers.',
-    imageUrl: slideAvionixImg,
-    ctaLabel: 'Play Avionix',
-    href: '/casino/play/avionix/1',
-    gameId: 'avionix-1',
-    meta: 'Avionix Studio · Min KES 10 · Live radar HUD',
+    id: 'featured-live-sports',
+    kicker: 'Live In-Play Odds',
+    title: '500+ Real Live & Upcoming Games',
+    subtitle: 'Live football, basketball, ice hockey, rugby, cricket & 141+ markets per match.',
+    imageUrl: slideFootballLiveImg,
+    ctaLabel: 'Bet Live Now',
+    href: '/live',
+    section: 'live',
+    meta: 'LiveScore + ESPN + OpenLigaDB + TheSportsDB',
   },
   {
-    id: 'featured-virtual-3d',
-    kicker: 'Live 3D Stadium · Real Match Action',
-    title: 'Virtual Football 3D Matchday',
-    subtitle: 'Watch 15 animated players battle under stadium floodlights with instant matchday coupons every minute.',
-    imageUrl: slideVirtualFootballImg,
-    ctaLabel: 'Watch & Bet Virtuals',
-    href: '/virtual',
-    section: 'virtual',
-    meta: 'Kiron & Pascal · 3D Broadcast & Pitchside Cam',
-  },
-  {
-    id: 'featured-spaceman',
-    kicker: 'Orbital Crash · Fan Favorite',
-    title: 'Spaceman Deep-Space Flight',
-    subtitle: 'Launch above Earth’s horizon with smooth monotonic multiplier climb and instant wallet settlement.',
-    imageUrl: slideSpacemanImg,
-    ctaLabel: 'Play Spaceman',
-    href: '/casino/play/pragmatic/spaceman',
-    gameId: 'spaceman',
-    meta: 'Pragmatic Play · Min KES 10 · Up to 30,000×',
+    id: 'featured-mega-jackpot',
+    kicker: 'Mega & Daily Jackpots',
+    title: 'Mega Jackpot Pool',
+    subtitle: 'Predict real weekend football fixtures for massive KES cash jackpots and bonus tiers.',
+    imageUrl: slideMegaJackpotImg,
+    ctaLabel: 'Play Jackpot',
+    href: '/jackpot',
+    section: 'jackpots',
+    meta: 'From KES 20 · Bonus Payouts Included',
   },
 ];
 

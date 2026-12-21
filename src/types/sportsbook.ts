@@ -58,6 +58,11 @@ export interface MatchItem {
   isLive: boolean;
   isFinished?: boolean;
   liveMinute?: string;
+  livePeriod?: string;
+  liveStatsSyncedAtMs?: number;
+  liveCorners?: number;
+  liveYellows?: number;
+  liveReds?: number;
   homeScore?: number;
   awayScore?: number;
   marketCount: number;

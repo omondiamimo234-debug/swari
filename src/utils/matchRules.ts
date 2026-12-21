@@ -15,66 +15,26 @@ export function parseLiveMinuteNumber(liveMinute?: string): number | null {
 }
 
 export function getMatchBetLock(match: MatchItem): { locked: boolean; reason?: string } {
+  if (match.isFinished) {
+    return { locked: true, reason: 'Match finished (FT)' };
+  }
   if (match.isLive) {
     const raw = (match.liveMinute || '').trim().toUpperCase();
+    // Stay OPEN throughout 1st half, Half Time (HT), 2nd half, and late minutes — lock only when officially finished/ended
     if (
-      raw.includes('HT') ||
-      raw.includes('FT') ||
-      raw.includes('AET') ||
-      raw.includes('PEN') ||
+      raw === 'FT' ||
+      raw === 'AET' ||
+      raw === 'AP' ||
+      raw === 'PEN' ||
       raw.includes('FIN') ||
-      raw.includes('END')
+      raw.includes('END') ||
+      raw.includes('POSTP') ||
+      raw.includes('CANC') ||
+      raw.includes('ABAND')
     ) {
-      return { locked: true, reason: `Market locked (${match.liveMinute})` };
-    }
-    const min = parseLiveMinuteNumber(match.liveMinute);
-    if (min !== null && min > 65) {
-      return { locked: true, reason: `Locked at ${min}' (65+ min rule)` };
+      return { locked: true, reason: `Match closed (${match.liveMinute})` };
     }
     return { locked: false };
-  }
-
-  if (typeof match.startTimeMs === 'number' && Number.isFinite(match.startTimeMs)) {
-    const diffMs = match.startTimeMs - Date.now();
-    if (diffMs <= 60_000 && diffMs >= -120_000) {
-      return { locked: true, reason: 'Last-minute kickoff lock' };
-    }
-  }
-
-  const ko = (match.kickoff || '').trim().toLowerCase();
-  if (
-    ko.includes('starting soon') ||
-    ko === 'now' ||
-    ko === '0m' ||
-    ko === '1m' ||
-    ko.includes('in 1m')
-  ) {
-    return { locked: true, reason: 'Last-minute kickoff lock' };
-  }
-
-  // Check "Today · HH:MM" or "DD/MM, HH:MM" or "HH:MM" kickoff within 60 seconds of current local time
-  if (ko.startsWith('today') || /^\d{1,2}\/\d{1,2},\s*\d{1,2}:\d{2}$/.test(ko) || /^\d{1,2}:\d{2}$/.test(ko)) {
-    const timePart = ko.match(/(\d{1,2}):(\d{2})/);
-    if (timePart) {
-      const hours = Number(timePart[1]);
-      const mins = Number(timePart[2]);
-      if (hours >= 0 && hours <= 23 && mins >= 0 && mins <= 59) {
-        const now = new Date();
-        const kickoffDate = new Date(
-          now.getFullYear(),
-          now.getMonth(),
-          now.getDate(),
-          hours,
-          mins,
-          0,
-          0
-        );
-        const diffMs = kickoffDate.getTime() - now.getTime();
-        if (diffMs <= 60_000 && diffMs >= -120_000) {
-          return { locked: true, reason: 'Last-minute kickoff lock' };
-        }
-      }
-    }
   }
 
   return { locked: false };

@@ -5042,7 +5042,7 @@ export default function App() {
       return match ? getMatchBetLock(match).locked : false;
     });
     if (lockedSelection) {
-      return `Market locked for ${lockedSelection.matchLabel} (65+ min / kickoff lock).`;
+      return `Market closed for ${lockedSelection.matchLabel} (match finished).`;
     }
     if (activeSelections.length > 25) return 'Maximum 25 selections allowed per ticket.';
     if (stake < 10) return 'Minimum stake is KSh 10.';

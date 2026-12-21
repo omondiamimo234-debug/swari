@@ -43,6 +43,11 @@ export interface FreeFeedNormalizedMatch {
   isLive: boolean;
   isFinished: boolean;
   liveMinute?: string;
+  livePeriod?: string;
+  liveStatsSyncedAtMs?: number;
+  liveCorners?: number;
+  liveYellows?: number;
+  liveReds?: number;
   statusText?: string;
   homeScore?: number;
   awayScore?: number;
@@ -403,6 +408,7 @@ async function fetchLiveScoreFeeds(): Promise<{
         }
 
         const epr = Number(ev?.Epr ?? -1);
+        const esid = Number(ev?.Esid ?? 0);
         const isFinished =
           epsUpper === 'FT' ||
           epsUpper === 'AET' ||
@@ -413,6 +419,32 @@ async function fetchLiveScoreFeeds(): Promise<{
         const isLive =
           !isFinished &&
           (reqMeta.isLiveFeed || epr === 1 || /\d+'|HT|1Q|2Q|3Q|4Q|OT|1P|2P|3P|BT|LIVE|INNINGS|DAY/i.test(epsRaw));
+
+        let livePeriod: string | undefined;
+        if (isLive) {
+          if (reqMeta.sport === 'football') {
+            if (epsUpper === 'HT' || epsUpper === 'HALF TIME' || epsUpper === 'BT') {
+              livePeriod = 'Half time';
+            } else if (esid === 2) {
+              livePeriod = '1st half';
+            } else if (esid === 3 || esid === 4) {
+              livePeriod = '2nd half';
+            } else {
+              const minMatch = epsRaw.match(/^(\d+)/);
+              if (minMatch) {
+                livePeriod = Number(minMatch[1]) > 45 ? '2nd half' : '1st half';
+              } else {
+                livePeriod = 'Live';
+              }
+            }
+          } else if (reqMeta.sport === 'basketball') {
+            livePeriod = epsRaw || 'Live';
+          } else if (reqMeta.sport === 'hockey') {
+            livePeriod = epsRaw || 'Live';
+          } else {
+            livePeriod = 'Live';
+          }
+        }
 
         const homeScore = isLive || isFinished ? parseOptionalInt(ev?.Tr1) : undefined;
         const awayScore = isLive || isFinished ? parseOptionalInt(ev?.Tr2) : undefined;
@@ -434,6 +466,8 @@ async function fetchLiveScoreFeeds(): Promise<{
           isLive,
           isFinished,
           liveMinute: isLive ? epsRaw || 'Live' : isFinished ? 'FT' : undefined,
+          livePeriod,
+          liveStatsSyncedAtMs: isLive ? now : undefined,
           statusText: epsRaw || (isFinished ? 'FT' : undefined),
           homeScore,
           awayScore,
@@ -452,6 +486,34 @@ async function fetchLiveScoreFeeds(): Promise<{
       }
     }
   });
+
+  // Fetch REAL live in-play stats (corners, yellow cards, red cards) for live soccer matches
+  const liveSoccer = active.filter((m) => m.isLive && m.sport === 'football' && m.id.startsWith('ls-football-')).slice(0, 16);
+  if (liveSoccer.length > 0) {
+    await Promise.all(
+      liveSoccer.map(async (m) => {
+        const eid = m.id.replace('ls-football-', '');
+        if (!/^\d+$/.test(eid)) return;
+        const statJson = await safeFetchJson(
+          `https://prod-public-api.livescore.com/v1/api/app/statistics/soccer/${eid}?locale=en`,
+          3000
+        );
+        const rows = Array.isArray(statJson?.Stat) ? statJson.Stat : [];
+        if (rows.length === 0) return;
+        let corners = 0;
+        let yellows = 0;
+        let reds = 0;
+        for (const r of rows) {
+          corners += Number(r?.Cos || 0) || 0;
+          yellows += Number(r?.Ycs || 0) || 0;
+          reds += (Number(r?.Rcs || 0) || 0) + (Number(r?.YRcs || 0) || 0);
+        }
+        m.liveCorners = corners;
+        m.liveYellows = yellows;
+        m.liveReds = reds;
+      })
+    );
+  }
 
   return { active, finishedFootball };
 }

@@ -51,14 +51,20 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
   onWalletDelta,
   onOpenWallet,
 }) => {
-  const [category, setCategory] = useState<'all' | CasinoCategory>('all');
+  const [category, setCategory] = useState<'all' | CasinoCategory>(() => {
+    if (typeof window === 'undefined') return 'all';
+    const cat = new URLSearchParams(window.location.search).get('category')?.toLowerCase() || '';
+    if (cat.includes('spin') || cat.includes('slot')) return 'slots';
+    if (cat.includes('crash')) return 'crash';
+    if (cat.includes('table') || cat.includes('live')) return 'table';
+    if (cat.includes('instant')) return 'instant';
+    if (cat.includes('virtual')) return 'virtuals';
+    return 'all';
+  });
   const [provider, setProvider] = useState<string>('All Studios');
   const [query, setQuery] = useState<string>('');
   const [activeLocalGame, setActiveLocalGame] = useState<CasinoGame | null>(null);
-  const casinoHeroSlides = useMemo(
-    () => MOST_PLAYED_GAME_SLIDES.filter((s) => Boolean(s.gameId)),
-    []
-  );
+  const casinoHeroSlides = useMemo(() => MOST_PLAYED_GAME_SLIDES, []);
   const [heroSlideIdx, setHeroSlideIdx] = useState(0);
 
   useEffect(() => {
@@ -137,8 +143,8 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Hero Slideshow: Most-Played Native Casino Games */}
-      <section className="relative overflow-hidden rounded-2xl bg-[#0B111B] border border-emerald-900/50 p-5 sm:p-7 min-h-[215px] flex items-end">
+      {/* Clean Full-Bleed 3D Widescreen Slideshow (Betika Casino Lobby Style) */}
+      <section className="relative overflow-hidden rounded-2xl bg-[#070B12] border border-slate-800/80 aspect-[16/7] min-h-[210px] max-h-[340px] flex items-end p-4 sm:p-6">
         {heroBgUrl ? (
           <>
             {isBgVideo ? (
@@ -148,17 +154,17 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                 muted
                 loop
                 playsInline
-                className="absolute inset-0 w-full h-full object-cover object-center opacity-90"
+                className="absolute inset-0 w-full h-full object-cover object-center"
               />
             ) : (
               <img
                 src={heroBgUrl}
-                alt="SwariBet Native Casino"
+                alt="SwariBet Casino"
                 loading="eager"
                 decoding="async"
                 fetchPriority="high"
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover object-center opacity-90 animate-cinema-kenburns"
+                className="absolute inset-0 w-full h-full object-cover object-center"
               />
             )}
           </>
@@ -171,14 +177,16 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
             decoding="async"
             fetchPriority="high"
             referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover object-center opacity-95 animate-cinema-kenburns"
+            className="absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-500"
           />
-        ) : (
-          <div className="absolute -right-12 -top-20 w-72 h-72 rounded-full bg-emerald-500/15 blur-3xl pointer-events-none" />
-        )}
+        ) : null}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#070B12]/92 via-[#070B12]/65 to-[#070B12]/25 pointer-events-none"
+          className="absolute inset-0 bg-gradient-to-r from-[#06090F]/82 via-[#06090F]/35 to-transparent pointer-events-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#06090F]/80 to-transparent pointer-events-none"
         />
 
         {casinoHeroSlides.length > 1 && (

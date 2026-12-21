@@ -2305,6 +2305,11 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
               isLive: ev.isLive,
               isFinished: false,
               liveMinute: ev.isLive ? ev.liveMinute || 'Live' : undefined,
+              livePeriod: ev.isLive ? ev.livePeriod : undefined,
+              liveStatsSyncedAtMs: ev.isLive ? ev.liveStatsSyncedAtMs : undefined,
+              liveCorners: ev.isLive ? ev.liveCorners : undefined,
+              liveYellows: ev.isLive ? ev.liveYellows : undefined,
+              liveReds: ev.isLive ? ev.liveReds : undefined,
               homeScore: ev.isLive ? ev.homeScore : undefined,
               awayScore: ev.isLive ? ev.awayScore : undefined,
               marketCount: ev.sport === 'football' ? 54 : ev.sport === 'basketball' ? 17 : 10,
@@ -4997,11 +5002,11 @@ async function startServer() {
   // Autonomous AI Auto-Post & Publish + Daily/New-Client/New-Device Push & Gmail
   // ---------------------------------------------------------------------------
   const AI_POST_COVER_FILES: Record<string, string> = {
-    sports: 'casino_footballx_match_1797534789865.jpg',
-    live: 'casino_turbo_league_1797534850523.jpg',
-    jackpot: 'casino_virtual_worldcup_1797534848771.jpg',
-    aviator: 'aviator_spribe_hero_1797762729836.jpg',
-    casino: 'roulette_vip_studio_1797762734144.jpg',
+    sports: 'swari_3d_football_live.jpg',
+    live: 'swari_3d_football_live.jpg',
+    jackpot: 'swari_3d_mega_jackpot.jpg',
+    aviator: 'swari_3d_aviator_crash.jpg',
+    casino: 'swari_3d_spins_tournament.jpg',
   };
 
   app.get('/api/ai-post-cover/:theme', (req, res) => {
@@ -5309,7 +5314,7 @@ async function startServer() {
         model: 'gemini-helium',
         input: promptContext,
         system_instruction:
-          'You are the autonomous growth editor for SwariBet Kenya (licensed BCLB 42098, 18+ play responsibly, never promise guaranteed wins). Match the official SwariBet brand poster style: bold, glossy obsidian-black, metallic gold, ruby-red & emerald sportsbook energy with the signature tagline "Play • Bet • Win Big!". Keep headlines punchy, celebratory, and high-contrast like a gold-and-red sports betting promo banner. Return valid JSON matching the exact schema. Keep postTitle <= 72 chars, postSubtitle <= 160 chars, postBadge <= 22 chars, ctaLabel <= 24 chars, target one of ["sports","live","jackpots","casino","aviator"], coverTheme one of ["sports","live","jackpot","aviator","casino"], pushTitle <= 68 chars, pushBody <= 190 chars, emailSubject <= 90 chars, emailBody <= 520 chars.',
+          'You are the autonomous growth editor for SwariBet Kenya (licensed BCLB 42098, 18+ play responsibly, never promise guaranteed wins). Write crisp, modern editorial copy designed to pair with a clean full-bleed 3D widescreen hero photograph — never ask for cluttered poster borders or heavy overlays. Return valid JSON matching the exact schema. Keep postTitle <= 72 chars, postSubtitle <= 160 chars, postBadge <= 22 chars, ctaLabel <= 24 chars, target one of ["sports","live","jackpots","casino","aviator"], coverTheme one of ["sports","live","jackpot","aviator","casino"], pushTitle <= 68 chars, pushBody <= 190 chars, emailSubject <= 90 chars, emailBody <= 520 chars.',
         store: false,
         response_format: {
           type: 'text',
@@ -5451,6 +5456,8 @@ async function startServer() {
       const gmailStatus = getGmailConfigStatus();
       let emailNote = '';
       if (aiAutomationState.gmailEnabled && gmailStatus.configured && audience.emails.length > 0) {
+        const publicSiteOrigin = (process.env.APP_URL || 'https://swaribet.shop').replace(/\/+$/, '');
+        const emailImageUrl = `${publicSiteOrigin}/api/ai-post-cover/${coverTheme}`;
         const bulkRes = await sendBulkSwariBetEmails({
           recipients: audience.emails,
           subject: emailSubject,
@@ -5459,6 +5466,7 @@ async function startServer() {
           ctaLabel,
           ctaUrl: targetUrl,
           badge: postBadge,
+          imageUrl: emailImageUrl,
         });
         emailSent = bulkRes.sent;
         emailFailed = bulkRes.failed;
@@ -13786,6 +13794,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           'User-agent: *',
           'Allow: /',
           'Allow: /api/og-image.jpg',
+          'Allow: /api/ai-post-cover/',
+          'Allow: /images/ai/',
           'Disallow: /api/',
           'Disallow: /admin',
           'Disallow: /admin/',
@@ -13796,7 +13806,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       );
   });
 
-  // Dynamic sitemap.xml with core hubs, casino games, and live sportsbook fixtures
+  // Dynamic sitemap.xml with image sitemap extensions, all 10 sports, casino categories, games, and live fixtures
   app.get('/sitemap.xml', (req, res) => {
     const origin = resolveOriginUrl(req);
     const today = new Date().toISOString().slice(0, 10);
@@ -13808,13 +13818,127 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&apos;');
 
-    const urls: Array<{ loc: string; changefreq: string; priority: string }> = [
-      { loc: `${origin}/`, changefreq: 'hourly', priority: '1.0' },
-      { loc: `${origin}/live`, changefreq: 'always', priority: '0.95' },
-      { loc: `${origin}/jackpots`, changefreq: 'daily', priority: '0.9' },
-      { loc: `${origin}/casino`, changefreq: 'daily', priority: '0.9' },
-      { loc: `${origin}/aviator`, changefreq: 'daily', priority: '0.9' },
-      { loc: `${origin}/virtuals`, changefreq: 'hourly', priority: '0.85' },
+    type SitemapEntry = {
+      loc: string;
+      changefreq: string;
+      priority: string;
+      images?: Array<{ loc: string; title: string; caption?: string }>;
+    };
+
+    const urls: SitemapEntry[] = [
+      {
+        loc: `${origin}/`,
+        changefreq: 'hourly',
+        priority: '1.0',
+        images: [
+          {
+            loc: `${origin}/images/ai/swari_3d_football_live.jpg`,
+            title: 'SwariBet Live Sports Betting — 10 Sports & Real-Time Odds',
+            caption: 'Live football, basketball, tennis, rugby, cricket, ice hockey, baseball, Am. football, volleyball and MMA odds.',
+          },
+          {
+            loc: `${origin}/images/ai/swari_3d_spins_tournament.jpg`,
+            title: 'SwariBet Daily Spins Frenzy Casino Tournament',
+            caption: '3D slots and daily spins leaderboard tournaments with instant M-Pesa payouts.',
+          },
+        ],
+      },
+      {
+        loc: `${origin}/live`,
+        changefreq: 'always',
+        priority: '0.95',
+        images: [
+          {
+            loc: `${origin}/images/ai/swari_3d_football_live.jpg`,
+            title: 'SwariBet Live In-Play Betting',
+          },
+        ],
+      },
+      {
+        loc: `${origin}/jackpot`,
+        changefreq: 'daily',
+        priority: '0.92',
+        images: [
+          {
+            loc: `${origin}/images/ai/swari_3d_mega_jackpot.jpg`,
+            title: 'SwariBet Mega Jackpot',
+          },
+        ],
+      },
+      {
+        loc: `${origin}/jackpots`,
+        changefreq: 'daily',
+        priority: '0.9',
+        images: [
+          {
+            loc: `${origin}/images/ai/swari_3d_mega_jackpot.jpg`,
+            title: 'SwariBet Daily & Mega Jackpots',
+          },
+        ],
+      },
+      {
+        loc: `${origin}/casino`,
+        changefreq: 'daily',
+        priority: '0.92',
+        images: [
+          {
+            loc: `${origin}/images/ai/swari_3d_spins_tournament.jpg`,
+            title: 'SwariBet Casino Lobby',
+          },
+          {
+            loc: `${origin}/images/ai/swari_3d_casino_vip.jpg`,
+            title: 'SwariBet VIP Roulette & Live Casino Tables',
+          },
+        ],
+      },
+      {
+        loc: `${origin}/casino?category=Spins%20Tournament`,
+        changefreq: 'daily',
+        priority: '0.92',
+        images: [
+          {
+            loc: `${origin}/images/ai/swari_3d_spins_tournament.jpg`,
+            title: 'Spins Tournament — Daily Spins Frenzy',
+          },
+        ],
+      },
+      { loc: `${origin}/casino?category=slots`, changefreq: 'daily', priority: '0.85' },
+      { loc: `${origin}/casino?category=crash`, changefreq: 'daily', priority: '0.88' },
+      {
+        loc: `${origin}/casino?category=table`,
+        changefreq: 'daily',
+        priority: '0.82',
+        images: [
+          {
+            loc: `${origin}/images/ai/swari_3d_casino_vip.jpg`,
+            title: 'SwariBet Table Games — Roulette & Blackjack',
+          },
+        ],
+      },
+      { loc: `${origin}/casino?category=instant`, changefreq: 'daily', priority: '0.82' },
+      {
+        loc: `${origin}/aviator`,
+        changefreq: 'daily',
+        priority: '0.95',
+        images: [
+          {
+            loc: `${origin}/images/ai/swari_3d_aviator_crash.jpg`,
+            title: 'SwariBet Aviator Crash Game up to 30,000x',
+          },
+        ],
+      },
+      { loc: `${origin}/virtuals`, changefreq: 'hourly', priority: '0.88' },
+      // All 10 sports categories in Betika Kenya order
+      { loc: `${origin}/?sport=football`, changefreq: 'hourly', priority: '0.9' },
+      { loc: `${origin}/?sport=basketball`, changefreq: 'hourly', priority: '0.85' },
+      { loc: `${origin}/?sport=tennis`, changefreq: 'hourly', priority: '0.85' },
+      { loc: `${origin}/?sport=rugby`, changefreq: 'daily', priority: '0.8' },
+      { loc: `${origin}/?sport=cricket`, changefreq: 'daily', priority: '0.8' },
+      { loc: `${origin}/?sport=ice_hockey`, changefreq: 'daily', priority: '0.8' },
+      { loc: `${origin}/?sport=baseball`, changefreq: 'daily', priority: '0.78' },
+      { loc: `${origin}/?sport=american_football`, changefreq: 'daily', priority: '0.78' },
+      { loc: `${origin}/?sport=volleyball`, changefreq: 'daily', priority: '0.76' },
+      { loc: `${origin}/?sport=mma`, changefreq: 'daily', priority: '0.8' },
     ];
 
     const seenLoc = new Set(urls.map((u) => u.loc));
@@ -13822,27 +13946,48 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       const loc = `${origin}/casino/play/${encodeURIComponent(game.slug || game.id)}`;
       if (!seenLoc.has(loc)) {
         seenLoc.add(loc);
-        urls.push({ loc, changefreq: 'weekly', priority: '0.75' });
+        const rawImg = game.imageUrl;
+        const absImg =
+          rawImg && /^https?:\/\//i.test(rawImg)
+            ? rawImg
+            : rawImg && rawImg.startsWith('/')
+              ? `${origin}${rawImg}`
+              : undefined;
+        urls.push({
+          loc,
+          changefreq: 'weekly',
+          priority: '0.78',
+          images: absImg
+            ? [{ loc: absImg, title: `${game.title} — Play on SwariBet` }]
+            : undefined,
+        });
       }
     }
 
     const cachedMatches = cache.get('sportscore_all_matches_v4') as
-      | CachedEntry<{ matches: Array<{ id?: string }> }>
+      | CachedEntry<{ matches: Array<{ id?: string; homeTeam?: string; awayTeam?: string }> }>
       | undefined;
-    for (const m of (cachedMatches?.data?.matches || []).slice(0, 80)) {
+    for (const m of (cachedMatches?.data?.matches || []).slice(0, 150)) {
       if (!m.id) continue;
       const loc = `${origin}/match/${encodeURIComponent(m.id)}`;
       if (!seenLoc.has(loc)) {
         seenLoc.add(loc);
-        urls.push({ loc, changefreq: 'hourly', priority: '0.7' });
+        urls.push({ loc, changefreq: 'hourly', priority: '0.72' });
       }
     }
 
     const body = urls
-      .map(
-        (u) =>
-          `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
-      )
+      .map((u) => {
+        const imgXml = (u.images || [])
+          .map(
+            (img) =>
+              `\n    <image:image>\n      <image:loc>${escapeXml(img.loc)}</image:loc>\n      <image:title>${escapeXml(img.title)}</image:title>${
+                img.caption ? `\n      <image:caption>${escapeXml(img.caption)}</image:caption>` : ''
+              }\n    </image:image>`
+          )
+          .join('');
+        return `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>${imgXml}\n  </url>`;
+      })
       .join('\n');
 
     res
@@ -13852,7 +13997,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         'Cache-Control': 'public, max-age=1800',
       })
       .send(
-        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`
+        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${body}\n</urlset>\n`
       );
   });
 

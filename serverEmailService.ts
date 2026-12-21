@@ -15,6 +15,7 @@ export interface SendEmailParams {
   ctaLabel?: string;
   ctaUrl?: string;
   badge?: string;
+  imageUrl?: string;
 }
 
 export interface SendEmailResult {
@@ -119,22 +120,22 @@ function buildSwariBetEmailHtml(params: SendEmailParams): string {
   const safeBody = escapeHtml(params.body).replace(/\n/g, '<br/>');
   const safeCtaLabel = escapeHtml(params.ctaLabel || 'Open SwariBet');
   const safeCtaUrl = escapeHtml(sanitizeSafeUrl(params.ctaUrl));
+  const rawImg = String(params.imageUrl || '').trim();
+  const safeImgUrl = /^https?:\/\//i.test(rawImg) ? escapeHtml(rawImg) : '';
 
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
-<body style="margin:0;padding:0;background:#050806;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#f8fafc;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#050806;padding:24px 12px;">
+<body style="margin:0;padding:0;background:#070b12;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#f8fafc;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#070b12;padding:24px 12px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#080c09;border:2px solid #f59e0b;border-radius:20px;overflow:hidden;box-shadow:0 0 24px rgba(245,158,11,0.28);">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#0c121e;border:1px solid #1e293b;border-radius:16px;overflow:hidden;">
+          ${safeImgUrl ? `<tr><td style="padding:0;background:#05080d;"><img src="${safeImgUrl}" alt="${safeHeadline}" width="600" style="width:100%;max-width:600px;height:auto;display:block;border:0;" /></td></tr>` : ''}
           <tr>
-            <td style="padding:22px 24px;background:linear-gradient(125deg,#052e16 0%,#090d0a 52%,#450a0a 100%);border-bottom:2px solid #f59e0b;">
-              <div style="font-size:20px;font-weight:900;font-style:italic;letter-spacing:-0.3px;">
-                <span style="color:#f8fafc;">Swari</span><span style="color:#fbbf24;">Bet</span>
-              </div>
-              <div style="display:inline-block;margin-top:8px;padding:3px 10px;border-radius:999px;background:linear-gradient(180deg,#dc2626,#7f1d1d);border:1px solid #fbbf24;font-size:10px;font-weight:900;letter-spacing:1px;color:#fef08a;text-transform:uppercase;">${safeBadge}</div>
-              <div style="margin-top:10px;font-size:22px;font-weight:900;font-style:italic;color:#ffffff;line-height:1.25;">${safeHeadline}</div>
+            <td style="padding:20px 24px 10px 24px;background:#0c121e;">
+              <div style="font-size:11px;font-weight:800;letter-spacing:1px;color:#fbbf24;text-transform:uppercase;">${safeBadge}</div>
+              <div style="margin-top:6px;font-size:22px;font-weight:800;color:#ffffff;line-height:1.25;">${safeHeadline}</div>
             </td>
           </tr>
           <tr>
@@ -196,6 +197,7 @@ export async function sendBulkSwariBetEmails(params: {
   ctaLabel?: string;
   ctaUrl?: string;
   badge?: string;
+  imageUrl?: string;
   maxRecipients?: number;
 }): Promise<BulkEmailResult> {
   const status = getGmailConfigStatus();
@@ -234,6 +236,7 @@ export async function sendBulkSwariBetEmails(params: {
       ctaLabel: params.ctaLabel,
       ctaUrl: params.ctaUrl,
       badge: params.badge,
+      imageUrl: params.imageUrl,
     });
     if (res.sent) {
       sent += 1;

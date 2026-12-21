@@ -1188,7 +1188,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
               );
             })()
           ) : (
-            <div className="relative min-h-[228px] sm:min-h-[272px] flex items-end bg-[#050806] border-2 border-amber-400/95 rounded-2xl overflow-hidden shadow-[0_0_26px_rgba(245,158,11,0.34),inset_0_0_0_1px_rgba(254,240,138,0.45)]">
+            <div className="relative aspect-[16/7] min-h-[210px] max-h-[340px] flex items-end bg-[#070B12] rounded-2xl overflow-hidden border border-slate-800/80">
               {!heroImgFailed[activeSlide.id] && activeSlide.slide.imageUrl ? (
                 isVideoMedia(activeSlide.slide.imageUrl, activeSlide.slide.mediaType) ? (
                   <video
@@ -1200,7 +1200,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     onError={() =>
                       setHeroImgFailed((prev) => ({ ...prev, [activeSlide.id]: true }))
                     }
-                    className="absolute inset-0 w-full h-full object-cover object-center opacity-55"
+                    className="absolute inset-0 w-full h-full object-cover object-center"
                   />
                 ) : (
                   <img
@@ -1210,77 +1210,40 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     onError={() =>
                       setHeroImgFailed((prev) => ({ ...prev, [activeSlide.id]: true }))
                     }
-                    className="absolute inset-0 w-full h-full object-cover object-center opacity-55"
+                    className="absolute inset-0 w-full h-full object-cover object-center"
                   />
                 )
               ) : (
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 bg-[radial-gradient(ellipse_at_22%_35%,rgba(16,185,129,0.28),transparent_55%),radial-gradient(ellipse_at_82%_68%,rgba(220,38,38,0.32),transparent_55%),#050806]"
+                <img
+                  src="/images/ai/swari_3d_football_live.jpg"
+                  alt={activeSlide.slide.title}
+                  className="absolute inset-0 w-full h-full object-cover object-center"
                 />
               )}
-              {/* Obsidian vignette + signature emerald/crimson swoosh glows */}
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-[linear-gradient(105deg,rgba(4,7,5,0.94)_0%,rgba(6,16,10,0.78)_48%,rgba(36,6,8,0.72)_100%)]"
+                className="absolute inset-0 bg-gradient-to-r from-[#06090F]/82 via-[#06090F]/35 to-transparent"
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute -left-16 -top-12 w-56 h-56 rounded-full bg-emerald-500/20 blur-3xl"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -right-14 -bottom-16 w-64 h-64 rounded-full bg-red-600/25 blur-3xl"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-gradient-to-r from-transparent via-amber-400 to-transparent opacity-90"
+                className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#06090F]/80 to-transparent"
               />
 
-              {/* Signature SwariBet Emblem Stamp */}
-              <div className="hidden sm:flex items-center justify-center absolute right-6 top-1/2 -translate-y-1/2 z-10 pointer-events-none">
-                <div className="w-36 h-36 md:w-44 md:h-44 rounded-3xl p-1 bg-gradient-to-br from-yellow-200 via-amber-500 to-yellow-700 shadow-[0_0_28px_rgba(245,158,11,0.45)]">
-                  <img
-                    src="/assets/aistudio/48uir294af.ucarecd.net-1280x800-full-20261217-101125_09d4fed9.png"
-                    alt="SwariBet Official Emblem"
-                    className="w-full h-full object-cover rounded-[20px] bg-black"
-                  />
-                </div>
-              </div>
-
-              <div className="relative z-10 w-full p-4 sm:p-6 sm:pr-56 flex flex-col justify-between gap-3">
-                <div className="max-w-xl">
-                  <div className="flex items-center gap-2 flex-wrap mb-1.5">
-                    <img
-                      src="/assets/aistudio/48uir294af.ucarecd.net-1280x800-full-20261217-101125_09d4fed9.png"
-                      alt="SwariBet"
-                      className="sm:hidden w-9 h-9 rounded-lg border border-amber-400 object-cover bg-black shrink-0"
-                    />
-                    <span className="text-sm sm:text-base font-black italic tracking-tight leading-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
-                      <span className="text-slate-100">Swari</span>
-                      <span className="bg-gradient-to-b from-yellow-200 via-amber-400 to-amber-500 bg-clip-text text-transparent">
-                        Bet
-                      </span>
-                    </span>
-                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-gradient-to-b from-red-600 to-red-800 border border-amber-400/90 text-[10px] font-black uppercase tracking-wider text-amber-200 shadow-[0_2px_8px_rgba(220,38,38,0.45)]">
-                      {activeSlide.slide.kicker || 'Promo'}
-                    </span>
-                  </div>
-
-                  <h2 className="text-lg sm:text-2xl font-black italic text-white leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+              <div className="relative z-10 w-full p-4 sm:p-6 flex flex-col justify-between gap-3">
+                <div className="max-w-lg">
+                  {activeSlide.slide.kicker && (
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300 drop-shadow">
+                      {activeSlide.slide.kicker}
+                    </div>
+                  )}
+                  <h2 className="text-lg sm:text-2xl font-extrabold text-white mt-0.5 leading-tight drop-shadow">
                     {activeSlide.slide.title}
                   </h2>
                   {activeSlide.slide.subtitle && (
-                    <p className="text-xs sm:text-sm text-amber-50/90 mt-1 line-clamp-2 max-w-lg">
+                    <p className="text-xs sm:text-sm text-slate-100/90 mt-1 line-clamp-2 drop-shadow-sm">
                       {activeSlide.slide.subtitle}
                     </p>
                   )}
-
-                  {/* Signature crimson Play • Bet • Win Big! ribbon */}
-                  <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-b from-red-600 via-red-700 to-red-900 border border-amber-400 shadow-[0_2px_10px_rgba(220,38,38,0.5)]">
-                    <span className="text-[11px] font-extrabold italic text-white">Play • Bet •</span>
-                    <span className="text-[11px] font-black italic text-yellow-300">Win Big!</span>
-                  </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-3">
@@ -1292,7 +1255,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         aria-label={`Slide ${idx + 1}`}
                         onClick={() => setHeroIndex(idx)}
                         className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                          idx === heroIndex ? 'w-6 bg-amber-400' : 'w-2 bg-white/30 hover:bg-white/50'
+                          idx === heroIndex ? 'w-7 bg-amber-400' : 'w-2 bg-white/40 hover:bg-white/70'
                         }`}
                       />
                     ))}
@@ -1308,7 +1271,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         )
                       }
                       aria-label="Share poster"
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-full bg-black/70 hover:bg-black/90 border border-amber-400/60 text-amber-100 text-xs font-semibold cursor-pointer min-h-[38px]"
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-full bg-black/55 hover:bg-black/75 border border-white/15 text-white text-xs font-semibold cursor-pointer min-h-[38px]"
                     >
                       {copiedShareKey === `slide-${activeSlide.slide.id}` ? (
                         <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -1320,7 +1283,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => navigateTarget(activeSlide.slide.target)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-500 hover:from-yellow-200 hover:to-amber-400 border border-yellow-100/70 text-slate-950 text-xs font-black cursor-pointer min-h-[38px] shadow-[0_0_16px_rgba(245,158,11,0.45)]"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer min-h-[38px] shadow-md"
                     >
                       <span>{activeSlide.slide.ctaLabel || 'Play Now'}</span>
                       <ChevronRight className="w-3.5 h-3.5" />
@@ -2192,7 +2155,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
       /* Betika-Style Match Odds Board */
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] overflow-hidden">
         <div className="grid grid-cols-12 items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D1421] text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          <div className="col-span-5 sm:col-span-6">Match</div>
+          <div className="col-span-5 sm:col-span-6">{liveOnly ? 'Teams' : 'Match'}</div>
           <div
             className={`col-span-7 sm:col-span-5 grid gap-1.5 sm:gap-2 text-center ${
               columnHeaders.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
@@ -2256,12 +2219,47 @@ export const SportsView: React.FC<SportsViewProps> = ({
               const extraCount = countAllExtraMarkets(match);
               const eatTimeLabel = formatEatKickoff(match);
 
+              // Compute smooth live MM:SS' clock from real server-synced liveMinute
+              const rawLiveMin = String(match.liveMinute || '').trim();
+              const parsedMin = rawLiveMin.match(/^(\d{1,3})(\+\d+)?'?$/);
+              let liveClockDisplay = rawLiveMin || 'Live';
+              if (match.isLive && parsedMin && match.sport === 'football' && rawLiveMin.toUpperCase() !== 'HT') {
+                const baseMin = Number(parsedMin[1]) || 0;
+                const extraStr = parsedMin[2] || '';
+                const elapsedSec = match.liveStatsSyncedAtMs
+                  ? Math.max(0, Math.min(59, Math.floor((nowMs - match.liveStatsSyncedAtMs) / 1000) % 60))
+                  : Math.floor((nowMs / 1000) % 60);
+                const ss = String(elapsedSec).padStart(2, '0');
+                liveClockDisplay = `${baseMin}${extraStr}:${ss}'`;
+              }
+              const livePeriodLabel = match.isLive
+                ? match.livePeriod ||
+                  (match.sport === 'football'
+                    ? rawLiveMin.toUpperCase() === 'HT'
+                      ? 'Half time'
+                      : parsedMin && Number(parsedMin[1]) > 45
+                      ? '2nd half'
+                      : '1st half'
+                    : '')
+                : '';
+
+              const liveStatParts: string[] = [];
+              if (match.isLive && typeof match.liveCorners === 'number' && match.liveCorners > 0) {
+                liveStatParts.push(`${match.liveCorners} ${match.liveCorners === 1 ? 'corner' : 'corners'}`);
+              }
+              if (match.isLive && typeof match.liveYellows === 'number' && match.liveYellows > 0) {
+                liveStatParts.push(`${match.liveYellows} ${match.liveYellows === 1 ? 'yellow' : 'yellows'}`);
+              }
+              if (match.isLive && typeof match.liveReds === 'number' && match.liveReds > 0) {
+                liveStatParts.push(`${match.liveReds} ${match.liveReds === 1 ? 'red' : 'reds'}`);
+              }
+
               return (
                 <div
                   key={`${match.id}-${match.league || ''}-${match.startTimeMs || matchIdx}`}
                   className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/30 px-3 sm:px-4 py-3"
                 >
-                  {/* Top Meta Line: Left = Country • League, Right = EAT Date & Time (DD/MM, HH:MM) */}
+                  {/* Top Meta Line: Left = Country • League, Right = Period + Live Clock (or EAT Kickoff) */}
                   <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 mb-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       {match.leagueLogo && (
@@ -2295,8 +2293,15 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         </span>
                       )}
                       {match.isLive ? (
-                        <span className="font-mono font-bold text-rose-500">
-                          LIVE {match.liveMinute}
+                        <span className="inline-flex items-center gap-2 shrink-0">
+                          {livePeriodLabel && livePeriodLabel !== liveClockDisplay && (
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-300">
+                              {livePeriodLabel}
+                            </span>
+                          )}
+                          <span className="font-mono font-extrabold text-emerald-500 tabular-nums">
+                            {liveClockDisplay}
+                          </span>
                         </span>
                       ) : (
                         <span className="font-mono font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
@@ -2313,8 +2318,14 @@ export const SportsView: React.FC<SportsViewProps> = ({
                       onClick={() => onOpenMatch(match)}
                       className="col-span-5 sm:col-span-6 min-w-0 text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-lg"
                     >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <div className="flex flex-col gap-1.5 text-[13px] sm:text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-emerald-500 transition-colors min-w-0">
+                      <div className="flex items-center gap-2">
+                        {match.isLive && (
+                          <div className="flex flex-col gap-1.5 items-center justify-center font-mono tabular-nums text-[13px] sm:text-sm font-black text-emerald-500 shrink-0 min-w-[18px]">
+                            <span>{match.homeScore ?? 0}</span>
+                            <span>{match.awayScore ?? 0}</span>
+                          </div>
+                        )}
+                        <div className="flex flex-col gap-1.5 text-[13px] sm:text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-emerald-500 transition-colors min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                             <TeamCrest name={match.homeTeam} logo={match.homeLogo} size="sm" />
                             <span className="truncate">{match.homeTeam}</span>
@@ -2324,12 +2335,6 @@ export const SportsView: React.FC<SportsViewProps> = ({
                             <span className="truncate">{match.awayTeam}</span>
                           </div>
                         </div>
-                        {match.isLive && (
-                          <div className="flex flex-col gap-1.5 items-end font-mono tabular-nums text-xs sm:text-sm font-extrabold text-emerald-500 shrink-0 pr-0.5">
-                            <span>{match.homeScore ?? 0}</span>
-                            <span>{match.awayScore ?? 0}</span>
-                          </div>
-                        )}
                       </div>
                     </button>
 
@@ -2390,37 +2395,44 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Bottom Micro-Row (Mobile Betika "+N Markets" & Share) */}
-                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
-                    <button
-                      type="button"
-                      aria-label={`Share ${match.homeTeam} vs ${match.awayTeam}`}
-                      onClick={() =>
-                        void handleShareUrl(
-                          `/match/${encodeURIComponent(match.id)}`,
-                          `${match.homeTeam} vs ${match.awayTeam} | SwariBet`,
-                          `match-${match.id}`
-                        )
-                      }
-                      className="inline-flex items-center gap-1 text-slate-400 hover:text-emerald-500 cursor-pointer"
-                    >
-                      {copiedShareKey === `match-${match.id}` ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-500" />
-                          <span className="text-emerald-500 font-semibold">Link copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Share2 className="w-3 h-3" />
-                          <span className="hidden sm:inline">Share</span>
-                        </>
+                  {/* Bottom Micro-Row (Real Live Stats: Corners / Yellows / Reds + "+N Markets" & Share) */}
+                  <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+                      {liveStatParts.length > 0 && (
+                        <span className="text-slate-500 dark:text-slate-300 font-medium truncate">
+                          {liveStatParts.join(' • ')}
+                        </span>
                       )}
-                    </button>
+                      <button
+                        type="button"
+                        aria-label={`Share ${match.homeTeam} vs ${match.awayTeam}`}
+                        onClick={() =>
+                          void handleShareUrl(
+                            `/match/${encodeURIComponent(match.id)}`,
+                            `${match.homeTeam} vs ${match.awayTeam} | SwariBet`,
+                            `match-${match.id}`
+                          )
+                        }
+                        className="inline-flex items-center gap-1 text-slate-400 hover:text-emerald-500 cursor-pointer shrink-0"
+                      >
+                        {copiedShareKey === `match-${match.id}` ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-500" />
+                            <span className="text-emerald-500 font-semibold">Link copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Share2 className="w-3 h-3" />
+                            <span className="hidden sm:inline">Share</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
 
                     <button
                       type="button"
                       onClick={() => onOpenMatch(match)}
-                      className="sm:hidden inline-flex items-center gap-0.5 font-mono font-bold text-emerald-600 dark:text-emerald-400 cursor-pointer"
+                      className="inline-flex items-center gap-0.5 font-mono font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer shrink-0"
                     >
                       <span>+{extraCount} Markets</span>
                       <ChevronRight className="w-3 h-3" />

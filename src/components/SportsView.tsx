@@ -714,7 +714,28 @@ export const SportsView: React.FC<SportsViewProps> = ({
       : ['GG', 'NG'];
 
   const activeSlide = heroSlides[heroIndex];
-  const activeAdverts = adminAdverts.filter((a) => a.active);
+  const activeAdverts = useMemo(
+    () => adminAdverts.filter((a) => a.active),
+    [adminAdverts]
+  );
+  const [advertSlideIdx, setAdvertSlideIdx] = useState(0);
+  const [advertPaused, setAdvertPaused] = useState(false);
+
+  useEffect(() => {
+    if (advertSlideIdx >= activeAdverts.length) {
+      setAdvertSlideIdx(0);
+    }
+  }, [activeAdverts.length, advertSlideIdx]);
+
+  useEffect(() => {
+    if (activeAdverts.length <= 1 || advertPaused) return;
+    const timer = window.setInterval(() => {
+      setAdvertSlideIdx((prev) => (prev + 1) % activeAdverts.length);
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [activeAdverts.length, advertPaused]);
+
+  const activeAdvert = activeAdverts[advertSlideIdx] || activeAdverts[0];
 
   const openFeaturedGameSlide = (slide: FeaturedGameSlide) => {
     if (slide.gameId) {
@@ -1188,7 +1209,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
               );
             })()
           ) : (
-            <div className="relative aspect-[16/7] min-h-[210px] max-h-[340px] flex items-end bg-[#070B12] rounded-2xl overflow-hidden border border-slate-800/80">
+            <div className="relative aspect-[16/6] min-h-[175px] max-h-[275px] flex items-end bg-[#070B12] rounded-2xl overflow-hidden border border-slate-800/80">
               {!heroImgFailed[activeSlide.id] && activeSlide.slide.imageUrl ? (
                 isVideoMedia(activeSlide.slide.imageUrl, activeSlide.slide.mediaType) ? (
                   <video
@@ -1518,82 +1539,139 @@ export const SportsView: React.FC<SportsViewProps> = ({
         </section>
       )}
 
-      {/* Admin Advert Posters Strip (renders cleanly whenever Admin posts adverts) */}
-      {!liveOnly && activeAdverts.length > 0 && (
-        <section aria-label="Promotional Adverts" className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {activeAdverts.map((adv) => (
-            <div
-              key={adv.id}
-              role="button"
-              tabIndex={0}
-              onClick={() => navigateTarget(adv.target)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  navigateTarget(adv.target);
-                }
-              }}
-              className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-950 min-h-[190px] sm:min-h-[220px] text-left flex items-end p-4 group cursor-pointer"
-            >
-              {isVideoMedia(adv.imageUrl, adv.mediaType) ? (
-                <video
-                  src={adv.imageUrl}
-                  autoPlay
-                  muted
-                  loop
-                  playsInline
-                  className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
-                />
-              ) : (
-                <img
-                  src={adv.imageUrl}
-                  alt={adv.title}
-                  referrerPolicy="no-referrer"
-                  className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
-                />
-              )}
-              <div
-                aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-[#0B111B]/92 via-[#0B111B]/35 to-transparent"
+      {/* Admin Advert Posters 1-by-1 Compact Slideshow */}
+      {!liveOnly && activeAdvert && (
+        <section
+          aria-label="Promotional Adverts"
+          onMouseEnter={() => setAdvertPaused(true)}
+          onMouseLeave={() => setAdvertPaused(false)}
+          className="relative"
+        >
+          <div
+            key={activeAdvert.id}
+            role="button"
+            tabIndex={0}
+            onClick={() => navigateTarget(activeAdvert.target)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                navigateTarget(activeAdvert.target);
+              }
+            }}
+            className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-950 h-[135px] sm:h-[175px] text-left flex items-end p-3.5 sm:p-4 group cursor-pointer"
+          >
+            {isVideoMedia(activeAdvert.imageUrl, activeAdvert.mediaType) ? (
+              <video
+                src={activeAdvert.imageUrl}
+                autoPlay
+                muted
+                loop
+                playsInline
+                className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
               />
-              <button
-                type="button"
-                aria-label={`Share ${adv.title}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handleShareUrl(
-                    `/?poster=${encodeURIComponent(adv.id)}`,
-                    adv.title,
-                    `adv-${adv.id}`
-                  );
-                }}
-                className="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/60 hover:bg-black/80 border border-white/15 text-[11px] font-semibold text-white cursor-pointer"
-              >
-                {copiedShareKey === `adv-${adv.id}` ? (
-                  <Check className="w-3 h-3 text-emerald-400" />
-                ) : (
-                  <Share2 className="w-3 h-3" />
-                )}
-                <span>{copiedShareKey === `adv-${adv.id}` ? 'Copied' : 'Share'}</span>
-              </button>
-              <div className="relative z-10 flex items-end justify-between gap-3 w-full">
-                <div className="min-w-0">
-                  <span className="inline-block px-2 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-black uppercase">
-                    {adv.badge || 'Promo'}
-                  </span>
-                  <h3 className="text-sm sm:text-base font-extrabold text-white mt-1 truncate">
-                    {adv.title}
-                  </h3>
-                  {adv.subtitle && (
-                    <p className="text-xs text-slate-300 truncate">{adv.subtitle}</p>
-                  )}
-                </div>
-                <span className="px-3 py-1.5 rounded-full bg-white text-slate-950 text-xs font-extrabold shrink-0">
-                  {adv.ctaLabel || 'Open'}
+            ) : (
+              <img
+                src={activeAdvert.imageUrl}
+                alt={activeAdvert.title}
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
+              />
+            )}
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-r from-[#070B12]/90 via-[#070B12]/45 to-transparent"
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-t from-[#070B12]/80 via-transparent to-transparent"
+            />
+
+            <button
+              type="button"
+              aria-label={`Share ${activeAdvert.title}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleShareUrl(
+                  `/?poster=${encodeURIComponent(activeAdvert.id)}`,
+                  activeAdvert.title,
+                  `adv-${activeAdvert.id}`
+                );
+              }}
+              className="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 text-[11px] font-semibold text-white cursor-pointer backdrop-blur-sm"
+            >
+              {copiedShareKey === `adv-${activeAdvert.id}` ? (
+                <Check className="w-3 h-3 text-emerald-400" />
+              ) : (
+                <Share2 className="w-3 h-3" />
+              )}
+              <span>{copiedShareKey === `adv-${activeAdvert.id}` ? 'Copied' : 'Share'}</span>
+            </button>
+
+            {activeAdverts.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Previous poster"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setAdvertSlideIdx((prev) => (prev - 1 + activeAdverts.length) % activeAdverts.length);
+                  }}
+                  className="hidden sm:flex absolute left-2 top-1/2 -translate-y-1/2 z-20 w-7 h-7 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 text-white items-center justify-center cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next poster"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setAdvertSlideIdx((prev) => (prev + 1) % activeAdverts.length);
+                  }}
+                  className="hidden sm:flex absolute right-2 top-1/2 -translate-y-1/2 z-20 w-7 h-7 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 text-white items-center justify-center cursor-pointer"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </>
+            )}
+
+            <div className="relative z-10 flex items-end justify-between gap-3 w-full">
+              <div className="min-w-0 max-w-[75%]">
+                <span className="inline-block px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black uppercase">
+                  {activeAdvert.badge || 'Promo'}
                 </span>
+                <h3 className="text-sm sm:text-base font-extrabold text-white mt-1 truncate drop-shadow">
+                  {activeAdvert.title}
+                </h3>
+                {activeAdvert.subtitle && (
+                  <p className="text-xs text-slate-200/90 truncate">{activeAdvert.subtitle}</p>
+                )}
               </div>
+              <span className="px-3 py-1.5 rounded-full bg-white text-slate-950 text-xs font-extrabold shrink-0">
+                {activeAdvert.ctaLabel || 'Open'}
+              </span>
             </div>
-          ))}
+
+            {activeAdverts.length > 1 && (
+              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5">
+                {activeAdverts.map((adv, idx) => (
+                  <button
+                    key={adv.id}
+                    type="button"
+                    aria-label={`Show poster ${idx + 1}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setAdvertSlideIdx(idx);
+                    }}
+                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                      idx === advertSlideIdx
+                        ? 'w-5 bg-amber-400'
+                        : 'w-1.5 bg-white/45 hover:bg-white/75'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
         </section>
       )}
 

@@ -843,34 +843,24 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
       <div className="absolute bottom-2.5 right-3 z-30 inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm border border-white/10 pointer-events-none">
         <div className="flex items-center -space-x-2">
           {[
-            { bg: '#831843', shirt: '#EC4899', skin: '#C68642', acc: 'glasses' },
-            { bg: '#064E3B', shirt: '#10B981', skin: '#8D5524', acc: 'none' },
-            { bg: '#1E3A8A', shirt: '#3B82F6', skin: '#6F4222', acc: 'cap' },
-          ].map((av, idx) => (
-            <svg
+            '/images/avatars/avatar_1.jpg',
+            '/images/avatars/avatar_2.jpg',
+            '/images/avatars/avatar_3.jpg',
+          ].map((src, idx) => (
+            <img
               key={idx}
-              viewBox="0 0 36 36"
-              className="w-5 h-5 rounded-full ring-1 ring-black/80 shrink-0"
+              src={src}
+              alt=""
+              width={20}
+              height={20}
+              loading="lazy"
+              className="w-5 h-5 rounded-full object-cover ring-1 ring-black/80 shrink-0 bg-slate-800"
               aria-hidden="true"
-            >
-              <rect width="36" height="36" rx="18" fill={av.bg} />
-              <path d="M6 36c1.5-7 6-10 12-10s10.5 3 12 10Z" fill={av.shirt} />
-              <circle cx="18" cy="14" r="6.2" fill={av.skin} />
-              <path d="M12 13c.5-4 3-6 6-6s5.5 2 6 6c-1.5-1.5-4-2-6-2s-4.5.5-6 2Z" fill="#1E1B18" />
-              {av.acc === 'glasses' && (
-                <g fill="#E879F9">
-                  <rect x="12.6" y="12.6" width="4.4" height="2.4" rx="1" />
-                  <rect x="18.8" y="12.6" width="4.4" height="2.4" rx="1" />
-                </g>
-              )}
-              {av.acc === 'cap' && (
-                <path d="M11.5 11.8c1-3.5 3.6-5.2 6.5-5.2s5.5 1.7 6.5 5.2h3v1.6h-16v-1.6Z" fill="#F59E0B" />
-              )}
-            </svg>
+            />
           ))}
         </div>
         <span className="text-xs font-semibold text-white tabular-nums leading-none">
-          {onlinePlayerCount}
+          {String(onlinePlayerCount).padStart(2, '0')}
         </span>
       </div>
 

@@ -44,6 +44,7 @@ const NAV_ITEMS: { id: NavSection; label: string }[] = [
   { id: 'casino', label: 'Casino' },
   { id: 'virtual', label: 'Virtuals' },
   { id: 'mybets', label: 'My Bets' },
+  { id: 'messages', label: 'Messages' },
 ];
 
 export const Header: React.FC<HeaderProps> = ({
@@ -158,6 +159,11 @@ export const Header: React.FC<HeaderProps> = ({
                 {item.id === 'jackpots' && (
                   <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 leading-none">
                     {formatCompactPrize(megaJackpotPrize)}
+                  </span>
+                )}
+                {item.id === 'messages' && Boolean(unreadNotifCount && unreadNotifCount > 0) && (
+                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500 text-white leading-none tabular-nums">
+                    {unreadNotifCount! > 9 ? '9+' : unreadNotifCount}
                   </span>
                 )}
                 {isActive && (

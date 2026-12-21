@@ -19,6 +19,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   increment,
   limit,
   onSnapshot,
@@ -39,6 +40,7 @@ import {
   Flame,
   Gamepad2,
   Home,
+  MessageSquare,
   Moon,
   PlayCircle,
   Receipt,
@@ -80,9 +82,9 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { OpeningSplash } from './components/OpeningSplash';
 import { PWAAutoInstallBanner } from './components/PWAAutoInstallBanner';
 import { NotificationOptInPrompt } from './components/NotificationOptInPrompt';
+import { MessagesView } from './components/MessagesView';
 import {
   NotificationMessageItem,
-  NotificationsInboxModal,
   OverscreenNotificationToast,
 } from './components/NotificationsInboxModal';
 import { SportsView } from './components/SportsView';
@@ -96,6 +98,7 @@ import {
   googleProvider,
   handleFirestoreError,
   isDegradableFirestoreError,
+  isFirestoreOfflineError,
   isPermissionDeniedError,
   OperationType,
 } from './firebase';
@@ -154,7 +157,10 @@ import {
 import { safeParseJson } from './utils/safeFetch';
 import {
   PendingWalletOp,
+  readPersistedUserBets,
   readPersistedUserWallet,
+  sanitizePlacedBet,
+  writePersistedUserBets,
   writePersistedUserWallet,
 } from './utils/walletPersistence';
 
@@ -678,6 +684,9 @@ function parseRoute(
     return { section: 'jackpots', game: null, sport: 'all', matchId: null };
   }
   if (clean === '/mybets') return { section: 'mybets', game: null, sport: 'all', matchId: null };
+  if (clean === '/messages' || clean === '/notifications') {
+    return { section: 'messages', game: null, sport: 'all', matchId: null };
+  }
   if (clean === '/profile') return { section: 'profile', game: null, sport: 'all', matchId: null };
   if (clean === '/admin') return { section: 'admin', game: null, sport: 'all', matchId: null };
   if (clean === '/login') return { section: 'login', game: null, sport: 'all', matchId: null };
@@ -704,6 +713,9 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserProfileDoc | null>(null);
   const [placedBets, setPlacedBets] = useState<PlacedBet[]>([]);
+  const placedBetsRef = useRef<PlacedBet[]>([]);
+  placedBetsRef.current = placedBets;
+  const optimisticBetIdsRef = useRef<Set<string>>(new Set());
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
   const [serverDeposits, setServerDeposits] = useState<WalletTransaction[]>([]);
   const serverUnappliedFloorRef = useRef<number | null>(null);
@@ -817,10 +829,9 @@ export default function App() {
   );
   const [inboxMessages, setInboxMessages] = useState<NotificationMessageItem[]>([]);
   const [unreadNotifCount, setUnreadNotifCount] = useState<number>(0);
-  const [messagesModalOpen, setMessagesModalOpen] = useState<boolean>(false);
   const [liveToastNotif, setLiveToastNotif] = useState<NotificationMessageItem | null>(null);
-  const messagesModalOpenRef = useRef<boolean>(false);
-  messagesModalOpenRef.current = messagesModalOpen;
+  const activeSectionRef = useRef<NavSection>(activeSection);
+  activeSectionRef.current = activeSection;
   const resolvedAppIcon = useMemo(() => {
     const raw = String(
       siteConfig.appLogoUrl || siteConfig.faviconUrl || siteConfig.logoUrl || ''
@@ -838,7 +849,7 @@ export default function App() {
       if (prev.some((item) => item.id === msg.id)) return prev;
       return [msg, ...prev].slice(0, 50);
     });
-    if (!messagesModalOpenRef.current) {
+    if (activeSectionRef.current !== 'messages') {
       setUnreadNotifCount((c) => Math.min(99, c + 1));
     } else {
       try {
@@ -852,8 +863,7 @@ export default function App() {
     }
   }, []);
 
-  const openMessagesInbox = useCallback(() => {
-    setMessagesModalOpen(true);
+  const markMessagesAsRead = useCallback(() => {
     setLiveToastNotif(null);
     setUnreadNotifCount(0);
     setInboxMessages((prev) => {
@@ -867,6 +877,22 @@ export default function App() {
       return prev;
     });
   }, []);
+
+  useEffect(() => {
+    if (activeSection === 'messages') {
+      markMessagesAsRead();
+    }
+  }, [activeSection, markMessagesAsRead]);
+
+  const openMessagesInbox = useCallback(() => {
+    markMessagesAsRead();
+    setActiveSection('messages');
+    setActiveCasinoGame(null);
+    setActiveMatchId(null);
+    if (window.location.pathname !== '/messages') {
+      window.history.pushState(null, '', '/messages');
+    }
+  }, [markMessagesAsRead]);
 
   useEffect(() => {
     let active = true;
@@ -928,6 +954,8 @@ export default function App() {
         navigateTo('casino', null);
       } else if (clean.startsWith('/mybets')) {
         navigateTo('mybets', null);
+      } else if (clean.startsWith('/messages') || clean.startsWith('/notifications')) {
+        navigateTo('messages', null);
       } else {
         navigateTo('sports', null);
       }
@@ -1569,6 +1597,8 @@ export default function App() {
       setAuthReady(true);
       if (!user) {
         setProfile(null);
+        optimisticBetIdsRef.current.clear();
+        placedBetsRef.current = [];
         setPlacedBets([]);
         setTransactions([]);
         setServerDeposits([]);
@@ -1595,6 +1625,11 @@ export default function App() {
     if (!authReady || !firebaseUser) return;
 
     const uid = firebaseUser.uid;
+    const cachedBets = readPersistedUserBets(uid);
+    if (cachedBets.length > 0) {
+      placedBetsRef.current = cachedBets;
+      setPlacedBets((prev) => (prev.length === 0 ? cachedBets : prev));
+    }
     const persisted = readPersistedUserWallet(uid);
     if (persisted) {
       walletLedgerRef.current = persisted.ledger;
@@ -1795,7 +1830,19 @@ export default function App() {
       }
     );
 
-    const betsPath = `users/${uid}/bets`;
+    const mergeAndSetBets = (serverRaw: PlacedBet[]) => {
+      const serverIds = new Set(serverRaw.map((b) => b.id));
+      for (const sid of serverIds) {
+        optimisticBetIdsRef.current.delete(sid);
+      }
+      const pendingLocal = placedBetsRef.current.filter(
+        (b) => optimisticBetIdsRef.current.has(b.id) && !serverIds.has(b.id)
+      );
+      const merged = [...pendingLocal, ...serverRaw].slice(0, 50);
+      placedBetsRef.current = merged;
+      setPlacedBets(merged);
+      writePersistedUserBets(uid, merged);
+    };
     const betsQuery = query(
       collection(db, 'users', uid, 'bets'),
       orderBy('createdAt', 'desc'),
@@ -1804,12 +1851,39 @@ export default function App() {
     const unsubBets = onSnapshot(
       betsQuery,
       (snap) => {
-        const list = snap.docs.map((d) => d.data() as PlacedBet);
-        setPlacedBets(list);
+        const list = snap.docs
+          .map((d) => sanitizePlacedBet(d.data(), d.id))
+          .filter((b): b is PlacedBet => b !== null);
+        mergeAndSetBets(list);
       },
       (error) => {
-        if (isDegradableFirestoreError(error)) return;
-        handleFirestoreError(error, OperationType.LIST, betsPath);
+        console.error('Failed to subscribe to placed bets:', error);
+        void getDocs(query(collection(db, 'users', uid, 'bets'), limit(50)))
+          .then((fallbackSnap) => {
+            const list = fallbackSnap.docs
+              .map((d) => sanitizePlacedBet(d.data(), d.id))
+              .filter((b): b is PlacedBet => b !== null)
+              .sort((a, b) => b.id.localeCompare(a.id));
+            if (list.length > 0 || placedBetsRef.current.length === 0) {
+              mergeAndSetBets(list);
+            }
+          })
+          .catch((fallbackErr) => {
+            console.error('Fallback bets fetch failed:', fallbackErr);
+            if (isPermissionDeniedError(fallbackErr)) {
+              pushInboxMessage(
+                {
+                  id: `bets_sync_err_${Date.now()}`,
+                  title: 'Could not sync placed bets',
+                  body: 'Firestore denied reading your tickets. Check your sign-in session and try again.',
+                  url: '/bets',
+                  variant: 'alert',
+                  createdAtIso: new Date().toISOString(),
+                },
+                true
+              );
+            }
+          });
       }
     );
 
@@ -3009,13 +3083,17 @@ export default function App() {
             };
             if (!payload?.uid || payload.uid !== firebaseUser.uid || !payload.betId) return;
             if (payload.deleted) {
-              setPlacedBets((prev) =>
-                prev.filter(
+              optimisticBetIdsRef.current.delete(payload.betId);
+              setPlacedBets((prev) => {
+                const next = prev.filter(
                   (b) =>
                     b.id !== payload.betId &&
                     (!payload.ticketCode || b.ticketCode !== payload.ticketCode)
-                )
-              );
+                );
+                placedBetsRef.current = next;
+                writePersistedUserBets(firebaseUser.uid, next);
+                return next;
+              });
               setBetEvaluations((prev) => {
                 if (!(payload.betId! in prev)) return prev;
                 const next = { ...prev };
@@ -3028,14 +3106,17 @@ export default function App() {
               payload.status === 'lost' ||
               payload.status === 'cashed_out'
             ) {
-              setPlacedBets((prev) =>
-                prev.map((b) =>
+              setPlacedBets((prev) => {
+                const next = prev.map((b) =>
                   b.id === payload.betId ||
                   (payload.ticketCode && b.ticketCode === payload.ticketCode)
                     ? { ...b, status: payload.status! }
                     : b
-                )
-              );
+                );
+                placedBetsRef.current = next;
+                writePersistedUserBets(firebaseUser.uid, next);
+                return next;
+              });
             }
             void reconcileWalletWithServer(firebaseUser);
           } catch {
@@ -5052,18 +5133,50 @@ export default function App() {
     const betId = makeDocId('bet');
     const txId = makeDocId('tx_bet');
     const ticketCode = `SW-${Math.floor(100000 + Math.random() * 900000)}`;
-    const placedAt = formatNairobiKickoff(Date.now());
-    const totalOdds = Number(activeSelections.reduce((acc, s) => acc * s.odds, 1).toFixed(2));
-    const ticketType: 'single' | 'multi' = activeSelections.length === 1 ? 'single' : 'multi';
+    const placedAt = (formatNairobiKickoff(Date.now()) || new Date().toLocaleString()).slice(0, 40);
+    const boundedSelections = activeSelections.slice(0, 25);
+    const safeStake = Number(Math.max(10, Math.min(50_000_000, Number(stake) || 10)).toFixed(2));
+    const safeTotalOdds = Number(
+      Math.max(
+        1,
+        Math.min(
+          100_000,
+          Number(
+            boundedSelections
+              .reduce((acc, s) => acc * Math.max(1.0, Math.min(10000, Number(s.odds) || 1.0)), 1)
+              .toFixed(2)
+          ) || 1
+        )
+      ).toFixed(2)
+    );
+    const safeBonusAmount = Math.max(0, Math.min(10_000_000, Math.round(Number(bonusAmount) || 0)));
+    const safePotentialWin = Math.max(
+      10,
+      Math.min(50_000_000, Math.round(Number(potentialWin) || safeStake * safeTotalOdds))
+    );
+    const ticketType: 'single' | 'multi' = boundedSelections.length === 1 ? 'single' : 'multi';
 
-    const ticketSelections = activeSelections.map((s) => ({
-      matchLabel: s.matchLabel.slice(0, 140),
-      marketLabel: s.marketLabel.slice(0, 40),
-      pickLabel: s.pickLabel.slice(0, 100),
-      odds: s.odds,
+    const ticketSelections = boundedSelections.map((s) => ({
+      matchLabel: (String(s.matchLabel || 'Match').trim() || 'Match').slice(0, 140),
+      marketLabel: (String(s.marketLabel || '1X2').trim() || '1X2').slice(0, 40),
+      pickLabel: (String(s.pickLabel || 'Selection').trim() || 'Selection').slice(0, 100),
+      odds: Number(Math.max(1.0, Math.min(10_000, Number(s.odds) || 1.0)).toFixed(2)),
     }));
 
-    const legMetadata = activeSelections.map((s) => {
+    const newPlacedBet: PlacedBet = {
+      id: betId,
+      ticketCode,
+      placedAt,
+      type: ticketType,
+      selections: ticketSelections,
+      stake: safeStake,
+      totalOdds: safeTotalOdds,
+      bonusAmount: safeBonusAmount,
+      potentialWin: safePotentialWin,
+      status: 'open',
+    };
+
+    const legMetadata = boundedSelections.map((s) => {
       const match = matches.find((m) => m.id === s.matchId);
       const startMs = s.startTimeMs ?? match?.startTimeMs ?? Date.now() + 15 * 60_000;
       const endMs =
@@ -5072,12 +5185,12 @@ export default function App() {
         startMs + defaultSportDurationMs(s.sport || match?.sport || 'football');
       return {
         matchId: s.matchId,
-        matchLabel: s.matchLabel.slice(0, 140),
+        matchLabel: (String(s.matchLabel || 'Match').trim() || 'Match').slice(0, 140),
         league: s.league || match?.league || 'Sportsbook',
         sport: s.sport || match?.sport || 'football',
-        marketLabel: s.marketLabel.slice(0, 40),
-        pickLabel: s.pickLabel.slice(0, 100),
-        odds: s.odds,
+        marketLabel: (String(s.marketLabel || '1X2').trim() || '1X2').slice(0, 40),
+        pickLabel: (String(s.pickLabel || 'Selection').trim() || 'Selection').slice(0, 100),
+        odds: Number(Math.max(1.0, Math.min(10_000, Number(s.odds) || 1.0)).toFixed(2)),
         startTimeMs: startMs,
         endTimeMs: endMs,
         startTimeLabel: s.startTimeLabel || match?.startTimeLabel || formatNairobiKickoff(startMs),
@@ -5097,12 +5210,12 @@ export default function App() {
       0,
       Math.min(curBal, optimisticFakeBalanceRef.current ?? profileFakeBalanceRef.current)
     );
-    const nextBal = Math.max(0, Number((curBal - stake).toFixed(2)));
-    const nextFake = Number(Math.max(0, curFake - Math.min(curFake, stake)).toFixed(2));
+    const nextBal = Math.max(0, Number((curBal - safeStake).toFixed(2)));
+    const nextFake = Number(Math.max(0, curFake - Math.min(curFake, safeStake)).toFixed(2));
     const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const betPendingOp: PendingWalletOp = {
       id: txId,
-      delta: -stake,
+      delta: -safeStake,
       label: `Bet Ticket ${ticketCode}`,
       before: curBal,
       after: nextBal,
@@ -5113,6 +5226,15 @@ export default function App() {
       providerMode: 'wallet',
     };
 
+    optimisticBetIdsRef.current.add(betId);
+    const nextBets = [newPlacedBet, ...placedBetsRef.current.filter((b) => b.id !== betId)].slice(
+      0,
+      50
+    );
+    placedBetsRef.current = nextBets;
+    setPlacedBets(nextBets);
+    writePersistedUserBets(uid, nextBets);
+
     inFlightWalletOpsRef.current += 1;
     optimisticBalanceRef.current = nextBal;
     setOptimisticBalance(nextBal);
@@ -5122,7 +5244,7 @@ export default function App() {
     walletLedgerRef.current = [
       {
         id: txId,
-        delta: -stake,
+        delta: -safeStake,
         before: curBal,
         after: nextBal,
         label: `Bet Ticket ${ticketCode}`,
@@ -5141,7 +5263,6 @@ export default function App() {
       ledger: walletLedgerRef.current,
       pendingOps: pendingOpsRef.current,
     });
-    void syncOpToServerWallet(firebaseUser, { op: betPendingOp, kind: 'wager' });
 
     const runBetTx = async (allowFakeField: boolean) => {
       await runTransaction(db, async (tx) => {
@@ -5149,10 +5270,10 @@ export default function App() {
         const snap = await tx.get(userRef);
         if (!snap.exists()) throw new Error('Wallet profile missing.');
         const current = snap.data() as UserProfileDoc;
-        if (current.balance < stake) throw new Error('Insufficient wallet balance.');
+        if (current.balance < safeStake) throw new Error('Insufficient wallet balance.');
         const cFake = Math.max(0, Math.min(current.balance, Number(current.fakeBalance || 0)));
-        const nBal = Number((current.balance - stake).toFixed(2));
-        const nFake = Number(Math.max(0, cFake - Math.min(cFake, stake)).toFixed(2));
+        const nBal = Number((current.balance - safeStake).toFixed(2));
+        const nFake = Number(Math.max(0, cFake - Math.min(cFake, safeStake)).toFixed(2));
 
         tx.update(userRef, {
           balance: nBal,
@@ -5167,10 +5288,10 @@ export default function App() {
           placedAt,
           type: ticketType,
           selections: ticketSelections,
-          stake,
-          totalOdds,
-          bonusAmount,
-          potentialWin: Math.min(50000000, potentialWin),
+          stake: safeStake,
+          totalOdds: safeTotalOdds,
+          bonusAmount: safeBonusAmount,
+          potentialWin: safePotentialWin,
           status: 'open',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -5180,7 +5301,7 @@ export default function App() {
           id: txId,
           userId: uid,
           type: 'bet',
-          amount: stake,
+          amount: safeStake,
           reference: `Bet Ticket ${ticketCode}`,
           providerMode: 'wallet',
           status: 'completed',
@@ -5212,9 +5333,56 @@ export default function App() {
         });
       })
       .catch((err) => {
-        if (!isDegradableFirestoreError(err)) {
-          handleFirestoreError(err, OperationType.WRITE, `users/${uid}/bets/${betId}`);
+        console.error('Bet placement transaction failed:', err);
+        if (isFirestoreOfflineError(err)) {
+          pushInboxMessage(
+            {
+              id: `bet_offline_${betId}`,
+              title: `Ticket ${ticketCode} queued`,
+              body: 'Saved locally while offline. It will sync to your account as soon as you reconnect.',
+              url: '/bets',
+              variant: 'default',
+              createdAtIso: new Date().toISOString(),
+            },
+            true
+          );
+          return;
         }
+        optimisticBetIdsRef.current.delete(betId);
+        const rolledBackBets = placedBetsRef.current.filter((b) => b.id !== betId);
+        placedBetsRef.current = rolledBackBets;
+        setPlacedBets(rolledBackBets);
+        writePersistedUserBets(uid, rolledBackBets);
+        pendingOpsRef.current = pendingOpsRef.current.filter((p) => p.id !== txId);
+        walletLedgerRef.current = walletLedgerRef.current.filter((item) => item.id !== txId);
+        setWalletLedger(walletLedgerRef.current);
+        optimisticBalanceRef.current = curBal;
+        setOptimisticBalance(curBal);
+        optimisticFakeBalanceRef.current = curFake;
+        setOptimisticFakeBalance(curFake);
+        writePersistedUserWallet(uid, {
+          balance: curBal,
+          fakeBalance: curFake,
+          updatedAtMs: Date.now(),
+          transactions: transactionsRef.current,
+          ledger: walletLedgerRef.current,
+          pendingOps: pendingOpsRef.current,
+        });
+        const reason =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Could not save your bet. Please try again.';
+        pushInboxMessage(
+          {
+            id: `bet_err_${betId}`,
+            title: `Bet ${ticketCode} failed`,
+            body: `${reason} Your stake of KSh ${safeStake.toLocaleString('en-KE')} was returned.`,
+            url: '/bets',
+            variant: 'alert',
+            createdAtIso: new Date().toISOString(),
+          },
+          true
+        );
       })
       .finally(() => {
         inFlightWalletOpsRef.current = Math.max(0, inFlightWalletOpsRef.current - 1);
@@ -5248,32 +5416,49 @@ export default function App() {
     const betId = makeDocId('jp');
     const txId = makeDocId('tx_jp');
     const ticketCode = `JP-${Math.floor(100000 + Math.random() * 900000)}`;
-    const placedAt = formatNairobiKickoff(Date.now());
+    const placedAt = (formatNairobiKickoff(Date.now()) || new Date().toLocaleString()).slice(0, 40);
+    const safeStake = Number(Math.max(10, Math.min(50_000_000, Number(stake) || 10)).toFixed(2));
+    const safePrize = Math.max(10, Math.min(50_000_000, Math.round(Number(pool.prizeAmount) || safeStake)));
 
     const ticketSelections = pool.fixtures.slice(0, 25).map((f) => {
       const pick = picks[f.id] || '1';
       const sideName = pick === '1' ? f.homeTeam : pick === '2' ? f.awayTeam : 'Draw';
+      const rawOdd = Number(f.odds[pick]);
       return {
-        matchLabel: `${f.homeTeam} vs ${f.awayTeam}`.slice(0, 140),
-        marketLabel: `JP ${String(f.order).padStart(2, '0')} · ${f.kickoff}`.slice(0, 40),
-        pickLabel: `${pick} (${sideName})`.slice(0, 100),
-        odds: f.odds[pick],
+        matchLabel: (`${f.homeTeam} vs ${f.awayTeam}`.trim() || 'Jackpot Match').slice(0, 140),
+        marketLabel: (`JP ${String(f.order).padStart(2, '0')} · ${f.kickoff}`.trim() || 'JP').slice(0, 40),
+        pickLabel: (`${pick} (${sideName})`.trim() || String(pick)).slice(0, 100),
+        odds: Number(Math.max(1.0, Math.min(10_000, Number.isFinite(rawOdd) ? rawOdd : 1.0)).toFixed(2)),
       };
     });
+
+    const newJackpotBet: PlacedBet = {
+      id: betId,
+      ticketCode,
+      placedAt,
+      type: 'jackpot',
+      selections: ticketSelections,
+      stake: safeStake,
+      totalOdds: 1,
+      bonusAmount: 0,
+      potentialWin: safePrize,
+      status: 'open',
+    };
 
     const legMetadata = pool.fixtures.map((f) => {
       const pick = picks[f.id] || '1';
       const sideName = pick === '1' ? f.homeTeam : pick === '2' ? f.awayTeam : 'Draw';
       const startMs = f.startTimeMs ?? Date.now() + f.order * 3600_000;
       const endMs = f.endTimeMs ?? startMs + 115 * 60_000;
+      const rawOdd = Number(f.odds[pick]);
       return {
         matchId: f.id,
-        matchLabel: `${f.homeTeam} vs ${f.awayTeam}`.slice(0, 140),
+        matchLabel: (`${f.homeTeam} vs ${f.awayTeam}`.trim() || 'Jackpot Match').slice(0, 140),
         league: f.league,
         sport: 'football' as const,
         marketLabel: `JP ${String(f.order).padStart(2, '0')}`.slice(0, 40),
-        pickLabel: `${pick} (${sideName})`.slice(0, 100),
-        odds: f.odds[pick],
+        pickLabel: (`${pick} (${sideName})`.trim() || String(pick)).slice(0, 100),
+        odds: Number(Math.max(1.0, Math.min(10_000, Number.isFinite(rawOdd) ? rawOdd : 1.0)).toFixed(2)),
         startTimeMs: startMs,
         endTimeMs: endMs,
         startTimeLabel: f.startTimeLabel || f.kickoff || formatNairobiKickoff(startMs),
@@ -5300,11 +5485,11 @@ export default function App() {
       0,
       Math.min(curBal, optimisticFakeBalanceRef.current ?? profileFakeBalanceRef.current)
     );
-    const nextBal = Math.max(0, Number((curBal - stake).toFixed(2)));
-    const nextFake = Number(Math.max(0, curFake - Math.min(curFake, stake)).toFixed(2));
+    const nextBal = Math.max(0, Number((curBal - safeStake).toFixed(2)));
+    const nextFake = Number(Math.max(0, curFake - Math.min(curFake, safeStake)).toFixed(2));
     const jpOp: PendingWalletOp = {
       id: txId,
-      delta: -stake,
+      delta: -safeStake,
       label: `${pool.title} (${ticketCode})`.slice(0, 140),
       before: curBal,
       after: nextBal,
@@ -5315,6 +5500,15 @@ export default function App() {
       providerMode: 'wallet',
     };
 
+    optimisticBetIdsRef.current.add(betId);
+    const nextBets = [newJackpotBet, ...placedBetsRef.current.filter((b) => b.id !== betId)].slice(
+      0,
+      50
+    );
+    placedBetsRef.current = nextBets;
+    setPlacedBets(nextBets);
+    writePersistedUserBets(uid, nextBets);
+
     inFlightWalletOpsRef.current += 1;
     optimisticBalanceRef.current = nextBal;
     setOptimisticBalance(nextBal);
@@ -5324,7 +5518,7 @@ export default function App() {
     walletLedgerRef.current = [
       {
         id: txId,
-        delta: -stake,
+        delta: -safeStake,
         before: curBal,
         after: nextBal,
         label: jpOp.label,
@@ -5343,7 +5537,6 @@ export default function App() {
       ledger: walletLedgerRef.current,
       pendingOps: pendingOpsRef.current,
     });
-    void syncOpToServerWallet(firebaseUser, { op: jpOp, kind: 'wager' });
 
     const runJackpotTx = async (allowFakeField: boolean) => {
       await runTransaction(db, async (tx) => {
@@ -5351,10 +5544,10 @@ export default function App() {
         const snap = await tx.get(userRef);
         if (!snap.exists()) throw new Error('Wallet profile missing.');
         const current = snap.data() as UserProfileDoc;
-        if (current.balance < stake) throw new Error('Insufficient balance.');
+        if (current.balance < safeStake) throw new Error('Insufficient balance.');
         const cFake = Math.max(0, Math.min(current.balance, Number(current.fakeBalance || 0)));
-        const nBal = Number((current.balance - stake).toFixed(2));
-        const nFake = Number(Math.max(0, cFake - Math.min(cFake, stake)).toFixed(2));
+        const nBal = Number((current.balance - safeStake).toFixed(2));
+        const nFake = Number(Math.max(0, cFake - Math.min(cFake, safeStake)).toFixed(2));
 
         tx.update(userRef, {
           balance: nBal,
@@ -5369,10 +5562,10 @@ export default function App() {
           placedAt,
           type: 'jackpot',
           selections: ticketSelections,
-          stake,
+          stake: safeStake,
           totalOdds: 1,
           bonusAmount: 0,
-          potentialWin: Math.min(50000000, pool.prizeAmount),
+          potentialWin: safePrize,
           status: 'open',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -5382,7 +5575,7 @@ export default function App() {
           id: txId,
           userId: uid,
           type: 'bet',
-          amount: stake,
+          amount: safeStake,
           reference: `${pool.title} (${ticketCode})`.slice(0, 140),
           providerMode: 'wallet',
           status: 'completed',
@@ -5414,9 +5607,56 @@ export default function App() {
         });
       })
       .catch((err) => {
-        if (!isDegradableFirestoreError(err)) {
-          handleFirestoreError(err, OperationType.WRITE, `users/${uid}/bets/${betId}`);
+        console.error('Jackpot entry transaction failed:', err);
+        if (isFirestoreOfflineError(err)) {
+          pushInboxMessage(
+            {
+              id: `jp_offline_${betId}`,
+              title: `Jackpot ${ticketCode} queued`,
+              body: 'Saved locally while offline. It will sync to your account as soon as you reconnect.',
+              url: '/bets',
+              variant: 'default',
+              createdAtIso: new Date().toISOString(),
+            },
+            true
+          );
+          return;
         }
+        optimisticBetIdsRef.current.delete(betId);
+        const rolledBackBets = placedBetsRef.current.filter((b) => b.id !== betId);
+        placedBetsRef.current = rolledBackBets;
+        setPlacedBets(rolledBackBets);
+        writePersistedUserBets(uid, rolledBackBets);
+        pendingOpsRef.current = pendingOpsRef.current.filter((p) => p.id !== txId);
+        walletLedgerRef.current = walletLedgerRef.current.filter((item) => item.id !== txId);
+        setWalletLedger(walletLedgerRef.current);
+        optimisticBalanceRef.current = curBal;
+        setOptimisticBalance(curBal);
+        optimisticFakeBalanceRef.current = curFake;
+        setOptimisticFakeBalance(curFake);
+        writePersistedUserWallet(uid, {
+          balance: curBal,
+          fakeBalance: curFake,
+          updatedAtMs: Date.now(),
+          transactions: transactionsRef.current,
+          ledger: walletLedgerRef.current,
+          pendingOps: pendingOpsRef.current,
+        });
+        const reason =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Could not save your jackpot ticket. Please try again.';
+        pushInboxMessage(
+          {
+            id: `jp_err_${betId}`,
+            title: `Jackpot ${ticketCode} failed`,
+            body: `${reason} Your stake of KSh ${safeStake.toLocaleString('en-KE')} was returned.`,
+            url: '/bets',
+            variant: 'alert',
+            createdAtIso: new Date().toISOString(),
+          },
+          true
+        );
       })
       .finally(() => {
         inFlightWalletOpsRef.current = Math.max(0, inFlightWalletOpsRef.current - 1);
@@ -5922,6 +6162,7 @@ export default function App() {
             }}
             liveCount={liveCount}
             openBetsCount={placedBets.filter((b) => b.status === 'open').length}
+            unreadNotifCount={unreadNotifCount}
             sportCounts={sportCounts}
             siteName={siteConfig.siteName}
             logoUrl={siteConfig.logoUrl}
@@ -6134,6 +6375,62 @@ export default function App() {
                 navigateTo('match', null, undefined, m.id);
               }}
               onBrowseSports={() => navigateTo('sports', null, 'football')}
+            />
+          )}
+
+          {activeSection === 'messages' && (
+            <MessagesView
+              messages={inboxMessages}
+              iconUrl={resolvedAppIcon}
+              notificationsEnabled={notificationsEnabled}
+              onOpenTargetUrl={navigateFromNotificationUrl}
+              onEnableAlerts={() => {
+                void (async () => {
+                  unlockNotificationAudio();
+                  if (notificationsEnabled) {
+                    const testMsg: NotificationMessageItem = {
+                      id: `test-${Date.now()}`,
+                      title: `${siteConfig.siteName || 'SwariBet'} Test Alert`,
+                      body: 'Your overscreen and browser notifications are active with the SwariBet logo.',
+                      url: '/messages',
+                      playSound: true,
+                      variant: 'deposit',
+                      createdAtIso: new Date().toISOString(),
+                    };
+                    setLiveToastNotif(testMsg);
+                    await showLockscreenNotification({
+                      title: testMsg.title,
+                      body: testMsg.body,
+                      url: '/messages',
+                      icon: resolvedAppIconRef.current,
+                      playSound: true,
+                      variant: 'deposit',
+                    });
+                    return;
+                  }
+                  if (firebaseUser) {
+                    const fcmRes = await enablePushNotifications({ user: firebaseUser });
+                    if (fcmRes.ok) {
+                      setNotificationsEnabled(true);
+                      playNotificationChime('deposit');
+                      return;
+                    }
+                  }
+                  const perm = await requestAppNotificationPermission();
+                  const granted = perm === 'granted';
+                  setNotificationsEnabled(granted);
+                  if (granted) {
+                    await showLockscreenNotification({
+                      title: `${siteConfig.siteName || 'SwariBet'} Alerts Active`,
+                      body: 'You will receive jackpot, deposit, and match alerts with sound.',
+                      url: '/messages',
+                      icon: resolvedAppIconRef.current,
+                      playSound: true,
+                      variant: 'deposit',
+                    });
+                  }
+                })();
+              }}
             />
           )}
 
@@ -6704,62 +7001,7 @@ export default function App() {
         }}
       />
 
-      {/* Saved Messages & Alerts Inbox Modal */}
-      <NotificationsInboxModal
-        isOpen={messagesModalOpen}
-        messages={inboxMessages}
-        iconUrl={resolvedAppIcon}
-        notificationsEnabled={notificationsEnabled}
-        onClose={() => setMessagesModalOpen(false)}
-        onOpenTargetUrl={navigateFromNotificationUrl}
-        onEnableAlerts={() => {
-          void (async () => {
-            unlockNotificationAudio();
-            if (notificationsEnabled) {
-              const testMsg: NotificationMessageItem = {
-                id: `test-${Date.now()}`,
-                title: `${siteConfig.siteName || 'SwariBet'} Test Alert`,
-                body: 'Your overscreen and browser notifications are active with the SwariBet logo.',
-                url: '/',
-                playSound: true,
-                variant: 'deposit',
-                createdAtIso: new Date().toISOString(),
-              };
-              setLiveToastNotif(testMsg);
-              await showLockscreenNotification({
-                title: testMsg.title,
-                body: testMsg.body,
-                url: '/',
-                icon: resolvedAppIconRef.current,
-                playSound: true,
-                variant: 'deposit',
-              });
-              return;
-            }
-            if (firebaseUser) {
-              const fcmRes = await enablePushNotifications({ user: firebaseUser });
-              if (fcmRes.ok) {
-                setNotificationsEnabled(true);
-                playNotificationChime('deposit');
-                return;
-              }
-            }
-            const perm = await requestAppNotificationPermission();
-            const granted = perm === 'granted';
-            setNotificationsEnabled(granted);
-            if (granted) {
-              await showLockscreenNotification({
-                title: `${siteConfig.siteName || 'SwariBet'} Alerts Active`,
-                body: 'You will receive jackpot, deposit, and match alerts with sound.',
-                url: '/',
-                icon: resolvedAppIconRef.current,
-                playSound: true,
-                variant: 'deposit',
-              });
-            }
-          })();
-        }}
-      />
+      {/* Saved Messages open as a full dedicated tab/page (/messages) */}
 
       {/* Mobile 5-Slot Sticky Bottom Navigation (Home | Casino | Slip | Live | My Bets) */}
       <nav
@@ -6901,6 +7143,7 @@ export default function App() {
                     { id: 'virtual', label: 'Virtual Football', icon: Zap },
                     { id: 'casino', label: 'Casino & Slots', icon: Flame },
                     { id: 'mybets', label: `My Bets (${placedBets.length})`, icon: Receipt },
+                    { id: 'messages', label: `Messages${unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}`, icon: MessageSquare },
                     { id: 'profile', label: isLoggedIn ? 'Profile & M-Pesa Wallet' : 'Account Sign In', icon: User },
                     ...(isAdmin
                       ? [{ id: 'admin', label: 'Admin Studio CMS', icon: ShieldCheck } as const]

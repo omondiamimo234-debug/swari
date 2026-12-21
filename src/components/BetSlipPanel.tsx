@@ -143,7 +143,7 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
     if (hasLockedLeg) {
       setMessage({
         type: 'err',
-        text: 'Remove locked (65+ min / kickoff) matches before placing your bet.',
+        text: 'Remove finished matches before placing your bet.',
       });
       return;
     }
@@ -164,6 +164,7 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
       setMessage({ type: 'err', text: err });
     } else {
       setSharedCode(null);
+      setBetsSubTab('placed');
       setMessage({ type: 'ok', text: 'Bet placed! Follow up results under My Bets.' });
     }
   };

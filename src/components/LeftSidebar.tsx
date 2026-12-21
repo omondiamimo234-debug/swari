@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flame, Globe, Receipt, Trophy, Tv, User, Zap } from 'lucide-react';
+import { Flame, Globe, MessageSquare, Receipt, Trophy, Tv, User, Zap } from 'lucide-react';
 import { SPORTS_CATEGORIES } from '../data/sportsbookData';
 import { NavSection, SportId } from '../types/sportsbook';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -12,6 +12,7 @@ interface LeftSidebarProps {
   onNavigate: (section: NavSection) => void;
   liveCount: number;
   openBetsCount: number;
+  unreadNotifCount?: number;
   sportCounts?: Record<string, number>;
   siteName?: string;
   logoUrl?: string;
@@ -35,6 +36,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onNavigate,
   liveCount,
   openBetsCount,
+  unreadNotifCount = 0,
   sportCounts,
   siteName = 'SwariBet',
   logoUrl = '',
@@ -113,6 +115,21 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
               {openBetsCount}
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('messages')}
+            className="flex items-center justify-between px-2.5 py-2 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <MessageSquare className="w-4 h-4 text-amber-500" />
+              Messages
+            </span>
+            {unreadNotifCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white text-[10px] font-bold font-mono tabular-nums leading-none">
+                {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+              </span>
+            )}
           </button>
           <button
             type="button"

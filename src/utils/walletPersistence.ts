@@ -1,4 +1,4 @@
-import { WalletLedgerEntry, WalletTransaction } from '../types/sportsbook';
+import { PlacedBet, WalletLedgerEntry, WalletTransaction } from '../types/sportsbook';
 
 export interface PendingWalletOp {
   id: string;
@@ -24,7 +24,103 @@ export interface PersistedUserWallet {
 }
 
 const WALLET_KEY_PREFIX = 'swaribet_wallet_v2_';
+const BETS_KEY_PREFIX = 'swaribet_bets_v1_';
 const GAME_STATE_KEY_PREFIX = 'swaribet_game_state_v1_';
+
+export function sanitizePlacedBet(raw: unknown, fallbackId?: string): PlacedBet | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const id = String(obj.id || fallbackId || '').trim();
+  if (!id) return null;
+
+  const rawType = obj.type;
+  const type: PlacedBet['type'] =
+    rawType === 'multi' || rawType === 'jackpot' || rawType === 'single' ? rawType : 'single';
+
+  const rawStatus = obj.status;
+  const status: PlacedBet['status'] =
+    rawStatus === 'won' ||
+    rawStatus === 'lost' ||
+    rawStatus === 'cashed_out' ||
+    rawStatus === 'open'
+      ? rawStatus
+      : 'open';
+
+  const selections = Array.isArray(obj.selections)
+    ? obj.selections
+        .slice(0, 25)
+        .filter((s) => s && typeof s === 'object')
+        .map((s) => {
+          const item = s as Record<string, unknown>;
+          const oddsNum = Number(item.odds);
+          return {
+            matchLabel: String(item.matchLabel || 'Match').slice(0, 140),
+            marketLabel: String(item.marketLabel || '1X2').slice(0, 40),
+            pickLabel: String(item.pickLabel || 'Selection').slice(0, 100),
+            odds:
+              Number.isFinite(oddsNum) && oddsNum >= 1
+                ? Number(Math.min(10000, oddsNum).toFixed(2))
+                : 1.0,
+          };
+        })
+    : [];
+
+  const stakeNum = Number(obj.stake);
+  const totalOddsNum = Number(obj.totalOdds);
+  const bonusNum = Number(obj.bonusAmount);
+  const potWinNum = Number(obj.potentialWin);
+  const cashoutNum = obj.cashoutValue !== undefined ? Number(obj.cashoutValue) : undefined;
+
+  return {
+    id,
+    ticketCode: String(obj.ticketCode || id.slice(0, 12).toUpperCase()).slice(0, 24),
+    placedAt: String(obj.placedAt || '').slice(0, 40) || 'Just now',
+    type,
+    selections,
+    stake: Number.isFinite(stakeNum) && stakeNum >= 0 ? Number(stakeNum.toFixed(2)) : 0,
+    totalOdds:
+      Number.isFinite(totalOddsNum) && totalOddsNum >= 1
+        ? Number(Math.min(100000, totalOddsNum).toFixed(2))
+        : 1,
+    bonusAmount: Number.isFinite(bonusNum) && bonusNum >= 0 ? Math.round(bonusNum) : 0,
+    potentialWin: Number.isFinite(potWinNum) && potWinNum >= 0 ? Math.round(potWinNum) : 0,
+    status,
+    ...(cashoutNum !== undefined && Number.isFinite(cashoutNum) && cashoutNum >= 0
+      ? { cashoutValue: Math.round(cashoutNum) }
+      : {}),
+  };
+}
+
+export function readPersistedUserBets(uid: string): PlacedBet[] {
+  if (!uid || typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(`${BETS_KEY_PREFIX}${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const bets: PlacedBet[] = [];
+    const seen = new Set<string>();
+    for (const item of parsed.slice(0, 50)) {
+      const clean = sanitizePlacedBet(item);
+      if (!clean || seen.has(clean.id)) continue;
+      seen.add(clean.id);
+      bets.push(clean);
+    }
+    return bets;
+  } catch {
+    return [];
+  }
+}
+
+export function writePersistedUserBets(uid: string, bets: PlacedBet[]): void {
+  if (!uid || typeof window === 'undefined') return;
+  try {
+    const bounded = bets.slice(0, 50);
+    window.localStorage.setItem(`${BETS_KEY_PREFIX}${uid}`, JSON.stringify(bounded));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export function readPersistedUserWallet(uid: string): PersistedUserWallet | null {
   if (!uid || typeof window === 'undefined') return null;

@@ -7,6 +7,7 @@ export type NavSection =
   | 'jackpots'
   | 'casino'
   | 'mybets'
+  | 'messages'
   | 'profile'
   | 'admin'
   | 'login'

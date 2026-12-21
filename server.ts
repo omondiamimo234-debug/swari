@@ -7604,7 +7604,7 @@ async function startServer() {
     const bankCode = String(req.body?.bankCode || '').trim().slice(0, 40);
     const bankName = String(req.body?.bankName || '').trim().slice(0, 80);
     const network = String(req.body?.network || '').trim().slice(0, 40);
-    const reason = String(req.body?.reason || 'SwariBet Payout').trim().slice(0, 120);
+    const reason = String(req.body?.reason || 'SWARI SHOP Payout').trim().slice(0, 120);
     const deductFromRealBalance = req.body?.deductFromRealBalance !== false;
 
     if (!Number.isFinite(amount) || amount < 10 || amount > 50_000_000) {
@@ -7628,7 +7628,7 @@ async function startServer() {
       return;
     }
 
-    const reference = `SWBADM${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const reference = `SWARIADM${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
     let usedProvider = providerRaw;
     let status: AdminBankPayout['status'] = 'pending';
     let receiptNumber: string | undefined;
@@ -10551,7 +10551,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
               Currency: 'KES',
               ReceiverNumber: norm.normalizedSasaPay,
               Channel: networkCode,
-              Reason: 'SwariBet wallet withdrawal (approved)',
+              Reason: 'SWARI SHOP Payout',
               CallBackURL: callback,
             }),
             signal: AbortSignal.timeout(15000),
@@ -10880,7 +10880,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       ? 'sandbox'
       : 'production';
     const callback = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/sasapay/callback', req);
-    const reference = `SWB${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const reference = `SWARI${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
     const networkCode = isHostedCheckout
       ? ''
@@ -10966,7 +10966,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           Currency: requestedCurrency === 'USD' ? 'USD' : 'KES',
           Amount: chargeAmount.toFixed(2),
           AccountReference: reference,
-          TransactionDesc: 'SwariBet wallet deposit',
+          TransactionDesc: 'SWARI SHOP',
           CallBackURL: callback,
           SuccessURL: callback,
           FailureURL: callback,
@@ -11085,7 +11085,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
             Amount: chargeAmount.toFixed(2),
             CallBackURL: callback,
             PhoneNumber: internationalPhone,
-            TransactionDesc: 'SwariBet wallet deposit',
+            TransactionDesc: 'SWARI SHOP',
             AccountReference: reference,
           }),
           signal: AbortSignal.timeout(15000),
@@ -11181,7 +11181,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         message:
           data.detail ||
           data.CustomerMessage ||
-          `SasaPay prompt sent to ${internationalPhone} (${networkCode}) for KES ${chargeAmount.toLocaleString()}. Enter your PIN to complete.`,
+          `SWARI SHOP prompt sent to ${internationalPhone} for KES ${chargeAmount.toLocaleString()}. Enter your PIN to complete.`,
       });
       return;
 
@@ -11372,7 +11372,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     const localPhone = normPhone.localKe || normPhone.e164;
     const internationalPhone = normPhone.normalizedSasaPay;
     const networkCode = resolveSasaPayNetworkCode(channel, normPhone.localKe);
-    const reference = `SWBOUT${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const reference = `SWARIOUT${Date.now()}${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const effectiveMerchantCode = sanitizeGatewayCredential(
       (cfg.defaultMerchantType === 'till'
         ? cfg.tillCode || cfg.paybillCode
@@ -11498,7 +11498,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
             Currency: 'KES',
             ReceiverNumber: internationalPhone,
             Channel: networkCode,
-            Reason: 'SwariBet wallet withdrawal',
+            Reason: 'SWARI SHOP Payout',
             CallBackURL: callback,
           }),
           signal: AbortSignal.timeout(15000),

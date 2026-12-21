@@ -61,6 +61,8 @@ interface LivePlayerRow {
   subLabel: string;
   stake: number;
   target: number;
+  imgUrl: string;
+  joinProgress: number;
   skin: string;
   shirt: string;
   bg: string;
@@ -68,14 +70,14 @@ interface LivePlayerRow {
 }
 
 const AVATAR_PALETTES = [
-  { skin: '#8D5524', shirt: '#10B981', bg: '#064E3B', accessory: 'glasses' as const },
-  { skin: '#6F4222', shirt: '#F59E0B', bg: '#78350F', accessory: 'headset' as const },
-  { skin: '#C68642', shirt: '#3B82F6', bg: '#1E3A8A', accessory: 'cap' as const },
-  { skin: '#5C3824', shirt: '#EC4899', bg: '#831843', accessory: 'none' as const },
-  { skin: '#A66E4E', shirt: '#8B5CF6', bg: '#4C1D95', accessory: 'glasses' as const },
-  { skin: '#7B4B2A', shirt: '#EF4444', bg: '#7F1D1D', accessory: 'headset' as const },
-  { skin: '#B57B4C', shirt: '#14B8A6', bg: '#134E4A', accessory: 'none' as const },
-  { skin: '#683D24', shirt: '#0EA5E9', bg: '#0C4A6E', accessory: 'cap' as const },
+  { imgUrl: '/images/avatars/avatar_1.jpg', skin: '#8D5524', shirt: '#10B981', bg: '#064E3B', accessory: 'glasses' as const },
+  { imgUrl: '/images/avatars/avatar_2.jpg', skin: '#6F4222', shirt: '#F59E0B', bg: '#78350F', accessory: 'headset' as const },
+  { imgUrl: '/images/avatars/avatar_3.jpg', skin: '#C68642', shirt: '#3B82F6', bg: '#1E3A8A', accessory: 'cap' as const },
+  { imgUrl: '/images/avatars/avatar_4.jpg', skin: '#5C3824', shirt: '#EC4899', bg: '#831843', accessory: 'none' as const },
+  { imgUrl: '/images/avatars/avatar_5.jpg', skin: '#A66E4E', shirt: '#8B5CF6', bg: '#4C1D95', accessory: 'glasses' as const },
+  { imgUrl: '/images/avatars/avatar_6.jpg', skin: '#7B4B2A', shirt: '#EF4444', bg: '#7F1D1D', accessory: 'headset' as const },
+  { imgUrl: '/images/avatars/avatar_7.jpg', skin: '#B57B4C', shirt: '#14B8A6', bg: '#134E4A', accessory: 'none' as const },
+  { imgUrl: '/images/avatars/avatar_8.jpg', skin: '#683D24', shirt: '#0EA5E9', bg: '#0C4A6E', accessory: 'cap' as const },
 ];
 
 const PLAYER_IDENTITIES: { label: string; subLabel: string }[] = [
@@ -127,12 +129,16 @@ function buildRoundPlayers(gameId: string, roundIndex: number): LivePlayerRow[] 
       selector < 4
         ? 1.1 + (((idx * 3 + seedOffset) % 9) * 0.01)
         : 1.22 + (((idx * 17 + seedOffset * 11) % 62) / 10);
+    const joinOrder = (idx * 7 + seedOffset * 3) % PLAYER_IDENTITIES.length;
+    const joinProgress = Number((0.04 + (joinOrder / PLAYER_IDENTITIES.length) * 0.9).toFixed(3));
     return {
       id: `${seedOffset}-${idx}-${ident.label}`,
       label: ident.label,
       subLabel: ident.subLabel,
       stake,
       target: Number(rawTarget.toFixed(2)),
+      imgUrl: pal.imgUrl,
+      joinProgress,
       skin: pal.skin,
       shirt: pal.shirt,
       bg: pal.bg,
@@ -160,38 +166,24 @@ const TOP_WINS_DATA: {
 ];
 
 const PlayerAvatar: React.FC<{
-  skin: string;
-  shirt: string;
-  bg: string;
+  imgUrl?: string;
+  alt?: string;
+  sizeClass?: string;
+  skin?: string;
+  shirt?: string;
+  bg?: string;
   accessory?: 'none' | 'glasses' | 'headset' | 'cap';
-}> = ({ skin, shirt, bg, accessory = 'none' }) => (
-  <svg
-    viewBox="0 0 36 36"
-    className="w-7 h-7 rounded-full shrink-0 border border-slate-200 dark:border-slate-700"
-    aria-hidden="true"
-  >
-    <rect width="36" height="36" rx="18" fill={bg} />
-    <path d="M6 36c1.5-7 6-10 12-10s10.5 3 12 10Z" fill={shirt} />
-    <circle cx="18" cy="14" r="6.2" fill={skin} />
-    <path d="M12 13c.5-4 3-6 6-6s5.5 2 6 6c-1.5-1.5-4-2-6-2s-4.5.5-6 2Z" fill="#1E1B18" />
-    {accessory === 'glasses' && (
-      <g fill="#0F172A">
-        <rect x="12.8" y="12.6" width="4.4" height="2.4" rx="1" />
-        <rect x="18.8" y="12.6" width="4.4" height="2.4" rx="1" />
-        <rect x="17.2" y="13.4" width="1.6" height="0.8" />
-      </g>
-    )}
-    {accessory === 'headset' && (
-      <g stroke="#E2E8F0" strokeWidth="1.4" fill="none">
-        <path d="M11.5 14a6.5 6.5 0 0 1 13 0" />
-        <rect x="10.4" y="13" width="2" height="4" rx="1" fill="#E2E8F0" stroke="none" />
-        <rect x="23.6" y="13" width="2" height="4" rx="1" fill="#E2E8F0" stroke="none" />
-      </g>
-    )}
-    {accessory === 'cap' && (
-      <path d="M11.5 11.8c1-3.5 3.6-5.2 6.5-5.2s5.5 1.7 6.5 5.2h3v1.6h-16v-1.6Z" fill="#F59E0B" />
-    )}
-  </svg>
+}> = ({ imgUrl, alt = '', sizeClass = 'w-7 h-7', bg = '#1E293B' }) => (
+  <img
+    src={imgUrl || AVATAR_PALETTES[0].imgUrl}
+    alt={alt}
+    width={28}
+    height={28}
+    loading="lazy"
+    style={{ backgroundColor: bg }}
+    className={`${sizeClass} rounded-full object-cover shrink-0 border border-white/15`}
+    aria-hidden={alt === '' ? true : undefined}
+  />
 );
 
 export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
@@ -226,9 +218,9 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
   const [avatarIdx, setAvatarIdx] = useState<number>(() => {
     try {
       const saved = Number(window.localStorage.getItem('swaribet_crash_avatar'));
-      return Number.isFinite(saved) && saved >= 0 ? saved % AVATAR_PALETTES.length : 0;
+      return Number.isFinite(saved) && saved >= 0 ? saved % AVATAR_PALETTES.length : 3;
     } catch {
-      return 0;
+      return 3;
     }
   });
   const [activeMenuModal, setActiveMenuModal] = useState<CrashMenuModalType>(null);
@@ -440,12 +432,24 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
   const panel2 = pair?.panel2 || { ...fallbackPanel, stake: Math.max(game.minBet, 200), autoCashOut: true, autoTarget: 1.75 };
 
   const roundBetCapacity = 280 + ((snap.roundIndex * 17 + hashGameKey(game.id)) % 80);
+  const waitElapsed = snap.phase === 'waiting' ? Math.max(0, Math.min(1, 1 - snap.waitProgress)) : 1;
+  const userPlacedCount =
+    (panel1.placedRoundKey === snap.roundKey ? 1 : 0) +
+    (panel2.placedRoundKey === snap.roundKey ? 1 : 0);
   const activeRoundBetCount =
     snap.phase === 'waiting'
-      ? Math.max(12, Math.min(roundBetCapacity, Math.round(roundBetCapacity * (0.28 + 0.66 * (1 - snap.waitProgress)))))
-      : Math.max(140, roundBetCapacity - (10 + ((snap.roundIndex * 7) % 28)));
+      ? Math.min(roundBetCapacity, Math.round(roundBetCapacity * Math.pow(waitElapsed, 1.05)) + userPlacedCount)
+      : Math.min(roundBetCapacity, roundBetCapacity - (10 + ((snap.roundIndex * 7) % 28)) + userPlacedCount);
+
+  const visibleRoundPlayers = useMemo(() => {
+    if (snap.phase === 'waiting') {
+      return roundPlayers.filter((row) => row.joinProgress <= waitElapsed);
+    }
+    return roundPlayers;
+  }, [snap.phase, roundPlayers, waitElapsed]);
 
   const totalRoundWinKes = useMemo(() => {
+    if (snap.phase === 'waiting') return 0;
     let total = 0;
     if (panel1.placedRoundKey === snap.roundKey && panel1.cashedOutAt !== null) {
       total += panel1.stake * panel1.cashedOutAt;
@@ -453,35 +457,42 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     if (panel2.placedRoundKey === snap.roundKey && panel2.cashedOutAt !== null) {
       total += panel2.stake * panel2.cashedOutAt;
     }
-    if (snap.phase === 'flying' || snap.phase === 'crashed') {
-      for (const row of roundPlayers) {
-        const hit =
-          snap.phase === 'flying'
-            ? snap.multiplier >= row.target
-            : snap.crashPoint !== null && row.target <= snap.crashPoint;
-        if (hit) total += row.stake * row.target;
-      }
+    for (const row of roundPlayers) {
+      const hit =
+        snap.phase === 'flying'
+          ? snap.multiplier >= row.target
+          : snap.crashPoint !== null && row.target <= snap.crashPoint;
+      if (hit) total += row.stake * row.target;
     }
     return total;
   }, [snap.phase, snap.multiplier, snap.crashPoint, snap.roundKey, roundPlayers, panel1.placedRoundKey, panel1.cashedOutAt, panel1.stake, panel2.placedRoundKey, panel2.cashedOutAt, panel2.stake]);
 
   const cashedPlayersCount = useMemo(() => {
     if (snap.phase === 'waiting') return 0;
-    return roundPlayers.filter((row) =>
+    let count =
+      (panel1.placedRoundKey === snap.roundKey && panel1.cashedOutAt !== null ? 1 : 0) +
+      (panel2.placedRoundKey === snap.roundKey && panel2.cashedOutAt !== null ? 1 : 0);
+    count += roundPlayers.filter((row) =>
       snap.phase === 'flying'
         ? snap.multiplier >= row.target
         : snap.crashPoint !== null && row.target <= snap.crashPoint
     ).length;
-  }, [snap.phase, snap.multiplier, snap.crashPoint, roundPlayers]);
+    return count;
+  }, [snap.phase, snap.multiplier, snap.crashPoint, snap.roundKey, roundPlayers, panel1.placedRoundKey, panel1.cashedOutAt, panel2.placedRoundKey, panel2.cashedOutAt]);
 
-  const stagePlayerCount = useMemo(() => {
-    const base = 152 + ((snap.roundIndex * 11 + hashGameKey(game.id)) % 95);
-    return Math.max(40, base + Math.floor((liveOnlineCount % 19) - 9));
-  }, [snap.roundIndex, game.id, liveOnlineCount]);
+  const prevRoundMult = snap.history[0] ?? 1.85;
+  const prevRoundWonCount = useMemo(
+    () => prevRoundPlayers.filter((row) => row.target <= prevRoundMult).length,
+    [prevRoundPlayers, prevRoundMult]
+  );
+
+  const stagePlayerCount =
+    snap.phase === 'waiting'
+      ? activeRoundBetCount
+      : Math.max(0, activeRoundBetCount + (liveOnlineCount > 0 ? liveOnlineCount % 7 : 0));
 
   const playerAvatarPal = AVATAR_PALETTES[avatarIdx % AVATAR_PALETTES.length];
   const playerHandle = isLoggedIn ? `swari_${String(10400 + (hashGameKey(game.id) % 88000)).slice(-5)}` : `guest_${String(65248)}`;
-  const prevRoundMult = snap.history[0] ?? 1.85;
 
   const handlePlaceOrCashout = (which: 1 | 2) => {
     unlockCrashAudio();
@@ -1016,10 +1027,10 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                   <div className="px-3.5 py-3 flex items-center justify-between gap-2.5 border-b border-[#2E3137]">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <PlayerAvatar
-                        skin={playerAvatarPal.skin}
-                        shirt={playerAvatarPal.shirt}
+                        imgUrl={playerAvatarPal.imgUrl}
+                        alt={playerHandle}
+                        sizeClass="w-10 h-10"
                         bg={playerAvatarPal.bg}
-                        accessory={playerAvatarPal.accessory}
                       />
                       <span className="text-sm font-bold text-white truncate">
                         {playerHandle}
@@ -1054,12 +1065,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                             avatarIdx === idx ? 'ring-2 ring-[#28A909]' : 'opacity-80 hover:opacity-100'
                           }`}
                         >
-                          <PlayerAvatar
-                            skin={pal.skin}
-                            shirt={pal.shirt}
-                            bg={pal.bg}
-                            accessory={pal.accessory}
-                          />
+                          <PlayerAvatar imgUrl={pal.imgUrl} sizeClass="w-7 h-7" bg={pal.bg} />
                         </button>
                       ))}
                     </div>
@@ -1330,25 +1336,20 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
               <div className="flex flex-col gap-1">
                 <div className="flex items-center -space-x-2">
                   {[
-                    { skin: '#C68642', shirt: '#EC4899', bg: '#831843', acc: 'glasses' as const },
-                    { skin: '#8D5524', shirt: '#38BDF8', bg: '#0C4A6E', acc: 'none' as const },
-                    { skin: '#6F4222', shirt: '#22C55E', bg: '#064E3B', acc: 'cap' as const },
+                    AVATAR_PALETTES[0],
+                    AVATAR_PALETTES[1],
+                    AVATAR_PALETTES[5],
                   ].map((av, idx) => (
                     <div key={idx} className="ring-1 ring-[#0F1013] rounded-full">
-                      <PlayerAvatar
-                        skin={av.skin}
-                        shirt={av.shirt}
-                        bg={av.bg}
-                        accessory={av.acc}
-                      />
+                      <PlayerAvatar imgUrl={av.imgUrl} sizeClass="w-7 h-7" bg={av.bg} />
                     </div>
                   ))}
                 </div>
                 <div className="text-xs leading-tight tabular-nums">
                   <span className="font-bold text-white">
                     {liveBetsTab === 'previous'
-                      ? `${roundBetCapacity - 12}/${roundBetCapacity}`
-                      : `${activeRoundBetCount}/${roundBetCapacity}`}
+                      ? `${Math.max(0, roundBetCapacity - 12)}/${roundBetCapacity}`
+                      : `${String(activeRoundBetCount).padStart(2, '0')}/${roundBetCapacity}`}
                   </span>{' '}
                   <span className="text-[#8C9099]">Bets</span>
                 </div>
@@ -1361,10 +1362,12 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })
-                    : totalRoundWinKes.toLocaleString('en-US', {
+                    : totalRoundWinKes > 0
+                    ? totalRoundWinKes.toLocaleString('en-US', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
-                      })}
+                      })
+                    : '00.00'}
                 </div>
                 <div className="text-[11px] text-[#8C9099] leading-tight">
                   Total win KES
@@ -1374,14 +1377,14 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
 
             <div className="w-full h-1.5 rounded-full bg-[#25272C] overflow-hidden">
               <div
-                className="h-full rounded-full bg-[#28A909] transition-all duration-300"
+                className="h-full rounded-full bg-[#28A909] transition-all duration-200"
                 style={{
                   width: `${
                     liveBetsTab === 'previous'
-                      ? 72
+                      ? Math.round((prevRoundWonCount / Math.max(1, prevRoundPlayers.length)) * 100)
                       : snap.phase === 'waiting'
-                      ? Math.max(8, Math.round((activeRoundBetCount / roundBetCapacity) * 35))
-                      : Math.min(100, Math.max(12, Math.round((cashedPlayersCount / Math.max(1, roundPlayers.length)) * 100)))
+                      ? Math.min(100, Math.round((activeRoundBetCount / Math.max(1, roundBetCapacity)) * 100))
+                      : Math.min(100, Math.round((cashedPlayersCount / Math.max(1, roundPlayers.length + userPlacedCount)) * 100))
                   }%`,
                 }}
               />
@@ -1403,12 +1406,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                 {(panel1.placedRoundKey === snap.roundKey || panel1.queuedForNextRound) && (
                   <div className="grid grid-cols-12 items-center px-2 py-2 my-0.5 rounded-lg bg-[#28A909]/15 border border-[#28A909]/35 text-white">
                     <div className="col-span-5 flex items-center gap-2 min-w-0">
-                      <PlayerAvatar
-                        skin={playerAvatarPal.skin}
-                        shirt={playerAvatarPal.shirt}
-                        bg={playerAvatarPal.bg}
-                        accessory={playerAvatarPal.accessory}
-                      />
+                      <PlayerAvatar imgUrl={playerAvatarPal.imgUrl} sizeClass="w-7 h-7" bg={playerAvatarPal.bg} />
                       <span className="truncate font-semibold text-[11px]">You (P1)</span>
                     </div>
                     <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
@@ -1435,12 +1433,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                 {(panel2.placedRoundKey === snap.roundKey || panel2.queuedForNextRound) && (
                   <div className="grid grid-cols-12 items-center px-2 py-2 my-0.5 rounded-lg bg-[#28A909]/15 border border-[#28A909]/35 text-white">
                     <div className="col-span-5 flex items-center gap-2 min-w-0">
-                      <PlayerAvatar
-                        skin={playerAvatarPal.skin}
-                        shirt={playerAvatarPal.shirt}
-                        bg={playerAvatarPal.bg}
-                        accessory={playerAvatarPal.accessory}
-                      />
+                      <PlayerAvatar imgUrl={playerAvatarPal.imgUrl} sizeClass="w-7 h-7" bg={playerAvatarPal.bg} />
                       <span className="truncate font-semibold text-[11px]">You (P2)</span>
                     </div>
                     <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
@@ -1464,51 +1457,56 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                     </span>
                   </div>
                 )}
-                {roundPlayers.map((row) => {
-                  const hit =
-                    snap.phase === 'flying'
-                      ? snap.multiplier >= row.target
-                      : snap.phase === 'crashed' &&
-                        snap.crashPoint !== null &&
-                        snap.multiplier >= row.target &&
-                        row.target <= snap.crashPoint;
-                  const winAmt = Math.round(row.stake * row.target);
-                  return (
-                    <div
-                      key={row.id}
-                      className={`grid grid-cols-12 items-center px-2 py-1.5 rounded-md ${
-                        hit ? 'bg-[#132613] text-white' : 'text-slate-300'
-                      }`}
-                    >
-                      <div className="col-span-5 flex items-center gap-2 min-w-0">
-                        <PlayerAvatar
-                          skin={row.skin}
-                          shirt={row.shirt}
-                          bg={row.bg}
-                          accessory={row.accessory}
-                        />
-                        <span className="font-mono text-[11px] truncate text-slate-200">
-                          {row.label}
+                {snap.phase === 'waiting' &&
+                visibleRoundPlayers.length === 0 &&
+                userPlacedCount === 0 &&
+                !panel1.queuedForNextRound &&
+                !panel2.queuedForNextRound ? (
+                  <div className="py-12 text-center text-xs text-[#6F747F] font-mono tabular-nums">
+                    00 bets placed — waiting for players...
+                  </div>
+                ) : (
+                  visibleRoundPlayers.map((row) => {
+                    const hit =
+                      snap.phase === 'flying'
+                        ? snap.multiplier >= row.target
+                        : snap.phase === 'crashed' &&
+                          snap.crashPoint !== null &&
+                          snap.multiplier >= row.target &&
+                          row.target <= snap.crashPoint;
+                    const winAmt = Math.round(row.stake * row.target);
+                    return (
+                      <div
+                        key={row.id}
+                        className={`grid grid-cols-12 items-center px-2 py-1.5 rounded-md ${
+                          hit ? 'bg-[#132613] text-white' : 'text-slate-300'
+                        }`}
+                      >
+                        <div className="col-span-5 flex items-center gap-2 min-w-0">
+                          <PlayerAvatar imgUrl={row.imgUrl} sizeClass="w-7 h-7" bg={row.bg} />
+                          <span className="font-mono text-[11px] truncate text-slate-200">
+                            {row.label}
+                          </span>
+                        </div>
+                        <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
+                          {row.stake.toFixed(2)}
+                        </span>
+                        <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
+                          {hit ? (
+                            <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
+                              {row.target.toFixed(2)}x
+                            </span>
+                          ) : (
+                            ''
+                          )}
+                        </span>
+                        <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
+                          {hit ? winAmt.toLocaleString() : ''}
                         </span>
                       </div>
-                      <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
-                        {row.stake.toFixed(2)}
-                      </span>
-                      <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
-                        {hit ? (
-                          <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
-                            {row.target.toFixed(2)}x
-                          </span>
-                        ) : (
-                          ''
-                        )}
-                      </span>
-                      <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
-                        {hit ? winAmt.toLocaleString() : ''}
-                      </span>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </>
             ) : liveBetsTab === 'previous' ? (
               prevRoundPlayers.map((row) => {
@@ -1522,12 +1520,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                     }`}
                   >
                     <div className="col-span-5 flex items-center gap-2 min-w-0">
-                      <PlayerAvatar
-                        skin={row.skin}
-                        shirt={row.shirt}
-                        bg={row.bg}
-                        accessory={row.accessory}
-                      />
+                      <PlayerAvatar imgUrl={row.imgUrl} sizeClass="w-7 h-7" bg={row.bg} />
                       <span className="font-mono text-[11px] truncate">{row.label}</span>
                     </div>
                     <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
@@ -1558,12 +1551,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                     className="grid grid-cols-12 items-center px-2 py-2 text-slate-200"
                   >
                     <div className="col-span-5 flex items-center gap-2 min-w-0">
-                      <PlayerAvatar
-                        skin={pal.skin}
-                        shirt={pal.shirt}
-                        bg={pal.bg}
-                        accessory={pal.accessory}
-                      />
+                      <PlayerAvatar imgUrl={pal.imgUrl} sizeClass="w-7 h-7" bg={pal.bg} />
                       <span className="font-mono text-[11px] truncate">{row.label}</span>
                     </div>
                     <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">

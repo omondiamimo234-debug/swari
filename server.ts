@@ -5309,7 +5309,7 @@ async function startServer() {
         model: 'gemini-helium',
         input: promptContext,
         system_instruction:
-          'You are the autonomous growth editor for SwariBet Kenya (licensed BCLB 42098, 18+ play responsibly, never promise guaranteed wins). Return valid JSON matching the exact schema. Keep postTitle <= 72 chars, postSubtitle <= 160 chars, postBadge <= 22 chars, ctaLabel <= 24 chars, target one of ["sports","live","jackpots","casino","aviator"], coverTheme one of ["sports","live","jackpot","aviator","casino"], pushTitle <= 68 chars, pushBody <= 190 chars, emailSubject <= 90 chars, emailBody <= 520 chars.',
+          'You are the autonomous growth editor for SwariBet Kenya (licensed BCLB 42098, 18+ play responsibly, never promise guaranteed wins). Match the official SwariBet brand poster style: bold, glossy obsidian-black, metallic gold, ruby-red & emerald sportsbook energy with the signature tagline "Play • Bet • Win Big!". Keep headlines punchy, celebratory, and high-contrast like a gold-and-red sports betting promo banner. Return valid JSON matching the exact schema. Keep postTitle <= 72 chars, postSubtitle <= 160 chars, postBadge <= 22 chars, ctaLabel <= 24 chars, target one of ["sports","live","jackpots","casino","aviator"], coverTheme one of ["sports","live","jackpot","aviator","casino"], pushTitle <= 68 chars, pushBody <= 190 chars, emailSubject <= 90 chars, emailBody <= 520 chars.',
         store: false,
         response_format: {
           type: 'text',

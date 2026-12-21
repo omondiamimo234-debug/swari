@@ -3828,30 +3828,45 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                 {siteConfig.adverts.map((a) => (
                   <div
                     key={a.id}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 flex items-center gap-3"
+                    className="rounded-xl border-2 border-amber-400/80 bg-[#070b08] p-3 flex items-center gap-3 shadow-[0_0_16px_rgba(245,158,11,0.18)]"
                   >
-                    {isVideoMedia(a.imageUrl, a.mediaType) ? (
-                      <video
-                        src={a.imageUrl}
-                        autoPlay
-                        muted
-                        loop
-                        playsInline
-                        className="w-28 h-20 rounded-lg object-contain bg-slate-950 border border-slate-800 shrink-0"
-                      />
-                    ) : (
+                    <div className="relative w-28 h-20 rounded-lg overflow-hidden border border-amber-400/70 bg-black shrink-0">
+                      {isVideoMedia(a.imageUrl, a.mediaType) ? (
+                        <video
+                          src={a.imageUrl}
+                          autoPlay
+                          muted
+                          loop
+                          playsInline
+                          className="w-full h-full object-cover bg-black"
+                        />
+                      ) : (
+                        <img
+                          src={a.imageUrl}
+                          alt={a.title}
+                          className="w-full h-full object-cover bg-black"
+                        />
+                      )}
                       <img
-                        src={a.imageUrl}
-                        alt={a.title}
-                        className="w-28 h-20 rounded-lg object-contain bg-slate-950 border border-slate-800 shrink-0"
+                        src="/assets/aistudio/48uir294af.ucarecd.net-1280x800-full-20261217-101125_09d4fed9.png"
+                        alt="SwariBet"
+                        className="absolute bottom-1 left-1 w-6 h-6 rounded border border-amber-400 object-cover bg-black"
                       />
-                    )}
+                    </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-[10px] font-bold uppercase text-emerald-500">{a.badge}</div>
-                      <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-1.5 py-0.5 rounded bg-gradient-to-b from-red-600 to-red-900 border border-amber-400/80 text-[9px] font-black uppercase text-yellow-200">
+                          {a.badge}
+                        </span>
+                        <span className="text-[10px] font-black italic">
+                          <span className="text-slate-100">Swari</span>
+                          <span className="text-amber-400">Bet</span>
+                        </span>
+                      </div>
+                      <div className="text-xs font-black italic text-white truncate mt-0.5">
                         {a.title}
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      <div className="text-[11px] text-amber-100/75 truncate">
                         {a.subtitle || `${a.ctaLabel} → ${a.target}`}
                       </div>
                     </div>

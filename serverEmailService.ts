@@ -123,26 +123,30 @@ function buildSwariBetEmailHtml(params: SendEmailParams): string {
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
-<body style="margin:0;padding:0;background:#0b111b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#e2e8f0;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0b111b;padding:24px 12px;">
+<body style="margin:0;padding:0;background:#050806;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#f8fafc;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#050806;padding:24px 12px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#121a27;border:1px solid #1e293b;border-radius:16px;overflow:hidden;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#080c09;border:2px solid #f59e0b;border-radius:20px;overflow:hidden;box-shadow:0 0 24px rgba(245,158,11,0.28);">
           <tr>
-            <td style="padding:20px 24px;background:linear-gradient(135deg,#064e3b,#0f172a);border-bottom:1px solid #1e293b;">
-              <div style="font-size:11px;font-weight:800;letter-spacing:1.2px;color:#34d399;text-transform:uppercase;">${safeBadge}</div>
-              <div style="margin-top:6px;font-size:20px;font-weight:800;color:#ffffff;line-height:1.3;">${safeHeadline}</div>
+            <td style="padding:22px 24px;background:linear-gradient(125deg,#052e16 0%,#090d0a 52%,#450a0a 100%);border-bottom:2px solid #f59e0b;">
+              <div style="font-size:20px;font-weight:900;font-style:italic;letter-spacing:-0.3px;">
+                <span style="color:#f8fafc;">Swari</span><span style="color:#fbbf24;">Bet</span>
+              </div>
+              <div style="display:inline-block;margin-top:8px;padding:3px 10px;border-radius:999px;background:linear-gradient(180deg,#dc2626,#7f1d1d);border:1px solid #fbbf24;font-size:10px;font-weight:900;letter-spacing:1px;color:#fef08a;text-transform:uppercase;">${safeBadge}</div>
+              <div style="margin-top:10px;font-size:22px;font-weight:900;font-style:italic;color:#ffffff;line-height:1.25;">${safeHeadline}</div>
             </td>
           </tr>
           <tr>
-            <td style="padding:24px;font-size:14px;line-height:1.65;color:#cbd5e1;">
-              <p style="margin:0 0 20px 0;">${safeBody}</p>
-              <a href="${safeCtaUrl}" style="display:inline-block;padding:12px 22px;background:#10b981;color:#022c22;text-decoration:none;border-radius:10px;font-weight:800;font-size:13px;">${safeCtaLabel}</a>
+            <td style="padding:24px;font-size:14px;line-height:1.65;color:#e2e8f0;background:#080c09;">
+              <p style="margin:0 0 18px 0;">${safeBody}</p>
+              <div style="margin-bottom:20px;display:inline-block;padding:5px 14px;border-radius:999px;background:linear-gradient(180deg,#dc2626,#7f1d1d);border:1px solid #fbbf24;font-size:12px;font-weight:900;font-style:italic;color:#ffffff;">Play &bull; Bet &bull; <span style="color:#fde047;">Win Big!</span></div><br/>
+              <a href="${safeCtaUrl}" style="display:inline-block;padding:12px 24px;background:linear-gradient(180deg,#fde047,#f59e0b);border:1px solid #fef9c3;color:#050806;text-decoration:none;border-radius:999px;font-weight:900;font-size:13px;">${safeCtaLabel}</a>
             </td>
           </tr>
           <tr>
-            <td style="padding:14px 24px;border-top:1px solid #1e293b;font-size:11px;color:#64748b;">
-              SwariBet Sportsbook, Live Odds, Jackpots &amp; Aviator · Play Responsibly (18+) · swaribet.shop
+            <td style="padding:14px 24px;border-top:1px solid rgba(245,158,11,0.35);font-size:11px;color:#fcd34d;background:#050806;">
+              SwariBet &middot; Play &bull; Bet &bull; Win Big! &middot; Play Responsibly (18+) &middot; swaribet.shop
             </td>
           </tr>
         </table>

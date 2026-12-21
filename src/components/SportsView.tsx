@@ -1188,7 +1188,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
               );
             })()
           ) : (
-            <div className="relative min-h-[210px] sm:min-h-[260px] flex items-end bg-slate-950">
+            <div className="relative min-h-[228px] sm:min-h-[272px] flex items-end bg-[#050806] border-2 border-amber-400/95 rounded-2xl overflow-hidden shadow-[0_0_26px_rgba(245,158,11,0.34),inset_0_0_0_1px_rgba(254,240,138,0.45)]">
               {!heroImgFailed[activeSlide.id] && activeSlide.slide.imageUrl ? (
                 isVideoMedia(activeSlide.slide.imageUrl, activeSlide.slide.mediaType) ? (
                   <video
@@ -1200,7 +1200,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     onError={() =>
                       setHeroImgFailed((prev) => ({ ...prev, [activeSlide.id]: true }))
                     }
-                    className="absolute inset-0 w-full h-full object-cover object-center"
+                    className="absolute inset-0 w-full h-full object-cover object-center opacity-55"
                   />
                 ) : (
                   <img
@@ -1210,32 +1210,77 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     onError={() =>
                       setHeroImgFailed((prev) => ({ ...prev, [activeSlide.id]: true }))
                     }
-                    className="absolute inset-0 w-full h-full object-cover object-center"
+                    className="absolute inset-0 w-full h-full object-cover object-center opacity-55"
                   />
                 )
               ) : (
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-br from-slate-900 via-amber-950 to-slate-950"
+                  className="absolute inset-0 bg-[radial-gradient(ellipse_at_22%_35%,rgba(16,185,129,0.28),transparent_55%),radial-gradient(ellipse_at_82%_68%,rgba(220,38,38,0.32),transparent_55%),#050806]"
                 />
               )}
+              {/* Obsidian vignette + signature emerald/crimson swoosh glows */}
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-r from-[#0B111B]/90 via-[#0B111B]/55 to-transparent"
+                className="absolute inset-0 bg-[linear-gradient(105deg,rgba(4,7,5,0.94)_0%,rgba(6,16,10,0.78)_48%,rgba(36,6,8,0.72)_100%)]"
               />
-              <div className="relative z-10 w-full p-4 sm:p-6 flex flex-col justify-between gap-3">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -left-16 -top-12 w-56 h-56 rounded-full bg-emerald-500/20 blur-3xl"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-14 -bottom-16 w-64 h-64 rounded-full bg-red-600/25 blur-3xl"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-gradient-to-r from-transparent via-amber-400 to-transparent opacity-90"
+              />
+
+              {/* Signature SwariBet Emblem Stamp */}
+              <div className="hidden sm:flex items-center justify-center absolute right-6 top-1/2 -translate-y-1/2 z-10 pointer-events-none">
+                <div className="w-36 h-36 md:w-44 md:h-44 rounded-3xl p-1 bg-gradient-to-br from-yellow-200 via-amber-500 to-yellow-700 shadow-[0_0_28px_rgba(245,158,11,0.45)]">
+                  <img
+                    src="/assets/aistudio/48uir294af.ucarecd.net-1280x800-full-20261217-101125_09d4fed9.png"
+                    alt="SwariBet Official Emblem"
+                    className="w-full h-full object-cover rounded-[20px] bg-black"
+                  />
+                </div>
+              </div>
+
+              <div className="relative z-10 w-full p-4 sm:p-6 sm:pr-56 flex flex-col justify-between gap-3">
                 <div className="max-w-xl">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
-                    {activeSlide.slide.kicker || 'Promo'}
+                  <div className="flex items-center gap-2 flex-wrap mb-1.5">
+                    <img
+                      src="/assets/aistudio/48uir294af.ucarecd.net-1280x800-full-20261217-101125_09d4fed9.png"
+                      alt="SwariBet"
+                      className="sm:hidden w-9 h-9 rounded-lg border border-amber-400 object-cover bg-black shrink-0"
+                    />
+                    <span className="text-sm sm:text-base font-black italic tracking-tight leading-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+                      <span className="text-slate-100">Swari</span>
+                      <span className="bg-gradient-to-b from-yellow-200 via-amber-400 to-amber-500 bg-clip-text text-transparent">
+                        Bet
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-gradient-to-b from-red-600 to-red-800 border border-amber-400/90 text-[10px] font-black uppercase tracking-wider text-amber-200 shadow-[0_2px_8px_rgba(220,38,38,0.45)]">
+                      {activeSlide.slide.kicker || 'Promo'}
+                    </span>
                   </div>
-                  <h2 className="text-lg sm:text-2xl font-extrabold text-white mt-0.5 leading-tight">
+
+                  <h2 className="text-lg sm:text-2xl font-black italic text-white leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
                     {activeSlide.slide.title}
                   </h2>
                   {activeSlide.slide.subtitle && (
-                    <p className="text-xs text-slate-200 mt-1 line-clamp-2">
+                    <p className="text-xs sm:text-sm text-amber-50/90 mt-1 line-clamp-2 max-w-lg">
                       {activeSlide.slide.subtitle}
                     </p>
                   )}
+
+                  {/* Signature crimson Play • Bet • Win Big! ribbon */}
+                  <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-b from-red-600 via-red-700 to-red-900 border border-amber-400 shadow-[0_2px_10px_rgba(220,38,38,0.5)]">
+                    <span className="text-[11px] font-extrabold italic text-white">Play • Bet •</span>
+                    <span className="text-[11px] font-black italic text-yellow-300">Win Big!</span>
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between gap-3">
@@ -1263,7 +1308,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         )
                       }
                       aria-label="Share poster"
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-full bg-black/55 hover:bg-black/75 border border-white/15 text-white text-xs font-semibold cursor-pointer min-h-[38px]"
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-full bg-black/70 hover:bg-black/90 border border-amber-400/60 text-amber-100 text-xs font-semibold cursor-pointer min-h-[38px]"
                     >
                       {copiedShareKey === `slide-${activeSlide.slide.id}` ? (
                         <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -1275,7 +1320,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => navigateTarget(activeSlide.slide.target)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer min-h-[38px]"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-gradient-to-b from-yellow-300 via-amber-400 to-amber-500 hover:from-yellow-200 hover:to-amber-400 border border-yellow-100/70 text-slate-950 text-xs font-black cursor-pointer min-h-[38px] shadow-[0_0_16px_rgba(245,158,11,0.45)]"
                     >
                       <span>{activeSlide.slide.ctaLabel || 'Play Now'}</span>
                       <ChevronRight className="w-3.5 h-3.5" />

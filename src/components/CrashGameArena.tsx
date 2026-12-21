@@ -1,5 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, Music, Share2, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
+import {
+  ArrowLeft,
+  Banknote,
+  Check,
+  Fan,
+  FileText,
+  HelpCircle,
+  History,
+  Home,
+  Menu,
+  Music,
+  Share2,
+  ShieldCheck,
+  Star,
+  UserRound,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { CrashPanelState, useCrashBets } from '../context/CrashBetContext';
 import { CasinoGame, WalletLedgerEntry } from '../types/sportsbook';
 import { isCasinoMuted, setCasinoMuted } from '../utils/casinoAudio';
@@ -22,6 +39,7 @@ import {
   syncServerClock,
 } from '../utils/crashScheduleEngine';
 import { buildRoundNumber, formatRoundTimeHHMMSS } from '../utils/provablyFair';
+import { CrashMenuModal, CrashMenuModalType } from './games/CrashMenuModal';
 import { CrashVisualStage } from './games/CrashVisualStage';
 import { ProvablyFairRoundModal } from './games/ProvablyFairRoundModal';
 
@@ -192,10 +210,30 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
   const [snap, setSnap] = useState<CrashRoundSnapshot>(() => getCrashRoundSnapshot(game.id));
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [liveOnlineCount, setLiveOnlineCount] = useState<number>(1482940);
-  const [liveBetsTab, setLiveBetsTab] = useState<'all' | 'top'>('all');
+  const [liveBetsTab, setLiveBetsTab] = useState<'all' | 'previous' | 'top'>('all');
   const [muted, setMuted] = useState<boolean>(() => isCasinoMuted());
   const [musicOn, setMusicOn] = useState<boolean>(() => isCrashMusicEnabled());
+  const [animationOn, setAnimationOn] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('swaribet_crash_animation');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  const [avatarIdx, setAvatarIdx] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('swaribet_crash_avatar'));
+      return Number.isFinite(saved) && saved >= 0 ? saved % AVATAR_PALETTES.length : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [activeMenuModal, setActiveMenuModal] = useState<CrashMenuModalType>(null);
   const [copiedShare, setCopiedShare] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const [panelTab, setPanelTab] = useState<{ 1: 'bet' | 'auto'; 2: 'bet' | 'auto' }>({
     1: 'bet',
     2: 'bet',
@@ -206,6 +244,68 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     timestamp: string;
     mode: 'round' | 'info';
   } | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+        setAvatarPickerOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setAvatarPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [menuOpen]);
+
+  const toggleSound = () => {
+    unlockCrashAudio();
+    const next = !muted;
+    setCasinoMuted(next);
+    setMuted(next);
+    if (next) {
+      stopCrashMusic();
+    } else if (musicOn) {
+      startCrashMusic(game.id);
+    }
+  };
+
+  const toggleMusic = () => {
+    unlockCrashAudio();
+    const next = !musicOn;
+    setCrashMusicEnabled(next, game.id);
+    setMusicOn(next);
+  };
+
+  const toggleAnimation = () => {
+    setAnimationOn((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('swaribet_crash_animation', next ? '1' : '0');
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  };
+
+  const selectAvatar = (idx: number) => {
+    setAvatarIdx(idx);
+    try {
+      window.localStorage.setItem('swaribet_crash_avatar', String(idx));
+    } catch {
+      // Ignore storage error
+    }
+  };
 
   const prevRoundPhaseRef = useRef<{ gameId: string; roundKey: string; phase: CrashRoundPhase }>({
     gameId: game.id,
@@ -315,6 +415,11 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     [game.id, snap.roundIndex]
   );
 
+  const prevRoundPlayers = useMemo(
+    () => buildRoundPlayers(game.id, Math.max(0, snap.roundIndex - 1)),
+    [game.id, snap.roundIndex]
+  );
+
   // Reactive panels pair from global CrashBetContext (persists when switching games!)
   const pair =
     (crashBets && crashBets.panelsByGame[game.id]) ||
@@ -333,6 +438,50 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
 
   const panel1 = pair?.panel1 || fallbackPanel;
   const panel2 = pair?.panel2 || { ...fallbackPanel, stake: Math.max(game.minBet, 200), autoCashOut: true, autoTarget: 1.75 };
+
+  const roundBetCapacity = 280 + ((snap.roundIndex * 17 + hashGameKey(game.id)) % 80);
+  const activeRoundBetCount =
+    snap.phase === 'waiting'
+      ? Math.max(12, Math.min(roundBetCapacity, Math.round(roundBetCapacity * (0.28 + 0.66 * (1 - snap.waitProgress)))))
+      : Math.max(140, roundBetCapacity - (10 + ((snap.roundIndex * 7) % 28)));
+
+  const totalRoundWinKes = useMemo(() => {
+    let total = 0;
+    if (panel1.placedRoundKey === snap.roundKey && panel1.cashedOutAt !== null) {
+      total += panel1.stake * panel1.cashedOutAt;
+    }
+    if (panel2.placedRoundKey === snap.roundKey && panel2.cashedOutAt !== null) {
+      total += panel2.stake * panel2.cashedOutAt;
+    }
+    if (snap.phase === 'flying' || snap.phase === 'crashed') {
+      for (const row of roundPlayers) {
+        const hit =
+          snap.phase === 'flying'
+            ? snap.multiplier >= row.target
+            : snap.crashPoint !== null && row.target <= snap.crashPoint;
+        if (hit) total += row.stake * row.target;
+      }
+    }
+    return total;
+  }, [snap.phase, snap.multiplier, snap.crashPoint, snap.roundKey, roundPlayers, panel1.placedRoundKey, panel1.cashedOutAt, panel1.stake, panel2.placedRoundKey, panel2.cashedOutAt, panel2.stake]);
+
+  const cashedPlayersCount = useMemo(() => {
+    if (snap.phase === 'waiting') return 0;
+    return roundPlayers.filter((row) =>
+      snap.phase === 'flying'
+        ? snap.multiplier >= row.target
+        : snap.crashPoint !== null && row.target <= snap.crashPoint
+    ).length;
+  }, [snap.phase, snap.multiplier, snap.crashPoint, roundPlayers]);
+
+  const stagePlayerCount = useMemo(() => {
+    const base = 152 + ((snap.roundIndex * 11 + hashGameKey(game.id)) % 95);
+    return Math.max(40, base + Math.floor((liveOnlineCount % 19) - 9));
+  }, [snap.roundIndex, game.id, liveOnlineCount]);
+
+  const playerAvatarPal = AVATAR_PALETTES[avatarIdx % AVATAR_PALETTES.length];
+  const playerHandle = isLoggedIn ? `swari_${String(10400 + (hashGameKey(game.id) % 88000)).slice(-5)}` : `guest_${String(65248)}`;
+  const prevRoundMult = snap.history[0] ?? 1.85;
 
   const handlePlaceOrCashout = (which: 1 | 2) => {
     unlockCrashAudio();
@@ -760,57 +909,65 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
         if (musicOn && !muted) startCrashMusic(game.id);
       }}
     >
-      {/* Compact Controls & History Strip (no repeated header/balance) */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3.5 sm:p-4 flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2.5 flex-wrap">
+      {/* Compact Dark Header Bar with Live Balance & Slide-Down Menu */}
+      <div className="rounded-xl border border-[#282A2F] bg-[#16171A] text-white overflow-visible flex flex-col">
+        <div className="px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={onBackToCasino}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/10 bg-[#222429] hover:bg-[#2B2E35] text-xs font-medium text-slate-200 cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              Casino
+              <span className="hidden sm:inline">Casino</span>
             </button>
+            <div className="inline-flex items-center gap-1.5 min-w-0">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: game.accentColor }}
+              />
+              <span className="text-sm font-black italic tracking-tight truncate">
+                {game.title}
+              </span>
+            </div>
+            {statusMessage && (
+              <div
+                className={`hidden md:flex items-center gap-1.5 text-[11px] font-semibold ml-2 ${
+                  statusMessage.includes('Insufficient') || statusMessage.includes('Minimum')
+                    ? 'text-rose-400'
+                    : 'text-[#4ADE80]'
+                }`}
+              >
+                <span className="truncate max-w-[260px]">{statusMessage}</span>
+                {statusMessage.includes('Insufficient') && onOpenWallet && (
+                  <button
+                    type="button"
+                    onClick={onOpenWallet}
+                    className="underline text-[#4ADE80] cursor-pointer shrink-0"
+                  >
+                    Deposit
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 shrink-0" ref={menuRef}>
             <button
               type="button"
               onClick={() => {
-                unlockCrashAudio();
-                const next = !musicOn;
-                setCrashMusicEnabled(next, game.id);
-                setMusicOn(next);
+                if (onOpenWallet) onOpenWallet();
               }}
-              aria-label={musicOn ? 'Mute game music' : 'Play game music'}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                musicOn && !muted
-                  ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-500 dark:text-slate-400'
-              }`}
+              className="text-right font-mono tabular-nums cursor-pointer hover:opacity-90 transition-opacity"
+              title="Open Wallet"
             >
-              <Music className="w-3.5 h-3.5" />
-              <span>{musicOn && !muted ? 'Music On' : 'Music Off'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                unlockCrashAudio();
-                const next = !muted;
-                setCasinoMuted(next);
-                setMuted(next);
-                if (next) {
-                  stopCrashMusic();
-                } else if (musicOn) {
-                  startCrashMusic(game.id);
-                }
-              }}
-              aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 cursor-pointer"
-            >
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              <span className="text-sm sm:text-base font-extrabold text-[#28D11A]">
+                {balance.toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </span>
+              <span className="ml-1 text-[11px] font-semibold text-slate-400">KES</span>
             </button>
 
             <button
@@ -834,41 +991,237 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                 window.setTimeout(() => setCopiedShare(false), 2000);
               }}
               aria-label={`Share ${game.title}`}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="hidden sm:inline-flex p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
             >
-              {copiedShare ? (
-                <Check className="w-3.5 h-3.5 text-emerald-500" />
-              ) : (
-                <Share2 className="w-3.5 h-3.5" />
-              )}
-              <span>{copiedShare ? 'Copied' : 'Share'}</span>
+              {copiedShare ? <Check className="w-4 h-4 text-[#4ADE80]" /> : <Share2 className="w-4 h-4" />}
             </button>
 
-            {statusMessage && (
-              <div
-                className={`text-xs font-semibold flex items-center gap-2 ${
-                  statusMessage.includes('Insufficient') || statusMessage.includes('Minimum')
-                    ? 'text-rose-500'
-                    : 'text-emerald-600 dark:text-emerald-400'
-                }`}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen((prev) => !prev);
+                  if (menuOpen) setAvatarPickerOpen(false);
+                }}
+                aria-label="Open game menu"
+                aria-expanded={menuOpen}
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-200 hover:bg-white/10 cursor-pointer transition-colors"
               >
-                <span>{statusMessage}</span>
-                {statusMessage.includes('Insufficient') && onOpenWallet && (
+                <Menu className="w-5 h-5" />
+              </button>
+
+              {menuOpen && (
+                <div className="absolute right-0 top-10 z-50 w-[290px] sm:w-[310px] rounded-xl border border-[#32353B] bg-[#1F2125] text-white shadow-[0_18px_48px_rgba(0,0,0,0.75)] overflow-hidden">
+                  {/* Profile + Change Avatar Row */}
+                  <div className="px-3.5 py-3 flex items-center justify-between gap-2.5 border-b border-[#2E3137]">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <PlayerAvatar
+                        skin={playerAvatarPal.skin}
+                        shirt={playerAvatarPal.shirt}
+                        bg={playerAvatarPal.bg}
+                        accessory={playerAvatarPal.accessory}
+                      />
+                      <span className="text-sm font-bold text-white truncate">
+                        {playerHandle}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAvatarPickerOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[#444851] bg-[#26292F] hover:bg-[#30343B] text-[10px] leading-tight text-slate-200 font-medium cursor-pointer shrink-0"
+                    >
+                      <UserRound className="w-3.5 h-3.5 text-slate-400" />
+                      <span className="text-left">
+                        Change
+                        <br />
+                        Avatar
+                      </span>
+                    </button>
+                  </div>
+
+                  {avatarPickerOpen && (
+                    <div className="px-3.5 py-2.5 border-b border-[#2E3137] bg-[#17191C] grid grid-cols-8 gap-1.5">
+                      {AVATAR_PALETTES.map((pal, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            selectAvatar(idx);
+                            setAvatarPickerOpen(false);
+                          }}
+                          aria-label={`Select avatar ${idx + 1}`}
+                          className={`rounded-full p-0.5 cursor-pointer transition-transform hover:scale-105 ${
+                            avatarIdx === idx ? 'ring-2 ring-[#28A909]' : 'opacity-80 hover:opacity-100'
+                          }`}
+                        >
+                          <PlayerAvatar
+                            skin={pal.skin}
+                            shirt={pal.shirt}
+                            bg={pal.bg}
+                            accessory={pal.accessory}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Toggle Controls */}
+                  <div className="divide-y divide-[#2E3137] border-b border-[#2E3137] bg-[#1B1D21]">
+                    <div className="px-4 py-2.5 flex items-center justify-between">
+                      <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-100">
+                        {muted ? (
+                          <VolumeX className="w-4 h-4 text-slate-400" />
+                        ) : (
+                          <Volume2 className="w-4 h-4 text-slate-400" />
+                        )}
+                        <span>Sound</span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={!muted}
+                        onClick={toggleSound}
+                        className={`relative w-10 h-5 rounded-full transition-colors cursor-pointer ${
+                          !muted ? 'bg-[#28A909]' : 'bg-[#363940]'
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                            !muted ? 'left-5' : 'left-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="px-4 py-2.5 flex items-center justify-between">
+                      <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-100">
+                        <Music className="w-4 h-4 text-slate-400" />
+                        <span>Music</span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={musicOn && !muted}
+                        onClick={toggleMusic}
+                        className={`relative w-10 h-5 rounded-full transition-colors cursor-pointer ${
+                          musicOn && !muted ? 'bg-[#28A909]' : 'bg-[#363940]'
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                            musicOn && !muted ? 'left-5' : 'left-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="px-4 py-2.5 flex items-center justify-between">
+                      <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-100">
+                        <Fan className="w-4 h-4 text-slate-400" />
+                        <span>Animation</span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={animationOn}
+                        onClick={toggleAnimation}
+                        className={`relative w-10 h-5 rounded-full transition-colors cursor-pointer ${
+                          animationOn ? 'bg-[#28A909]' : 'bg-[#363940]'
+                        }`}
+                      >
+                        <span
+                          className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                            animationOn ? 'left-5' : 'left-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Action Rows */}
+                  <div className="divide-y divide-[#2E3137] bg-[#181A1E]">
+                    {(
+                      [
+                        { key: 'free_bets' as const, label: 'Free Bets', Icon: Star },
+                        { key: 'history' as const, label: 'My Bet History', Icon: History },
+                        { key: 'limits' as const, label: 'Game Limits', Icon: Banknote },
+                        { key: 'how_to_play' as const, label: 'How To Play', Icon: HelpCircle },
+                        { key: 'rules' as const, label: 'Game Rules', Icon: FileText },
+                      ]
+                    ).map(({ key, label, Icon }) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setActiveMenuModal(key);
+                        }}
+                        className="w-full px-4 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-slate-100 hover:bg-white/5 cursor-pointer text-left transition-colors"
+                      >
+                        <Icon className="w-4 h-4 text-slate-400" />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        const latestVal = snap.history[0] ?? 1.95;
+                        setSelectedFairRound({
+                          roundNumber: buildRoundNumber(game.id, snap.roundIndex, 1),
+                          multiplier: latestVal,
+                          timestamp: formatRoundTimeHHMMSS(Date.now() - 14_000),
+                          mode: 'info',
+                        });
+                      }}
+                      className="w-full px-4 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-slate-100 hover:bg-white/5 cursor-pointer text-left transition-colors"
+                    >
+                      <ShieldCheck className="w-4 h-4 text-slate-400" />
+                      <span>Provably Fair Settings</span>
+                    </button>
+                  </div>
+
+                  {/* Footer Home Button */}
                   <button
                     type="button"
-                    onClick={onOpenWallet}
-                    className="underline text-emerald-600 dark:text-emerald-400 hover:opacity-80 cursor-pointer"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onBackToCasino();
+                    }}
+                    className="w-full py-2.5 flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white bg-[#23262C] hover:bg-[#2C3037] border-t border-[#32353B] cursor-pointer transition-colors"
                   >
-                    Deposit M-Pesa
+                    <Home className="w-3.5 h-3.5" />
+                    <span>Home</span>
                   </button>
-                )}
-              </div>
-            )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Synchronized Recent Multipliers (Click any multiplier to inspect its unique Round & SHA512 hash) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2.5 border-t border-slate-200 dark:border-slate-800 bg-[#0E121B] -mx-3.5 sm:-mx-4 -mb-3.5 sm:-mb-4 px-3.5 sm:px-4 py-2 rounded-b-xl">
+        {statusMessage && (
+          <div
+            className={`md:hidden px-3.5 pb-2 text-[11px] font-semibold flex items-center gap-2 ${
+              statusMessage.includes('Insufficient') || statusMessage.includes('Minimum')
+                ? 'text-rose-400'
+                : 'text-[#4ADE80]'
+            }`}
+          >
+            <span>{statusMessage}</span>
+            {statusMessage.includes('Insufficient') && onOpenWallet && (
+              <button
+                type="button"
+                onClick={onOpenWallet}
+                className="underline text-[#4ADE80] cursor-pointer"
+              >
+                Deposit M-Pesa
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Synchronized Recent Multipliers */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-[#26282E] bg-[#0E1014] px-3.5 sm:px-4 py-2 rounded-b-xl">
           <button
             type="button"
             onClick={() => {
@@ -920,9 +1273,10 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
         </div>
       </div>
 
-      {/* Main Arena + Dual Bet Panels */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <div className="xl:col-span-8 flex flex-col gap-4">
+      {/* Main Arena + Left Live Bets Panel */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        {/* Stage & Dual Bet Panels */}
+        <div className="xl:col-span-8 xl:order-2 flex flex-col gap-4">
           <CrashVisualStage
             game={game}
             customImageUrl={customImageUrl}
@@ -931,6 +1285,8 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
             countdown={snap.countdown}
             waitProgress={snap.waitProgress}
             elapsedFlightSec={snap.elapsedFlightSec}
+            animationEnabled={animationOn}
+            onlinePlayerCount={stagePlayerCount}
           />
 
           {/* Dual Bet Panels */}
@@ -940,95 +1296,171 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
           </div>
         </div>
 
-        {/* Live Round Players Table */}
-        <div className="xl:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] overflow-hidden flex flex-col">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                {game.title} Live Bets
-              </div>
-              <div className="text-[11px] font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                {liveOnlineCount.toLocaleString()} players online
-              </div>
-            </div>
-            <div className="flex items-center gap-1 border border-slate-200 dark:border-slate-700 rounded-lg p-0.5 text-[11px] font-semibold">
-              <button
-                type="button"
-                onClick={() => setLiveBetsTab('all')}
-                className={`px-2.5 py-1 rounded-md cursor-pointer ${
-                  liveBetsTab === 'all'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                All Bets
-              </button>
-              <button
-                type="button"
-                onClick={() => setLiveBetsTab('top')}
-                className={`px-2.5 py-1 rounded-md cursor-pointer ${
-                  liveBetsTab === 'top'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                Top Wins
-              </button>
+        {/* Left / Bottom Unified Live Bets Panel */}
+        <div className="xl:col-span-4 xl:order-1 rounded-2xl border border-[#282A2F] bg-[#16171A] text-white overflow-hidden flex flex-col min-h-[420px]">
+          {/* Segmented Top Tabs: All Bets | Previous | Top */}
+          <div className="p-2.5">
+            <div className="grid grid-cols-3 rounded-full bg-[#0C0D10] border border-[#26282E] p-0.5 text-xs font-semibold">
+              {(
+                [
+                  { id: 'all' as const, label: 'All Bets' },
+                  { id: 'previous' as const, label: 'Previous' },
+                  { id: 'top' as const, label: 'Top' },
+                ]
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setLiveBetsTab(tab.id)}
+                  className={`py-1.5 rounded-full cursor-pointer transition-colors ${
+                    liveBetsTab === tab.id
+                      ? 'bg-[#2C2E34] text-white shadow-sm'
+                      : 'text-[#8C9099] hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="grid grid-cols-12 px-4 py-2 border-b border-slate-100 dark:border-slate-800/80 text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+          {/* Summary Card with overlapping avatars, bet ratio, live total win & progress bar */}
+          <div className="mx-2.5 mb-2 rounded-xl bg-[#0F1013] border border-[#24262B] px-3 py-2.5 flex flex-col gap-2">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center -space-x-2">
+                  {[
+                    { skin: '#C68642', shirt: '#EC4899', bg: '#831843', acc: 'glasses' as const },
+                    { skin: '#8D5524', shirt: '#38BDF8', bg: '#0C4A6E', acc: 'none' as const },
+                    { skin: '#6F4222', shirt: '#22C55E', bg: '#064E3B', acc: 'cap' as const },
+                  ].map((av, idx) => (
+                    <div key={idx} className="ring-1 ring-[#0F1013] rounded-full">
+                      <PlayerAvatar
+                        skin={av.skin}
+                        shirt={av.shirt}
+                        bg={av.bg}
+                        accessory={av.acc}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="text-xs leading-tight tabular-nums">
+                  <span className="font-bold text-white">
+                    {liveBetsTab === 'previous'
+                      ? `${roundBetCapacity - 12}/${roundBetCapacity}`
+                      : `${activeRoundBetCount}/${roundBetCapacity}`}
+                  </span>{' '}
+                  <span className="text-[#8C9099]">Bets</span>
+                </div>
+              </div>
+
+              <div className="text-right tabular-nums">
+                <div className="text-lg font-extrabold text-white leading-tight font-mono">
+                  {liveBetsTab === 'previous'
+                    ? (prevRoundMult * 14250).toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })
+                    : totalRoundWinKes.toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                </div>
+                <div className="text-[11px] text-[#8C9099] leading-tight">
+                  Total win KES
+                </div>
+              </div>
+            </div>
+
+            <div className="w-full h-1.5 rounded-full bg-[#25272C] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#28A909] transition-all duration-300"
+                style={{
+                  width: `${
+                    liveBetsTab === 'previous'
+                      ? 72
+                      : snap.phase === 'waiting'
+                      ? Math.max(8, Math.round((activeRoundBetCount / roundBetCapacity) * 35))
+                      : Math.min(100, Math.max(12, Math.round((cashedPlayersCount / Math.max(1, roundPlayers.length)) * 100)))
+                  }%`,
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Column Headers */}
+          <div className="grid grid-cols-12 px-3 py-1.5 text-[10px] font-medium text-[#8C9099] border-b border-[#23252A]">
             <span className="col-span-5">Player</span>
-            <span className="col-span-3 text-right">Stake</span>
-            <span className="col-span-4 text-right">Cash Out</span>
+            <span className="col-span-3 text-right">Bet KES</span>
+            <span className="col-span-2 text-center">X</span>
+            <span className="col-span-2 text-right">Win KES</span>
           </div>
 
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs max-h-[450px] overflow-y-auto">
+          {/* Rows */}
+          <div className="flex-1 divide-y divide-[#1E2025] text-xs max-h-[420px] xl:max-h-[445px] overflow-y-auto px-1">
             {liveBetsTab === 'all' ? (
               <>
                 {(panel1.placedRoundKey === snap.roundKey || panel1.queuedForNextRound) && (
-                  <div className="grid grid-cols-12 items-center px-4 py-2.5 bg-emerald-500/10 font-semibold text-slate-900 dark:text-white">
+                  <div className="grid grid-cols-12 items-center px-2 py-2 my-0.5 rounded-lg bg-[#28A909]/15 border border-[#28A909]/35 text-white">
                     <div className="col-span-5 flex items-center gap-2 min-w-0">
-                      <PlayerAvatar skin="#8D5524" shirt="#10B981" bg="#065F46" accessory="headset" />
-                      <div className="truncate">
-                        <div className="truncate">You (Panel 1)</div>
-                        <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-normal">
-                          Active ticket
-                        </div>
-                      </div>
+                      <PlayerAvatar
+                        skin={playerAvatarPal.skin}
+                        shirt={playerAvatarPal.shirt}
+                        bg={playerAvatarPal.bg}
+                        accessory={playerAvatarPal.accessory}
+                      />
+                      <span className="truncate font-semibold text-[11px]">You (P1)</span>
                     </div>
-                    <span className="col-span-3 text-right font-mono tabular-nums">
-                      KSh {panel1.stake.toLocaleString()}
+                    <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
+                      {panel1.stake.toFixed(2)}
                     </span>
-                    <span className="col-span-4 text-right font-mono tabular-nums text-emerald-500">
-                      {panel1.queuedForNextRound
-                        ? 'Next Round'
-                        : panel1.cashedOutAt
-                        ? `${panel1.cashedOutAt.toFixed(2)}× · KSh ${Math.round(panel1.stake * panel1.cashedOutAt).toLocaleString()}`
-                        : 'In Flight'}
+                    <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
+                      {panel1.cashedOutAt ? (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
+                          {panel1.cashedOutAt.toFixed(2)}x
+                        </span>
+                      ) : panel1.queuedForNextRound ? (
+                        <span className="text-amber-400">Next</span>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </span>
+                    <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
+                      {panel1.cashedOutAt
+                        ? Math.round(panel1.stake * panel1.cashedOutAt).toLocaleString()
+                        : ''}
                     </span>
                   </div>
                 )}
                 {(panel2.placedRoundKey === snap.roundKey || panel2.queuedForNextRound) && (
-                  <div className="grid grid-cols-12 items-center px-4 py-2.5 bg-emerald-500/10 font-semibold text-slate-900 dark:text-white">
+                  <div className="grid grid-cols-12 items-center px-2 py-2 my-0.5 rounded-lg bg-[#28A909]/15 border border-[#28A909]/35 text-white">
                     <div className="col-span-5 flex items-center gap-2 min-w-0">
-                      <PlayerAvatar skin="#8D5524" shirt="#F59E0B" bg="#78350F" accessory="glasses" />
-                      <div className="truncate">
-                        <div className="truncate">You (Panel 2)</div>
-                        <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-normal">
-                          Active ticket
-                        </div>
-                      </div>
+                      <PlayerAvatar
+                        skin={playerAvatarPal.skin}
+                        shirt={playerAvatarPal.shirt}
+                        bg={playerAvatarPal.bg}
+                        accessory={playerAvatarPal.accessory}
+                      />
+                      <span className="truncate font-semibold text-[11px]">You (P2)</span>
                     </div>
-                    <span className="col-span-3 text-right font-mono tabular-nums">
-                      KSh {panel2.stake.toLocaleString()}
+                    <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
+                      {panel2.stake.toFixed(2)}
                     </span>
-                    <span className="col-span-4 text-right font-mono tabular-nums text-emerald-500">
-                      {panel2.queuedForNextRound
-                        ? 'Next Round'
-                        : panel2.cashedOutAt
-                        ? `${panel2.cashedOutAt.toFixed(2)}× · KSh ${Math.round(panel2.stake * panel2.cashedOutAt).toLocaleString()}`
-                        : 'In Flight'}
+                    <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
+                      {panel2.cashedOutAt ? (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
+                          {panel2.cashedOutAt.toFixed(2)}x
+                        </span>
+                      ) : panel2.queuedForNextRound ? (
+                        <span className="text-amber-400">Next</span>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </span>
+                    <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
+                      {panel2.cashedOutAt
+                        ? Math.round(panel2.stake * panel2.cashedOutAt).toLocaleString()
+                        : ''}
                     </span>
                   </div>
                 )}
@@ -1044,40 +1476,78 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                   return (
                     <div
                       key={row.id}
-                      className={`grid grid-cols-12 items-center px-4 py-2 text-slate-700 dark:text-slate-300 ${
-                        hit ? 'bg-emerald-500/5' : ''
+                      className={`grid grid-cols-12 items-center px-2 py-1.5 rounded-md ${
+                        hit ? 'bg-[#132613] text-white' : 'text-slate-300'
                       }`}
                     >
-                      <div className="col-span-5 flex items-center gap-2.5 min-w-0">
+                      <div className="col-span-5 flex items-center gap-2 min-w-0">
                         <PlayerAvatar
                           skin={row.skin}
                           shirt={row.shirt}
                           bg={row.bg}
                           accessory={row.accessory}
                         />
-                        <div className="min-w-0">
-                          <div className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
-                            {row.label}
-                          </div>
-                          <div className="text-[10px] text-slate-400 truncate">{row.subLabel}</div>
-                        </div>
+                        <span className="font-mono text-[11px] truncate text-slate-200">
+                          {row.label}
+                        </span>
                       </div>
                       <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
-                        KSh {row.stake.toLocaleString()}
+                        {row.stake.toFixed(2)}
                       </span>
-                      <span
-                        className={`col-span-4 text-right font-mono tabular-nums text-[11px] ${
-                          hit
-                            ? 'text-emerald-600 dark:text-emerald-400 font-bold'
-                            : 'text-slate-400'
-                        }`}
-                      >
-                        {hit ? `${row.target.toFixed(2)}× · KSh ${winAmt.toLocaleString()}` : '—'}
+                      <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
+                        {hit ? (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
+                            {row.target.toFixed(2)}x
+                          </span>
+                        ) : (
+                          ''
+                        )}
+                      </span>
+                      <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
+                        {hit ? winAmt.toLocaleString() : ''}
                       </span>
                     </div>
                   );
                 })}
               </>
+            ) : liveBetsTab === 'previous' ? (
+              prevRoundPlayers.map((row) => {
+                const wonPrev = row.target <= prevRoundMult;
+                const winAmt = Math.round(row.stake * row.target);
+                return (
+                  <div
+                    key={`prev-${row.id}`}
+                    className={`grid grid-cols-12 items-center px-2 py-1.5 rounded-md ${
+                      wonPrev ? 'bg-[#132613] text-white' : 'text-slate-400'
+                    }`}
+                  >
+                    <div className="col-span-5 flex items-center gap-2 min-w-0">
+                      <PlayerAvatar
+                        skin={row.skin}
+                        shirt={row.shirt}
+                        bg={row.bg}
+                        accessory={row.accessory}
+                      />
+                      <span className="font-mono text-[11px] truncate">{row.label}</span>
+                    </div>
+                    <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
+                      {row.stake.toFixed(2)}
+                    </span>
+                    <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
+                      {wonPrev ? (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
+                          {row.target.toFixed(2)}x
+                        </span>
+                      ) : (
+                        ''
+                      )}
+                    </span>
+                    <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
+                      {wonPrev ? winAmt.toLocaleString() : ''}
+                    </span>
+                  </div>
+                );
+              })
             ) : (
               TOP_WINS_DATA.map((row) => {
                 const pal = AVATAR_PALETTES[row.palIdx % AVATAR_PALETTES.length];
@@ -1085,35 +1555,72 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                 return (
                   <div
                     key={row.id}
-                    className="grid grid-cols-12 items-center px-4 py-2.5 text-slate-700 dark:text-slate-300"
+                    className="grid grid-cols-12 items-center px-2 py-2 text-slate-200"
                   >
-                    <div className="col-span-5 flex items-center gap-2.5 min-w-0">
+                    <div className="col-span-5 flex items-center gap-2 min-w-0">
                       <PlayerAvatar
                         skin={pal.skin}
                         shirt={pal.shirt}
                         bg={pal.bg}
                         accessory={pal.accessory}
                       />
-                      <div className="min-w-0">
-                        <div className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
-                          {row.label}
-                        </div>
-                        <div className="text-[10px] text-slate-400 truncate">{row.subLabel}</div>
-                      </div>
+                      <span className="font-mono text-[11px] truncate">{row.label}</span>
                     </div>
                     <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
-                      KSh {row.stake.toLocaleString()}
+                      {row.stake.toFixed(2)}
                     </span>
-                    <span className="col-span-4 text-right font-mono tabular-nums text-[11px] text-amber-500 font-bold">
-                      {row.mult.toFixed(2)}× · KSh {winAmt.toLocaleString()}
+                    <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full font-bold ${
+                          row.mult >= 40
+                            ? 'bg-[#F472B6]/20 text-[#F472B6]'
+                            : 'bg-[#B48EFF]/20 text-[#B48EFF]'
+                        }`}
+                      >
+                        {row.mult.toFixed(2)}x
+                      </span>
+                    </span>
+                    <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
+                      {winAmt.toLocaleString()}
                     </span>
                   </div>
                 );
               })
             )}
           </div>
+
+          {/* Pinned Footer: Provably Fair Game | Powered by SwariBet */}
+          <div className="px-3.5 py-2.5 border-t border-[#26282E] bg-[#121316] flex items-center justify-between gap-2 text-[11px]">
+            <button
+              type="button"
+              onClick={() => {
+                const latestVal = snap.history[0] ?? 1.95;
+                setSelectedFairRound({
+                  roundNumber: buildRoundNumber(game.id, snap.roundIndex, 1),
+                  multiplier: latestVal,
+                  timestamp: formatRoundTimeHHMMSS(Date.now() - 14_000),
+                  mode: 'info',
+                });
+              }}
+              className="inline-flex items-center gap-1.5 text-slate-300 hover:text-white cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-[#4ADE80]" />
+              <span>Provably Fair Game</span>
+            </button>
+            <span className="text-[#6F747F]">
+              Powered by <span className="font-extrabold tracking-tight text-slate-300">SwariBet</span>
+            </span>
+          </div>
         </div>
       </div>
+
+      {/* Menu Action Modal (Free Bets, Bet History, Limits, How To Play, Rules) */}
+      <CrashMenuModal
+        type={activeMenuModal}
+        game={game}
+        walletLedger={walletLedger}
+        onClose={() => setActiveMenuModal(null)}
+      />
 
       {/* Provably Fair Round Verification & SHA512 Hash Modal */}
       {selectedFairRound && (

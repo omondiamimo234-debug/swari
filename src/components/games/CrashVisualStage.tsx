@@ -13,6 +13,8 @@ interface CrashVisualStageProps {
   countdown: number;
   waitProgress: number;
   elapsedFlightSec?: number;
+  animationEnabled?: boolean;
+  onlinePlayerCount?: number;
 }
 
 type StageStyleFamily =
@@ -64,6 +66,8 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
   countdown,
   waitProgress,
   elapsedFlightSec,
+  animationEnabled = true,
+  onlinePlayerCount = 176,
 }) => {
   const safeMult = Math.max(1.0, multiplier);
   const progress = phase === 'waiting' ? 0 : Math.min(1, Math.log(safeMult) / Math.log(12));
@@ -591,18 +595,61 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
   const avCtrlX = avOriginX + (avEndX - avOriginX) * 0.56;
   const avCtrlY = avOriginY - Math.max(0, (avOriginY - avEndY) * 0.06);
 
+  const cleanSunburstGlow =
+    phase === 'crashed'
+      ? 'radial-gradient(ellipse 46% 52% at 50% 50%, rgba(229, 9, 20, 0.36) 0%, rgba(160, 12, 22, 0.14) 44%, transparent 74%)'
+      : phase === 'waiting'
+      ? 'radial-gradient(ellipse 44% 48% at 50% 50%, rgba(30, 108, 152, 0.38) 0%, rgba(16, 62, 92, 0.14) 46%, transparent 76%)'
+      : safeMult >= 10
+      ? 'radial-gradient(ellipse 52% 58% at 50% 50%, rgba(192, 23, 180, 0.48) 0%, rgba(124, 22, 118, 0.18) 46%, transparent 76%)'
+      : safeMult >= 2
+      ? 'radial-gradient(ellipse 52% 58% at 50% 50%, rgba(110, 62, 210, 0.46) 0%, rgba(65, 36, 130, 0.16) 46%, transparent 76%)'
+      : 'radial-gradient(ellipse 52% 58% at 50% 50%, rgba(22, 118, 168, 0.56) 0%, rgba(12, 68, 102, 0.24) 46%, transparent 76%)';
+
   return (
     <div
       className={`relative rounded-2xl overflow-hidden flex items-center justify-center border select-none ${
-        isAviatorSpribe
-          ? 'h-80 sm:h-[390px] border-[#26272C] bg-[#0A0A0D] shadow-[inset_0_0_70px_rgba(0,0,0,0.72)]'
+        !animationEnabled || isAviatorSpribe
+          ? 'h-80 sm:h-[390px] border-[#26272C] bg-[#080A0D] shadow-[inset_0_0_70px_rgba(0,0,0,0.72)]'
           : 'h-80 sm:h-[390px] border-slate-700/80 bg-[#070B13] shadow-[0_18px_45px_rgba(0,0,0,0.55)]'
       }`}
     >
-      {renderBackdrop()}
+      {animationEnabled ? (
+        renderBackdrop()
+      ) : (
+        <>
+          <div className="absolute inset-0 bg-[#060709]" />
+          <div
+            aria-hidden="true"
+            className="absolute pointer-events-none"
+            style={{
+              left: '-110%',
+              bottom: '-110%',
+              width: '260%',
+              height: '260%',
+              background:
+                'repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0.065) 0deg 8.5deg, rgba(0,0,0,0.02) 8.5deg 18deg)',
+              transformOrigin: '50% 50%',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 pointer-events-none transition-[background] duration-500"
+            style={{ background: cleanSunburstGlow }}
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 50%, transparent 42%, rgba(0,0,0,0.6) 100%)',
+            }}
+          />
+        </>
+      )}
 
       {/* Trajectory Curve & Sail Fill synced 1:1 with 3D aircraft tail */}
-      {id !== 'balloon' && id !== 'jetx3' && (
+      {animationEnabled && id !== 'balloon' && id !== 'jetx3' && (
         <svg
           viewBox="0 0 100 100"
           preserveAspectRatio="none"
@@ -684,15 +731,17 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
       )}
 
       {/* Real-Time Three.js PBR 3D Aircraft / Fighter Jet / Avionix / Astronaut Layer */}
-      <CrashStage3DCanvas
-        gameId={id}
-        accentColor={game.accentColor}
-        phase={phase}
-        multiplier={safeMult}
-        craftX={craftX}
-        craftY={craftY}
-        pitchDeg={pitchDeg}
-      />
+      {animationEnabled && (
+        <CrashStage3DCanvas
+          gameId={id}
+          accentColor={game.accentColor}
+          phase={phase}
+          multiplier={safeMult}
+          craftX={craftX}
+          craftY={craftY}
+          pitchDeg={pitchDeg}
+        />
+      )}
 
       {/* Top-Left Game Identity */}
       <div className="absolute top-3 left-3.5 z-30 flex items-center gap-2 pointer-events-none">
@@ -790,8 +839,43 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
         )}
       </div>
 
-      {/* Bottom-right RTP mark */}
-      <div className="absolute bottom-2.5 right-3.5 z-30 text-[10px] font-mono text-white/55 pointer-events-none">
+      {/* Bottom-right live avatars pill matching reference */}
+      <div className="absolute bottom-2.5 right-3 z-30 inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm border border-white/10 pointer-events-none">
+        <div className="flex items-center -space-x-2">
+          {[
+            { bg: '#831843', shirt: '#EC4899', skin: '#C68642', acc: 'glasses' },
+            { bg: '#064E3B', shirt: '#10B981', skin: '#8D5524', acc: 'none' },
+            { bg: '#1E3A8A', shirt: '#3B82F6', skin: '#6F4222', acc: 'cap' },
+          ].map((av, idx) => (
+            <svg
+              key={idx}
+              viewBox="0 0 36 36"
+              className="w-5 h-5 rounded-full ring-1 ring-black/80 shrink-0"
+              aria-hidden="true"
+            >
+              <rect width="36" height="36" rx="18" fill={av.bg} />
+              <path d="M6 36c1.5-7 6-10 12-10s10.5 3 12 10Z" fill={av.shirt} />
+              <circle cx="18" cy="14" r="6.2" fill={av.skin} />
+              <path d="M12 13c.5-4 3-6 6-6s5.5 2 6 6c-1.5-1.5-4-2-6-2s-4.5.5-6 2Z" fill="#1E1B18" />
+              {av.acc === 'glasses' && (
+                <g fill="#E879F9">
+                  <rect x="12.6" y="12.6" width="4.4" height="2.4" rx="1" />
+                  <rect x="18.8" y="12.6" width="4.4" height="2.4" rx="1" />
+                </g>
+              )}
+              {av.acc === 'cap' && (
+                <path d="M11.5 11.8c1-3.5 3.6-5.2 6.5-5.2s5.5 1.7 6.5 5.2h3v1.6h-16v-1.6Z" fill="#F59E0B" />
+              )}
+            </svg>
+          ))}
+        </div>
+        <span className="text-xs font-semibold text-white tabular-nums leading-none">
+          {onlinePlayerCount}
+        </span>
+      </div>
+
+      {/* Top-right subtle RTP readout */}
+      <div className="absolute top-3 right-3.5 z-30 text-[10px] font-mono text-white/45 pointer-events-none">
         RTP {game.rtp}
       </div>
     </div>

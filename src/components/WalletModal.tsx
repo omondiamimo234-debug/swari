@@ -158,8 +158,15 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const [copiedAccId, setCopiedAccId] = useState<string | null>(null);
   const [myManualRequests, setMyManualRequests] = useState<ManualDepositRequest[]>([]);
 
+  const sanitizeWholeAmount = (raw: string): string => {
+    const digitsOnly = String(raw || '').replace(/\D/g, '');
+    if (!digitsOnly) return '';
+    return digitsOnly.replace(/^0+(?=\d)/, '');
+  };
+
   const [amountInput, setAmountInput] = useState<string>('');
-  const [withdrawAmount, setWithdrawAmount] = useState<number>(150);
+  const [withdrawAmountInput, setWithdrawAmountInput] = useState<string>('');
+  const withdrawAmount = Math.max(0, Number(withdrawAmountInput) || 0);
   const [phoneInput, setPhoneInput] = useState<string>(phoneNumber);
   const [selectedDepositMethod, setSelectedDepositMethod] = useState<SasaPayChannelId>('mpesa');
   const [selectedWithdrawMethod, setSelectedWithdrawMethod] = useState<SasaPayChannelId>('mpesa');
@@ -989,12 +996,12 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   </span>
                   <input
                     id="wallet-deposit-amount"
-                    type="number"
-                    min={Math.max(1, effectiveMinDeposit)}
-                    max={Math.max(250000, effectiveMaxDeposit)}
+                    type="text"
                     inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="off"
                     value={amountInput}
-                    onChange={(e) => setAmountInput(e.target.value)}
+                    onChange={(e) => setAmountInput(sanitizeWholeAmount(e.target.value))}
                     placeholder="0"
                     className="w-full bg-transparent text-2xl font-black font-mono tabular-nums text-white placeholder:text-slate-600 focus:outline-none"
                   />
@@ -1262,26 +1269,6 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                     )}
                   </div>
 
-                  {estimatedDepositFee > 0 && (
-                    <div className="rounded-xl bg-[#141822] border border-white/[0.08] px-3.5 py-2.5 text-[11px] text-slate-300 flex flex-col gap-1">
-                      <div className="flex items-center justify-between">
-                        <span>Wallet Credit</span>
-                        <span className="font-mono text-white">KES {numericAmount.toLocaleString()}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span>
-                          Processing Fee
-                          {effectiveLimits.depositFeePct > 0 ? ` (${effectiveLimits.depositFeePct}%)` : ''}
-                        </span>
-                        <span className="font-mono text-amber-300">+ KES {estimatedDepositFee.toLocaleString()}</span>
-                      </div>
-                      <div className="flex items-center justify-between border-t border-white/[0.07] pt-1 font-bold text-white">
-                        <span>Total Charged</span>
-                        <span className="font-mono">KES {estimatedDepositTotal.toLocaleString()}</span>
-                      </div>
-                    </div>
-                  )}
-
                   <button
                     type="submit"
                     disabled={processing || (!isHostedDepositSelected && (!parsedPhone.valid || !parsedPhone.isKenyan))}
@@ -1292,8 +1279,8 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       {processing
                         ? 'Waiting for SasaPay confirmation...'
                         : isHostedDepositSelected
-                        ? `Continue to SasaPay Checkout · ${selectedCountry.currency} ${estimatedDepositTotal.toLocaleString()}`
-                        : `Pay KES ${estimatedDepositTotal.toLocaleString()}`}
+                        ? `Continue to SasaPay Checkout · ${selectedCountry.currency} ${numericAmount.toLocaleString()}`
+                        : `Pay KES ${numericAmount.toLocaleString()}`}
                     </span>
                   </button>
                   {processing && (
@@ -1518,12 +1505,15 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 <div className="flex items-center gap-2 rounded-2xl border border-white/[0.09] bg-[#0B0E14] px-4 py-2.5 focus-within:border-orange-500">
                   <span className="text-sm font-bold text-slate-400">KES</span>
                   <input
-                    type="number"
-                    min={effectiveLimits.minWithdraw}
-                    max={effectiveLimits.maxWithdraw}
-                    value={withdrawAmount}
-                    onChange={(e) => setWithdrawAmount(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full bg-transparent text-xl font-black font-mono tabular-nums text-white focus:outline-none"
+                    id="wallet-withdraw-amount"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="off"
+                    value={withdrawAmountInput}
+                    onChange={(e) => setWithdrawAmountInput(sanitizeWholeAmount(e.target.value))}
+                    placeholder="0"
+                    className="w-full bg-transparent text-xl font-black font-mono tabular-nums text-white placeholder:text-slate-600 focus:outline-none"
                   />
                 </div>
                 <div className="grid grid-cols-4 gap-2 mt-2">
@@ -1531,7 +1521,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                     <button
                       key={v}
                       type="button"
-                      onClick={() => setWithdrawAmount(v)}
+                      onClick={() => setWithdrawAmountInput(String(v))}
                       className={`min-h-[40px] rounded-xl font-mono text-xs font-bold tabular-nums border cursor-pointer ${
                         withdrawAmount === v
                           ? 'bg-orange-500/20 border-orange-500 text-orange-300'
@@ -1541,22 +1531,6 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                       {v.toLocaleString()}
                     </button>
                   ))}
-                </div>
-                <div className="mt-2 rounded-xl bg-[#141822] border border-white/[0.07] px-3 py-2 text-[11px] text-slate-300 flex flex-col gap-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span>
-                      Fee{effectiveLimits.withdrawFeePct > 0 ? ` (${effectiveLimits.withdrawFeePct}%)` : ''}
-                    </span>
-                    <strong className="font-mono text-amber-300">- KES {estimatedWithdrawFee.toLocaleString()}</strong>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span>You Receive</span>
-                    <strong className="font-mono text-emerald-300">KES {estimatedWithdrawNet.toLocaleString()}</strong>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-1">
-                    <span>Wallet Debit</span>
-                    <strong className="font-mono text-white">KES {estimatedTotalDebit.toLocaleString()}</strong>
-                  </div>
                 </div>
                 {withdrawAmount >= effectiveLimits.requireManualApprovalAbove && (
                   <p className="text-[11px] text-amber-300 mt-1">

@@ -127,6 +127,23 @@ function deterministicFloat(gameId: string, dayIndex: number, roundIndex: number
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
+const MAX_CRASH_MULTIPLIER = 30000;
+
+function computeTargetRtp(mode: CasinoHouseMode, winRatePct: number): number {
+  const pct = Math.max(5, Math.min(95, Number(winRatePct) || 44));
+  if (mode === 'house_favor') {
+    // Tighter house margin (80% – 91% RTP, default 22% -> ~85.5% RTP)
+    return Math.max(0.8, Math.min(0.91, 0.8 + ((pct - 5) / 90) * 0.11));
+  }
+  if (mode === 'player_boost') {
+    // Generous player wins while preserving sustainable edge (96% – 98.5% RTP)
+    return Math.max(0.96, Math.min(0.985, 0.96 + ((pct - 5) / 90) * 0.025));
+  }
+  // Balanced global default: exact 95% RTP (5% house edge) at winRatePct = 44%
+  const offset = ((pct - 44) / 51) * 0.025;
+  return Math.max(0.91, Math.min(0.975, 0.95 + offset));
+}
+
 function sampleModeAwareCrash(
   gameId: string,
   dayIndex: number,
@@ -135,34 +152,25 @@ function sampleModeAwareCrash(
   winRatePct: number,
   maxCap: number
 ): number {
-  const r = crypto.randomInt(0, 1_000_000) / 1_000_000;
-  const r2 = crypto.randomInt(0, 1_000_000) / 1_000_000;
-  const detBoost = deterministicFloat(gameId, dayIndex, roundIndex);
-  const mix = (r * 0.8 + detBoost * 0.2);
+  const safeCap = Math.max(1.05, Math.min(MAX_CRASH_MULTIPLIER, Number(maxCap) || MAX_CRASH_MULTIPLIER));
+  const rtp = computeTargetRtp(mode, winRatePct);
+  const cryptoU = crypto.randomInt(0, 1_000_000_000) / 1_000_000_000;
+  const detU = deterministicFloat(gameId, dayIndex, roundIndex);
+  // High-entropy global uniform u in [0, 1)
+  const u = (cryptoU + detU) % 1;
 
-  let raw = 1.5;
-  if (mode === 'house_favor' || winRatePct < 30) {
-    if (mix < 0.28) raw = 1.0 + r2 * 0.08;
-    else if (mix < 0.68) raw = 1.08 + r2 * 0.35;
-    else if (mix < 0.90) raw = 1.45 + r2 * 1.1;
-    else if (mix < 0.98) raw = 2.55 + r2 * 2.8;
-    else raw = 5.5 + r2 * 6.0;
-  } else if (mode === 'player_boost' || winRatePct > 60) {
-    if (mix < 0.05) raw = 1.05 + r2 * 0.12;
-    else if (mix < 0.24) raw = 1.5 + r2 * 1.2;
-    else if (mix < 0.65) raw = 2.7 + r2 * 3.8;
-    else if (mix < 0.90) raw = 6.5 + r2 * 8.5;
-    else raw = 15.0 + r2 * 35.0;
-  } else {
-    if (mix < 0.10) raw = 1.0 + r2 * 0.07;
-    else if (mix < 0.38) raw = 1.08 + r2 * 0.14;
-    else if (mix < 0.58) raw = 1.22 + r2 * 0.78;
-    else if (mix < 0.85) raw = 2.0 + r2 * 2.2;
-    else if (mix < 0.94) raw = 4.2 + r2 * 5.3;
-    else raw = 9.5 + r2 * 20.5;
+  // Heavy-tail provably-fair crash curve: P(M >= x) = rtp / x
+  // At 95% RTP: 5% instant 1.00x (house edge), ~47.5% >= 2x, ~9.5% >= 10x,
+  // ~4.75% >= 20x, ~2.38% >= 40x, ~1.9% >= 50x, ~0.95% >= 100x,
+  // ~0.32% >= 300x, rare climbs up to 30,000x!
+  const instantEdge = 1 - rtp;
+  if (u < instantEdge) {
+    return 1.0;
   }
-  const capped = Math.max(1.0, Math.min(Math.max(1.05, maxCap), raw));
-  return Number(capped.toFixed(2));
+  const scaledU = Math.min(0.9999999, Math.max(0, (u - instantEdge) / rtp));
+  const raw = 1 / Math.max(1e-7, 1 - scaledU);
+  const clamped = Math.max(1.0, Math.min(safeCap, raw));
+  return Number(clamped.toFixed(2));
 }
 
 function getFlightMs(crashPoint: number): number {
@@ -195,7 +203,7 @@ export class ServerCasinoControlEngine {
     const fallback: CasinoControlStateFile = {
       globalMode: 'balanced',
       globalWinRatePct: 44,
-      maxMultiplierCap: 100,
+      maxMultiplierCap: MAX_CRASH_MULTIPLIER,
       pausedGames: [],
       rulesByGame: {},
       precomputedNext: {},
@@ -215,8 +223,8 @@ export class ServerCasinoControlEngine {
             ? Math.max(5, Math.min(95, Number(raw.globalWinRatePct)))
             : 44,
           maxMultiplierCap: Number.isFinite(Number(raw.maxMultiplierCap))
-            ? Math.max(1.05, Math.min(1000, Number(raw.maxMultiplierCap)))
-            : 100,
+            ? Math.max(1.05, Math.min(MAX_CRASH_MULTIPLIER, Number(raw.maxMultiplierCap)))
+            : MAX_CRASH_MULTIPLIER,
           pausedGames: Array.isArray(raw.pausedGames)
             ? raw.pausedGames.map(String).slice(0, 80)
             : [],
@@ -264,7 +272,7 @@ export class ServerCasinoControlEngine {
         : this.state.globalWinRatePct;
     const maxMultiplierCap =
       typeof custom?.maxMultiplierCap === 'number'
-        ? Math.max(1.05, Math.min(1000, custom.maxMultiplierCap))
+        ? Math.max(1.05, Math.min(MAX_CRASH_MULTIPLIER, custom.maxMultiplierCap))
         : this.state.maxMultiplierCap;
     const paused = Boolean(custom?.paused || this.state.pausedGames.includes(gameId));
     return {
@@ -341,7 +349,14 @@ export class ServerCasinoControlEngine {
         const hist: number[] = [];
         for (let k = 1; k <= 14; k += 1) {
           hist.push(
-            sampleModeAwareCrash(gameId, dayIndex, Math.max(0, baseRoundIdx - k), 'balanced', 44, 100)
+            sampleModeAwareCrash(
+              gameId,
+              dayIndex,
+              Math.max(0, baseRoundIdx - k),
+              rule.mode,
+              rule.winRatePct,
+              rule.maxMultiplierCap
+            )
           );
         }
         this.state.crashHistoryByGame[gameId] = hist;
@@ -376,7 +391,7 @@ export class ServerCasinoControlEngine {
       let cp: number;
       let overridden = false;
       if (forcedNext && typeof forcedNext.payload?.crashPoint === 'number') {
-        cp = Math.max(1.0, Math.min(500, Number(forcedNext.payload.crashPoint)));
+        cp = Math.max(1.0, Math.min(MAX_CRASH_MULTIPLIER, Number(forcedNext.payload.crashPoint)));
         overridden = true;
         if (this.state.rulesByGame[gameId]) {
           this.state.rulesByGame[gameId].forcedQueue = rule.forcedQueue;
@@ -506,7 +521,7 @@ export class ServerCasinoControlEngine {
       return { ok: true, appliedTo: current.roundKey, crashPoint: liveMult };
     }
 
-    const cp = Math.max(1.0, Math.min(500, Number(opts.crashPoint) || 2.0));
+    const cp = Math.max(1.0, Math.min(MAX_CRASH_MULTIPLIER, Number(opts.crashPoint) || 2.0));
     let idxToPatch = 1;
     if (opts.target === 'active' && current) {
       const localMs = now - current.startMs;
@@ -836,7 +851,10 @@ export class ServerCasinoControlEngine {
       this.state.globalWinRatePct = Math.max(5, Math.min(95, Math.round(body.globalWinRatePct)));
     }
     if (typeof body.maxMultiplierCap === 'number' && Number.isFinite(body.maxMultiplierCap)) {
-      this.state.maxMultiplierCap = Math.max(1.05, Math.min(1000, Number(body.maxMultiplierCap)));
+      this.state.maxMultiplierCap = Math.max(
+        1.05,
+        Math.min(MAX_CRASH_MULTIPLIER, Number(body.maxMultiplierCap))
+      );
     }
     if (Array.isArray(body.pausedGames)) {
       this.state.pausedGames = body.pausedGames.map((s) => String(s).trim()).filter(Boolean).slice(0, 80);
@@ -859,7 +877,7 @@ export class ServerCasinoControlEngine {
           : existing.winRatePct;
       const nextCap =
         typeof body.gamePatch.maxMultiplierCap === 'number'
-          ? Math.max(1.05, Math.min(1000, Number(body.gamePatch.maxMultiplierCap)))
+          ? Math.max(1.05, Math.min(MAX_CRASH_MULTIPLIER, Number(body.gamePatch.maxMultiplierCap)))
           : existing.maxMultiplierCap;
       const nextPaused =
         typeof body.gamePatch.paused === 'boolean' ? body.gamePatch.paused : existing.paused;

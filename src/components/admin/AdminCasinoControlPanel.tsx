@@ -328,7 +328,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                 Global Casino Control &amp; Live Prediction Engine
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Upcoming crash multipliers &amp; precomputed game outcomes are private to Admin only. Players see results only after each round ends.
+                Global 95% RTP heavy-tail engine (5% sustainable house edge) reaching up to 30,000× across all crash games. Admin settings apply globally.
               </p>
             </div>
           </div>
@@ -404,17 +404,33 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
 
           <div className="md:col-span-2 flex flex-col gap-1.5">
             <label className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              Max Multiplier Cap
+              Max Cap (up to 30,000×)
             </label>
             <input
               type="number"
               min={1.05}
-              max={1000}
-              step={0.5}
+              max={30000}
+              step={1}
               value={globalMaxCap}
               onChange={(e) => setGlobalMaxCap(Number(e.target.value))}
               className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-xs text-slate-900 dark:text-white"
             />
+            <div className="flex flex-wrap gap-1">
+              {[50, 300, 1000, 30000].map((cap) => (
+                <button
+                  key={cap}
+                  type="button"
+                  onClick={() => setGlobalMaxCap(cap)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer border ${
+                    globalMaxCap === cap
+                      ? 'border-amber-500 bg-amber-500/20 text-amber-500'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {cap >= 1000 ? `${cap / 1000}k×` : `${cap}×`}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="md:col-span-2 flex items-end">
@@ -789,8 +805,8 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                   <input
                     type="number"
                     min={1.05}
-                    max={1000}
-                    step={0.5}
+                    max={30000}
+                    step={1}
                     value={capInput}
                     onChange={(e) =>
                       setGameCapInputs((prev) => ({ ...prev, [g.gameId]: e.target.value }))

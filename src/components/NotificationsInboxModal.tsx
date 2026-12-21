@@ -24,10 +24,20 @@ export const OverscreenNotificationToast: React.FC<NotificationsToastProps> = ({
   onDismiss,
   onViewMessage,
 }) => {
+  const [exiting, setExiting] = React.useState(false);
+
   useEffect(() => {
-    if (!toast) return;
-    const t = window.setTimeout(onDismiss, 6500);
-    return () => window.clearTimeout(t);
+    if (!toast) {
+      setExiting(false);
+      return;
+    }
+    setExiting(false);
+    const fadeTimer = window.setTimeout(() => setExiting(true), 3900);
+    const hideTimer = window.setTimeout(onDismiss, 4250);
+    return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(hideTimer);
+    };
   }, [toast, onDismiss]);
 
   if (!toast) return null;
@@ -35,36 +45,43 @@ export const OverscreenNotificationToast: React.FC<NotificationsToastProps> = ({
   return (
     <div
       role="status"
-      aria-live="assertive"
-      className="fixed top-3 left-1/2 -translate-x-1/2 z-[120] w-[calc(100%-24px)] max-w-[420px] rounded-2xl border border-amber-500/50 bg-[#0F172A]/95 backdrop-blur-md text-white shadow-2xl p-3 flex items-start gap-3 animate-[fadeIn_180ms_ease-out]"
+      aria-live="polite"
+      className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[120] w-[calc(100%-24px)] max-w-[390px] pointer-events-none"
     >
-      <img
-        src={iconUrl}
-        alt="SwariBet"
-        className="w-10 h-10 rounded-xl object-cover border border-white/15 shrink-0 bg-slate-900"
-      />
-      <button
-        type="button"
-        onClick={() => onViewMessage(toast)}
-        className="flex-1 min-w-0 text-left cursor-pointer"
+      <div
+        className={`pointer-events-auto rounded-2xl border border-amber-500/45 bg-[#0F172A]/95 backdrop-blur-md text-white shadow-2xl px-3 py-2.5 flex items-center gap-2.5 transition-all duration-300 ease-out ${
+          exiting ? 'opacity-0 -translate-y-3 scale-[0.97]' : 'opacity-100 translate-y-0 scale-100'
+        }`}
       >
-        <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-400">
-          <BellRing className="w-3 h-3" />
-          <span>New Message</span>
-        </div>
-        <div className="text-xs font-extrabold text-white truncate mt-0.5">{toast.title}</div>
-        <div className="text-[11px] text-slate-300 line-clamp-2 leading-snug mt-0.5">
-          {toast.body}
-        </div>
-      </button>
-      <button
-        type="button"
-        onClick={onDismiss}
-        aria-label="Dismiss notification"
-        className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 shrink-0 cursor-pointer"
-      >
-        <X className="w-4 h-4" />
-      </button>
+        <img
+          src={iconUrl}
+          alt="SwariBet"
+          className="w-8 h-8 rounded-lg object-cover border border-white/15 shrink-0 bg-slate-900"
+        />
+        <button
+          type="button"
+          onClick={() => {
+            onViewMessage(toast);
+            onDismiss();
+          }}
+          className="flex-1 min-w-0 text-left cursor-pointer"
+        >
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-400">
+            <BellRing className="w-3 h-3" />
+            <span>Tap to open</span>
+          </div>
+          <div className="text-xs font-extrabold text-white truncate">{toast.title}</div>
+          <div className="text-[11px] text-slate-300 truncate leading-snug">{toast.body}</div>
+        </button>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss notification"
+          className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 shrink-0 cursor-pointer"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
     </div>
   );
 };

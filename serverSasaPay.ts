@@ -215,14 +215,14 @@ export function computeDepositFee(amount: number, limits: SasaPayLimitsAndFees):
   fee: number;
   chargeAmount: number;
 } {
-  const safeCredit = Math.max(0, Math.round(amount));
+  const safePaid = Math.max(0, Math.round(amount));
   const flat = Math.max(0, Number(limits.depositFeeFlat) || 0);
   const pct = Math.max(0, Math.min(20, Number(limits.depositFeePct) || 0));
-  const fee = Math.round(flat + (safeCredit * pct) / 100);
+  const fee = Math.min(safePaid, Math.round(flat + (safePaid * pct) / 100));
   return {
-    creditAmount: safeCredit,
+    creditAmount: Math.max(0, safePaid - fee),
     fee,
-    chargeAmount: safeCredit + fee,
+    chargeAmount: safePaid,
   };
 }
 

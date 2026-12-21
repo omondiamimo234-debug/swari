@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { ASSETS } from '../../data/sportsbookData';
 import { CasinoGame } from '../../types/sportsbook';
 
+import { resolveAiImage, resolveAiImageLocalFallback } from '../../utils/aiImageResolver';
+
 function resolveGameCover(game: CasinoGame, customImageUrl?: string): string {
   const custom = (customImageUrl || '').trim();
-  if (custom) return custom;
-  if (game.imageUrl) return game.imageUrl;
+  if (custom) return resolveAiImage(custom);
+  if (game.imageUrl) return resolveAiImage(game.imageUrl);
   return ASSETS.coverAviator;
 }
 
@@ -21,8 +23,10 @@ export const CasinoGameArtwork: React.FC<{ game: CasinoGame; customImageUrl?: st
   game,
   customImageUrl,
 }) => {
-  const [imgError, setImgError] = useState(false);
-  const coverSrc = resolveGameCover(game, customImageUrl);
+  const [fallbackStep, setFallbackStep] = useState<0 | 1 | 2>(0);
+  const primarySrc = resolveGameCover(game, customImageUrl);
+  const localSrc = resolveAiImageLocalFallback(primarySrc);
+  const coverSrc = fallbackStep === 0 ? primarySrc : localSrc || primarySrc;
   const delaySec = staggerDelaySec(game.id);
 
   return (
@@ -32,13 +36,16 @@ export const CasinoGameArtwork: React.FC<{ game: CasinoGame; customImageUrl?: st
         background: `radial-gradient(circle at 25% 25%, ${game.accentColor}44, #090D14 75%)`,
       }}
     >
-      {!imgError ? (
+      {fallbackStep < 2 ? (
         <img
           src={coverSrc}
           alt={game.title}
-          loading="lazy"
+          loading="eager"
+          decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => setImgError(true)}
+          onError={() =>
+            setFallbackStep((prev) => (prev === 0 && localSrc && localSrc !== primarySrc ? 1 : 2))
+          }
           style={{ animationDelay: `${delaySec}s` }}
           className="w-full h-full object-cover animate-cinema-kenburns transition-transform duration-500 group-hover:scale-110"
         />

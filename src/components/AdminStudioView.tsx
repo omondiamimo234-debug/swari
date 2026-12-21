@@ -5094,7 +5094,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               </div>
 
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Supports SportScore open/pro tiers or any custom REST feed using{' '}
+                Uses 100% free-forever worldwide sports feeds (ESPN, OpenLigaDB &amp; TheSportsDB) by default, or any custom REST feed using{' '}
                 <code>{'{sport}'}</code> and <code>{'{date}'}</code> placeholders.
               </p>
 
@@ -5113,22 +5113,21 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     }
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
                   >
-                    <option value="sportscore">SportScore API (Default)</option>
+                    <option value="sportscore">Free Feeds (ESPN + OpenLigaDB + TheSportsDB)</option>
                     <option value="custom">Custom Sports JSON API</option>
                   </select>
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                    Sports API Base URL (HTTPS)
+                    Custom API Base URL (optional, HTTPS)
                   </label>
                   <input
                     type="url"
-                    required
                     value={sportsForm.baseUrl}
                     onChange={(e) =>
                       setSportsForm((prev) => ({ ...prev, baseUrl: e.target.value }))
                     }
-                    placeholder="https://sportscore.com"
+                    placeholder="https://site.api.espn.com"
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white"
                   />
                 </div>

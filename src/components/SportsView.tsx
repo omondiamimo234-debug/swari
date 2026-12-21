@@ -974,6 +974,9 @@ export const SportsView: React.FC<SportsViewProps> = ({
                   key={activeSlide.slide.imageUrl}
                   src={activeSlide.slide.imageUrl}
                   alt={activeSlide.slide.title}
+                  loading="eager"
+                  decoding="async"
+                  fetchPriority="high"
                   referrerPolicy="no-referrer"
                   onError={() =>
                     setHeroImgFailed((prev) => ({ ...prev, [activeSlide.id]: true }))
@@ -1096,6 +1099,9 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         <img
                           src={jpBgUrl}
                           alt={`${pool.title} background`}
+                          loading="eager"
+                          decoding="async"
+                          fetchPriority="high"
                           referrerPolicy="no-referrer"
                           className="absolute inset-0 w-full h-full object-cover opacity-85"
                         />

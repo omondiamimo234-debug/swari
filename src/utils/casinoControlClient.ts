@@ -5,7 +5,7 @@ import { safeFetchJson } from './safeFetch';
 const DEFAULT_PUBLIC_CONFIG: CasinoPublicConfig = {
   globalMode: 'balanced',
   globalWinRatePct: 44,
-  maxMultiplierCap: 100,
+  maxMultiplierCap: 30000,
   pausedGames: [],
   gameModes: {},
   updatedAtIso: '',

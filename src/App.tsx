@@ -356,7 +356,7 @@ const DEFAULT_ADMIN_INTEGRATIONS: AdminApiIntegrations = {
   },
   sports: {
     provider: 'sportscore',
-    baseUrl: 'https://sportscore.com',
+    baseUrl: '',
     apiKey: '',
     apiKeyHeader: 'X-Api-Key',
     liveEndpoint: '/api/v1/{sport}/live',
@@ -6693,7 +6693,15 @@ export default function App() {
         toast={liveToastNotif}
         iconUrl={resolvedAppIcon}
         onDismiss={() => setLiveToastNotif(null)}
-        onViewMessage={() => openMessagesInbox()}
+        onViewMessage={(item) => {
+          setLiveToastNotif(null);
+          const target = String(item.url || '').trim();
+          if (target && target !== '/') {
+            navigateFromNotificationUrl(target);
+          } else {
+            openMessagesInbox();
+          }
+        }}
       />
 
       {/* Saved Messages & Alerts Inbox Modal */}

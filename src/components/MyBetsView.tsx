@@ -788,7 +788,9 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                     onClick={() => toggleExpand(bet.id)}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 cursor-pointer shrink-0"
                   >
-                    <span>{isExpanded ? 'Collapse' : 'Follow Up'}</span>
+                    <span>
+                      {isExpanded ? 'Collapse' : bet.status === 'open' ? 'Follow Up' : 'Details'}
+                    </span>
                     {isExpanded ? (
                       <ChevronUp className="w-3.5 h-3.5" />
                     ) : (

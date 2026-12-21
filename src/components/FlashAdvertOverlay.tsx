@@ -4,6 +4,7 @@ import { DEFAULT_SUPPORT_FLASH_ADVERTS } from '../data/featuredSlides';
 import { CASINO_GAMES } from '../data/sportsbookData';
 import { CasinoGame, FlashAdvertPoster, NavSection } from '../types/sportsbook';
 import type { SupportTopic } from './SupportModal';
+import { resolveAiImage, resolveAiImageLocalFallback } from '../utils/aiImageResolver';
 
 interface FlashAdvertOverlayProps {
   flashAdverts: FlashAdvertPoster[];
@@ -38,7 +39,7 @@ const VALID_SUPPORT_TOPICS: SupportTopic[] = [
   'download_app',
 ];
 
-const FLASH_DURATION_MS = 5_500;
+const FLASH_DURATION_MS = 1_000;
 const FLASH_INDEX_KEY = 'swaribet_flash_pool_idx_v3';
 
 function nextPoolIndex(poolLength: number): number {
@@ -91,18 +92,31 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
   activePoolRef.current = activePool;
 
   const [visibleAd, setVisibleAd] = useState<FlashAdvertPoster | null>(null);
+  const [imgFallback, setImgFallback] = useState(false);
   const [progressPct, setProgressPct] = useState(100);
   const shownForTriggerRef = useRef<number>(-1);
   const hoveredRef = useRef(false);
 
+  // Preload active flash advert images immediately so they render with zero wait
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    activePool.forEach((ad) => {
+      if (!ad.imageUrl || isFlashVideo(ad)) return;
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = resolveAiImage(ad.imageUrl);
+    });
+  }, [activePool]);
+
   // Immediately show forced preview when Admin clicks "Test"
   useEffect(() => {
     if (!forcedFlash) return;
+    setImgFallback(false);
     setVisibleAd(forcedFlash);
     setProgressPct(100);
   }, [forcedFlash]);
 
-  // Show centered flash advert after brief dwell on load (triggerKey=0) and after login/signup (triggerKey++)
+  // Show centered flash advert quickly on load (triggerKey=0) and after login/signup (triggerKey++)
   useEffect(() => {
     if (forcedFlash || activePoolCount === 0) return;
     if (shownForTriggerRef.current === triggerKey) return;
@@ -112,14 +126,15 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
       if (pool.length === 0) return;
       shownForTriggerRef.current = triggerKey;
       const idx = nextPoolIndex(pool.length);
+      setImgFallback(false);
       setVisibleAd(pool[idx]);
       setProgressPct(100);
-    }, triggerKey === 0 ? 1200 : 400);
+    }, triggerKey === 0 ? 250 : 150);
 
     return () => window.clearTimeout(showTimer);
   }, [activePoolCount, triggerKey, forcedFlash]);
 
-  // Smooth countdown progress bar that pauses while hovered/interacted with
+  // Fast 1-second auto-hide countdown bar (pauses while hovered)
   useEffect(() => {
     if (!visibleAd) return;
     let remainingMs = FLASH_DURATION_MS;
@@ -144,7 +159,7 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
           finishShow();
         }
       }
-    }, 60);
+    }, 30);
 
     return () => window.clearInterval(tick);
   }, [visibleAd, forcedFlash, onClearForced]);
@@ -214,6 +229,9 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
   };
 
   const isSupportAd = isSupportTarget(visibleAd.target);
+  const resolvedMediaUrl = visibleAd.imageUrl ? resolveAiImage(visibleAd.imageUrl) : '';
+  const fallbackMediaUrl = visibleAd.imageUrl ? resolveAiImageLocalFallback(visibleAd.imageUrl) : '';
+  const displayMediaUrl = imgFallback && fallbackMediaUrl ? fallbackMediaUrl : resolvedMediaUrl;
 
   return (
     <div
@@ -221,7 +239,7 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
       aria-modal="false"
       aria-label={isSupportAd ? 'Live Support & Help' : 'Featured Offer & Support'}
       onClick={handleDismiss}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-[3px] pointer-events-auto animate-[fadeIn_200ms_ease-out]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 pointer-events-auto animate-[fadeIn_120ms_ease-out]"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -235,44 +253,33 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
           isSupportAd ? 'border-emerald-500/60' : 'border-amber-500/50'
         }`}
       >
-        {visibleAd.imageUrl && (
-          <div className="relative w-full min-h-[160px] max-h-[54dvh] flex items-center justify-center overflow-hidden bg-slate-950">
+        {displayMediaUrl && (
+          <div className="relative w-full min-h-[160px] max-h-[54dvh] flex items-center justify-center overflow-hidden bg-gradient-to-br from-slate-900 via-slate-950 to-black">
             {isFlashVideo(visibleAd) ? (
-              <>
-                <video
-                  src={visibleAd.imageUrl}
-                  autoPlay
-                  muted
-                  loop
-                  playsInline
-                  aria-hidden="true"
-                  className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-35 scale-110 pointer-events-none"
-                />
-                <video
-                  src={visibleAd.imageUrl}
-                  autoPlay
-                  muted
-                  loop
-                  playsInline
-                  className="relative z-10 w-full h-auto max-h-[54dvh] object-contain object-center block"
-                />
-              </>
+              <video
+                src={displayMediaUrl}
+                autoPlay
+                muted
+                loop
+                playsInline
+                preload="auto"
+                className="relative z-10 w-full h-auto max-h-[54dvh] object-contain object-center block"
+              />
             ) : (
-              <>
-                <img
-                  src={visibleAd.imageUrl}
-                  alt=""
-                  aria-hidden="true"
-                  referrerPolicy="no-referrer"
-                  className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-35 scale-110 pointer-events-none"
-                />
-                <img
-                  src={visibleAd.imageUrl}
-                  alt={visibleAd.title}
-                  referrerPolicy="no-referrer"
-                  className="relative z-10 w-full h-auto max-h-[54dvh] object-cover object-center block"
-                />
-              </>
+              <img
+                src={displayMediaUrl}
+                alt={visibleAd.title}
+                loading="eager"
+                decoding="async"
+                fetchPriority="high"
+                referrerPolicy="no-referrer"
+                onError={() => {
+                  if (!imgFallback && fallbackMediaUrl && fallbackMediaUrl !== resolvedMediaUrl) {
+                    setImgFallback(true);
+                  }
+                }}
+                className="relative z-10 w-full h-auto max-h-[54dvh] object-cover object-center block"
+              />
             )}
           </div>
         )}

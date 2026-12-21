@@ -185,14 +185,14 @@ function deterministicFloat(gameId: string, dayIndex: number, roundIndex: number
 }
 
 function sampleDeterministicCrash(gameId: string, dayIndex: number, roundIndex: number): number {
-  const r = deterministicFloat(gameId, dayIndex, roundIndex);
-  const r2 = deterministicFloat(`${gameId}:m`, dayIndex, roundIndex);
-  if (r < 0.09) return Number((1.0 + r2 * 0.07).toFixed(2));
-  if (r < 0.36) return Number((1.08 + r2 * 0.11).toFixed(2));
-  if (r < 0.56) return Number((1.2 + r2 * 0.79).toFixed(2));
-  if (r < 0.84) return Number((2.0 + r2 * 2.1).toFixed(2));
-  if (r < 0.94) return Number((4.1 + r2 * 5.4).toFixed(2));
-  return Number((9.5 + r2 * 20.5).toFixed(2));
+  const rtp = 0.95;
+  const maxCap = 30000;
+  const u = deterministicFloat(gameId, dayIndex, roundIndex);
+  const instantEdge = 1 - rtp;
+  if (u < instantEdge) return 1.0;
+  const scaledU = Math.min(0.9999999, Math.max(0, (u - instantEdge) / rtp));
+  const raw = 1 / Math.max(1e-7, 1 - scaledU);
+  return Number(Math.max(1.0, Math.min(maxCap, raw)).toFixed(2));
 }
 
 interface DayRoundEntry {

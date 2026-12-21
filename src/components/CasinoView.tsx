@@ -154,6 +154,9 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               <img
                 src={heroBgUrl}
                 alt="SwariBet Native Casino"
+                loading="eager"
+                decoding="async"
+                fetchPriority="high"
                 referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover object-center opacity-90 animate-cinema-kenburns"
               />
@@ -164,6 +167,9 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
             key={activeCasinoSlide.imageUrl}
             src={activeCasinoSlide.imageUrl}
             alt={activeCasinoSlide.title}
+            loading="eager"
+            decoding="async"
+            fetchPriority="high"
             referrerPolicy="no-referrer"
             className="absolute inset-0 w-full h-full object-cover object-center opacity-95 animate-cinema-kenburns"
           />

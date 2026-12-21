@@ -1,10 +1,12 @@
-import slideAviatorImg from '../assets/images/slide_aviator_flight_1797796338496.jpg';
-import slideJetxImg from '../assets/images/slide_jetx_supersonic_1797796337645.jpg';
-import slideAvionixImg from '../assets/images/slide_avionix_interceptor_1797796340193.jpg';
-import slideVirtualFootballImg from '../assets/images/slide_virtual_football_3d_1797796340366.jpg';
-import slideSpacemanImg from '../assets/images/slide_spaceman_orbit_1797796340331.jpg';
-import slideVipJackpotImg from '../assets/images/slide_vip_jackpot_support_1797796340263.jpg';
 import { FlashAdvertPoster, NavSection } from '../types/sportsbook';
+import { resolveAiImage } from '../utils/aiImageResolver';
+
+const slideAviatorImg = resolveAiImage('slide_aviator_flight_1797796338496.jpg');
+const slideJetxImg = resolveAiImage('slide_jetx_supersonic_1797796337645.jpg');
+const slideAvionixImg = resolveAiImage('slide_avionix_interceptor_1797796340193.jpg');
+const slideVirtualFootballImg = resolveAiImage('slide_virtual_football_3d_1797796340366.jpg');
+const slideSpacemanImg = resolveAiImage('slide_spaceman_orbit_1797796340331.jpg');
+const slideVipJackpotImg = resolveAiImage('slide_vip_jackpot_support_1797796340263.jpg');
 
 export interface FeaturedGameSlide {
   id: string;
@@ -37,12 +39,12 @@ export const MOST_PLAYED_GAME_SLIDES: FeaturedGameSlide[] = [
     id: 'featured-aviator',
     kicker: 'Most Played Crash · #1 in Kenya',
     title: 'Aviator Live Multiplier Flight',
-    subtitle: 'Cash out before takeoff at up to 10,000× with instant KES M-Pesa payouts and dual auto-cashout.',
+    subtitle: 'Cash out before takeoff at up to 30,000× with instant KES M-Pesa payouts and dual auto-cashout.',
     imageUrl: slideAviatorImg,
     ctaLabel: 'Play Aviator',
     href: '/casino/play/spribe/aviator',
     gameId: 'aviator',
-    meta: 'Spribe · Min KES 10 · Non-stop rounds',
+    meta: 'Spribe · Min KES 10 · 95% RTP · Up to 30,000×',
   },
   {
     id: 'featured-jetx',
@@ -53,7 +55,7 @@ export const MOST_PLAYED_GAME_SLIDES: FeaturedGameSlide[] = [
     ctaLabel: 'Play JetX',
     href: '/casino/play/smartsoft/jetx',
     gameId: 'jetx',
-    meta: 'SmartSoft · Min KES 10 · Instant cashout',
+    meta: 'SmartSoft · Min KES 10 · Up to 30,000×',
   },
   {
     id: 'featured-avionix',
@@ -86,7 +88,7 @@ export const MOST_PLAYED_GAME_SLIDES: FeaturedGameSlide[] = [
     ctaLabel: 'Play Spaceman',
     href: '/casino/play/pragmatic/spaceman',
     gameId: 'spaceman',
-    meta: 'Pragmatic Play · Min KES 10 · 24/7 live rounds',
+    meta: 'Pragmatic Play · Min KES 10 · Up to 30,000×',
   },
 ];
 

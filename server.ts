@@ -766,7 +766,7 @@ function defaultAdminIntegrations(): AdminIntegrationsStore {
     },
     sports: {
       provider: 'sportscore',
-      baseUrl: sanitizeExternalApiBaseUrl(process.env.SPORTSCORE_BASE_URL, 'https://sportscore.com'),
+      baseUrl: sanitizeExternalApiBaseUrl(process.env.SPORTS_API_BASE_URL, ''),
       apiKey: '',
       apiKeyHeader: 'X-Api-Key',
       liveEndpoint: '/api/v1/{sport}/live',
@@ -1469,8 +1469,8 @@ function getPaymentConfig() {
 function getSportsConfig() {
   const saved = adminIntegrationsStore.sports;
   const fallbackBase = sanitizeExternalApiBaseUrl(
-    process.env.SPORTSCORE_BASE_URL,
-    'https://sportscore.com'
+    process.env.SPORTS_API_BASE_URL,
+    ''
   );
   const rawFixturesEndpoint = sanitizeApiPath(
     saved.fixturesEndpoint,
@@ -2077,15 +2077,16 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
 
   const sportsCfg = getSportsConfig();
   const key = 'sportscore_all_matches_v4';
-  const isDefaultSportScore =
-    (sportsCfg.provider || 'sportscore') === 'sportscore' &&
-    sportsCfg.baseUrl.startsWith('https://sportscore.com');
+  const useCustomFeed =
+    sportsCfg.provider === 'custom' &&
+    Boolean(sportsCfg.baseUrl) &&
+    !sportsCfg.baseUrl.includes('sportscore.com');
 
   sportScoreInFlight = (async () => {
     try {
       const todayIso = getNairobiDateISO(0);
-      // Run free-forever worldwide feeds (ESPN + OpenLigaDB + TheSportsDB) in parallel with SportScore
-      const freeFeedsPromise = fetchAllFreeForeverWorldwideFeeds().catch(() => null);
+      // 100% Free-forever worldwide feeds (ESPN + OpenLigaDB + TheSportsDB) — SportScore removed
+      const freeFeeds = await fetchAllFreeForeverWorldwideFeeds().catch(() => null);
       const dedupedBySport = new Map<
         ServerSportId,
         Map<string, { priority: number; _ts: number; _popular: boolean; _leagueRank: number; item: any }>
@@ -2093,84 +2094,35 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
       const finishedFootballMap = new Map<string, ReturnType<typeof mapFinishedFootballResult> & object>();
 
       for (const sport of SPORTSCORE_SPORTS) {
-        const sportMap = new Map<
-          string,
-          { priority: number; _ts: number; _popular: boolean; _leagueRank: number; item: any }
-        >();
-        dedupedBySport.set(sport, sportMap);
-
-        // Fetch LIVE matches using SportScore's working status=live fixtures endpoint
-        const liveRows = isDefaultSportScore
-          ? await getSportScoreFixturesForDay(sport, todayIso, 'live')
-          : await fetchSportScoreEndpoint(resolveSportsEndpointPath(sportsCfg.liveEndpoint, sport), sportsCfg);
-
-        // Fetch UPCOMING matches strictly from today (EAT) onward so tonight's 20:30/23:00 matches are never cut off
-        const dayOffsets = sport === 'football' ? [0, 1, 2, 3, 4] : [0, 1, 2];
-        const dayBatches: SportScoreRawMatch[][] = [];
-        for (let i = 0; i < dayOffsets.length; i += 2) {
-          const chunk = dayOffsets.slice(i, i + 2);
-          const chunkResults = await Promise.all(
-            chunk.map((offset) =>
-              getSportScoreFixturesForDay(
-                sport,
-                getNairobiDateISO(offset),
-                isDefaultSportScore ? 'upcoming' : undefined
-              )
-            )
-          );
-          dayBatches.push(...chunkResults);
-          if (i + 2 < dayOffsets.length) {
-            await sleepMs(110);
-          }
-        }
-
-        const batches: Array<{ priority: number; rows: SportScoreRawMatch[] }> = [
-          { priority: 10, rows: liveRows },
-          ...dayBatches.map((rows, idx) => ({
-            priority: dayOffsets.length + 2 - idx,
-            rows,
-          })),
-        ];
-
-        for (const { priority, rows } of batches) {
-          for (const raw of rows) {
-            const mapped = mapSportScoreMatch(sport, raw);
-            if (mapped) {
-              const dedupeKey = mapped.item.id;
-              const existing = sportMap.get(dedupeKey);
-              if (!existing || priority > existing.priority) {
-                sportMap.set(dedupeKey, { priority, ...mapped });
-              }
-            }
-          }
-        }
-
-        // Fetch recent finished football results strictly for Results tab & bet settlement (never active odds)
-        if (sport === 'football' && isDefaultSportScore) {
-          const finBatches = await Promise.all([
-            getSportScoreFixturesForDay('football', todayIso, 'finished'),
-            getSportScoreFixturesForDay('football', getNairobiDateISO(-1), 'finished'),
-          ]);
-          for (const finRows of finBatches) {
-            for (const raw of finRows) {
-              recordSportScoreOutcome('football', raw);
-              const fin = mapFinishedFootballResult(raw);
-              if (fin) {
-                const fDedupe = `${fin.homeTeam.toLowerCase()}:${fin.awayTeam.toLowerCase()}:${fin.startTimeMs}`;
-                if (!finishedFootballMap.has(fDedupe)) {
-                  finishedFootballMap.set(fDedupe, fin);
-                }
-              }
-            }
-          }
-        }
-
-        await sleepMs(120);
+        dedupedBySport.set(
+          sport,
+          new Map<
+            string,
+            { priority: number; _ts: number; _popular: boolean; _leagueRank: number; item: any }
+          >()
+        );
       }
 
-      // Merge free-forever worldwide feeds (ESPN + OpenLigaDB + TheSportsDB) & enrich with real bookmaker odds
-      const freeFeeds = await freeFeedsPromise;
-      const activeFreeSources: string[] = [sportsCfg.provider || 'sportscore'];
+      const activeFreeSources: string[] = [];
+
+      // Optional Admin-configured custom REST feed (never SportScore)
+      if (useCustomFeed) {
+        activeFreeSources.push('custom');
+        for (const sport of SPORTSCORE_SPORTS) {
+          const sportMap = dedupedBySport.get(sport)!;
+          const liveRows = await fetchSportScoreEndpoint(
+            resolveSportsEndpointPath(sportsCfg.liveEndpoint, sport),
+            sportsCfg
+          );
+          for (const raw of liveRows) {
+            const mapped = mapSportScoreMatch(sport, raw);
+            if (mapped) {
+              sportMap.set(mapped.item.id, { priority: 10, ...mapped });
+            }
+          }
+        }
+      }
+
       if (freeFeeds) {
         if (freeFeeds.sourceCounts.espn > 0) activeFreeSources.push('espn');
         if (freeFeeds.sourceCounts.openligadb > 0) activeFreeSources.push('openligadb');
@@ -2241,7 +2193,7 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
           }
 
           if (matchedExisting) {
-            // Upgrade existing SportScore fixture with REAL bookmaker odds & missing crests/live scores
+            // Upgrade existing fixture with real bookmaker odds & missing crests/live scores
             if (ev.realOdds) {
               const fallback = deterministicFallbackOdds(`${ev.sport}-${ev.homeTeam}-${ev.awayTeam}`);
               const drawOdds =
@@ -3307,20 +3259,31 @@ async function startServer() {
   async function syncFinishedSportScoreFixturesIfNeeded() {
     if (Date.now() - lastFinishedSyncAt < 60_000) return;
     lastFinishedSyncAt = Date.now();
-    const sportsCfg = getSportsConfig();
     try {
-      const twoDaysAgoIso = getNairobiDateISO(-2);
-      const yesterdayIso = getNairobiDateISO(-1);
-      const todayIso = getNairobiDateISO(0);
-      for (const sport of SPORTSCORE_SPORTS) {
-        const [liveRows, todayRows, yestRows, prevRows] = await Promise.all([
-          fetchSportScoreEndpoint(resolveSportsEndpointPath(sportsCfg.liveEndpoint, sport), sportsCfg),
-          getSportScoreFixturesForDay(sport, todayIso),
-          getSportScoreFixturesForDay(sport, yesterdayIso),
-          getSportScoreFixturesForDay(sport, twoDaysAgoIso),
-        ]);
-        for (const r of [...liveRows, ...todayRows, ...yestRows, ...prevRows]) {
-          recordSportScoreOutcome(sport, r);
+      // Sync live & finished outcomes strictly from free-forever worldwide feeds (ESPN + OpenLigaDB + TheSportsDB)
+      const freeFeeds = await fetchAllFreeForeverWorldwideFeeds().catch(() => null);
+      if (!freeFeeds) return;
+      const allEvents = [...freeFeeds.activeMatches, ...freeFeeds.finishedFootball];
+      for (const ev of allEvents) {
+        const endTimeMs = ev.startTimeMs + getSportDurationMs(ev.sport);
+        const rec: SportScoreOutcomeRecord = {
+          id: ev.id,
+          sport: ev.sport,
+          homeTeam: ev.homeTeam,
+          awayTeam: ev.awayTeam,
+          status: ev.isFinished ? 'finished' : ev.isLive ? 'live' : 'upcoming',
+          liveMinute: ev.liveMinute,
+          homeScore: ev.homeScore,
+          awayScore: ev.awayScore,
+          startTimeMs: ev.startTimeMs,
+          endTimeMs,
+          updatedAt: Date.now(),
+        };
+        sportScoreOutcomeIndex.set(ev.id, rec);
+        const fuzzyKey = normalizeTeamMatchKey(ev.homeTeam, ev.awayTeam);
+        const existingOutcome = sportScoreOutcomeIndex.get(fuzzyKey);
+        if (!existingOutcome || ev.isFinished || (ev.isLive && existingOutcome.status === 'upcoming')) {
+          sportScoreOutcomeIndex.set(fuzzyKey, rec);
         }
       }
     } catch {
@@ -3450,13 +3413,20 @@ async function startServer() {
             };
           })
         : fallbackSels.map((s: Record<string, unknown>) => {
-            const startMs = now + 30 * 60_000;
-            const endMs = startMs + getSportDurationMs('football');
+            const matchLabel = String(s.matchLabel || 'Fixture');
+            const vsParts = matchLabel.split(/\s+vs\s+/i);
+            const looksVirtual =
+              vsParts.length === 2 &&
+              /\sV$/.test(vsParts[0].trim()) &&
+              /\sV$/.test(vsParts[1].trim());
+            const startMs = looksVirtual ? now - 5 * 60_000 : now + 30 * 60_000;
+            const sport = looksVirtual ? 'virtuals' : 'football';
+            const endMs = startMs + getSportDurationMs(sport);
             return {
               matchId: '',
-              matchLabel: String(s.matchLabel || 'Fixture'),
-              sport: 'football',
-              league: 'Sportsbook',
+              matchLabel,
+              sport,
+              league: looksVirtual ? 'Virtual Football' : 'Sportsbook',
               marketLabel: String(s.marketLabel || '1X2'),
               pickLabel: String(s.pickLabel || ''),
               odds: Number(s.odds) || 1.5,
@@ -3467,17 +3437,96 @@ async function startServer() {
             };
           });
 
+      const isVirtualFootballLeg = (leg: StoredBetLeg): boolean => {
+        if (String(leg.sport || '').toLowerCase() === 'virtuals') return true;
+        if (String(leg.matchId || '').toLowerCase().startsWith('vf-')) return true;
+        if (String(leg.league || '').toLowerCase().includes('virtual')) return true;
+        const vsParts = String(leg.matchLabel || '').split(/\s+vs\s+/i);
+        if (
+          vsParts.length === 2 &&
+          /\sV$/.test(vsParts[0].trim()) &&
+          /\sV$/.test(vsParts[1].trim())
+        ) {
+          return true;
+        }
+        return false;
+      };
+
+      const resolveDeterministicVirtualScore = (leg: StoredBetLeg): { home: number; away: number } => {
+        const slot = Math.floor((leg.startTimeMs || now) / 60_000);
+        const seedHex = crypto
+          .createHash('sha256')
+          .update(`virtual-ft:${leg.matchId || leg.matchLabel}:${slot}`)
+          .digest('hex');
+        const h1 = parseInt(seedHex.slice(0, 8), 16) / 0xffffffff;
+        const h2 = parseInt(seedHex.slice(8, 16), 16) / 0xffffffff;
+        const goalBuckets = [0, 0, 1, 1, 1, 2, 2, 3, 4];
+        const home = goalBuckets[Math.min(goalBuckets.length - 1, Math.floor(h1 * goalBuckets.length))];
+        const away = goalBuckets[Math.min(goalBuckets.length - 1, Math.floor(h2 * goalBuckets.length))];
+        return { home, away };
+      };
+
       const evaluatedLegs = legs.map((leg) => {
+        const virtualLeg = isVirtualFootballLeg(leg);
         const parts = leg.matchLabel.split(/\s+vs\s+/i);
-        const byId = leg.matchId ? sportScoreOutcomeIndex.get(leg.matchId) : undefined;
+        const byId = !virtualLeg && leg.matchId ? sportScoreOutcomeIndex.get(leg.matchId) : undefined;
         const byTeams =
-          parts.length === 2
+          !virtualLeg && parts.length === 2
             ? sportScoreOutcomeIndex.get(normalizeTeamMatchKey(parts[0], parts[1]))
             : undefined;
         const scMatch = byId || byTeams;
 
         const effectiveStart = scMatch ? scMatch.startTimeMs : leg.startTimeMs;
-        const effectiveEnd = scMatch ? scMatch.endTimeMs : leg.endTimeMs;
+        const effectiveEnd = scMatch
+          ? scMatch.endTimeMs
+          : virtualLeg
+          ? Math.min(leg.endTimeMs, leg.startTimeMs + 3 * 60_000)
+          : leg.endTimeMs;
+
+        // Deterministic instant settlement for Virtual Football matches once virtual FT elapses
+        if (virtualLeg && now >= effectiveEnd) {
+          const { home, away } = resolveDeterministicVirtualScore({
+            ...leg,
+            startTimeMs: effectiveStart,
+            endTimeMs: effectiveEnd,
+          });
+          const passed = gradePickFromFinalScore(leg.marketLabel, leg.pickLabel, home, away);
+          return {
+            ...leg,
+            sport: 'virtuals',
+            startTimeMs: effectiveStart,
+            endTimeMs: effectiveEnd,
+            startTimeLabel: formatNairobiDateTime(effectiveStart),
+            endTimeLabel: formatNairobiDateTime(effectiveEnd),
+            legStatus: (passed ? 'won' : 'lost') as 'won' | 'lost',
+            homeScore: home,
+            awayScore: away,
+            liveMinute: 'FT',
+          };
+        }
+
+        if (virtualLeg && now >= effectiveStart && now < effectiveEnd) {
+          const totalMs = Math.max(60_000, effectiveEnd - effectiveStart);
+          const prog = Math.max(0, Math.min(1, (now - effectiveStart) / totalMs));
+          const liveMin = Math.max(1, Math.min(90, Math.round(prog * 90)));
+          const finalFt = resolveDeterministicVirtualScore({
+            ...leg,
+            startTimeMs: effectiveStart,
+            endTimeMs: effectiveEnd,
+          });
+          return {
+            ...leg,
+            sport: 'virtuals',
+            startTimeMs: effectiveStart,
+            endTimeMs: effectiveEnd,
+            startTimeLabel: formatNairobiDateTime(effectiveStart),
+            endTimeLabel: formatNairobiDateTime(effectiveEnd),
+            legStatus: 'live' as const,
+            homeScore: prog > 0.55 ? finalFt.home : Math.min(finalFt.home, prog > 0.25 ? 1 : 0),
+            awayScore: prog > 0.72 ? finalFt.away : Math.min(finalFt.away, prog > 0.4 ? 1 : 0),
+            liveMinute: `${liveMin}'`,
+          };
+        }
 
         // STRICT REAL OUTCOME ONLY: only mark won/lost when SportScore reports a verified
         // finished match with real numeric final scores. Never invent simulated scores!
@@ -4917,14 +4966,32 @@ async function startServer() {
   app.get('/api/ai-post-cover/:theme', (req, res) => {
     const rawTheme = String(req.params.theme || 'sports').toLowerCase().replace(/[^a-z]/g, '');
     const fileName = AI_POST_COVER_FILES[rawTheme] || AI_POST_COVER_FILES.sports;
-    const imgPath = path.resolve(__dirname, 'src', 'assets', 'images', fileName);
+    const optimizedPath = path.resolve(__dirname, 'public', 'images', 'ai', fileName);
+    const imgPath = fs.existsSync(optimizedPath)
+      ? optimizedPath
+      : path.resolve(__dirname, 'src', 'assets', 'images', fileName);
     if (!fs.existsSync(imgPath)) {
       res.status(404).end();
       return;
     }
     res.setHeader('Content-Type', 'image/jpeg');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.sendFile(imgPath);
+  });
+
+  app.get('/api/ai-images/catalog', (_req, res) => {
+    const mapPath = path.join(DATA_DIR, 'ai_image_cdn_map.json');
+    try {
+      if (fs.existsSync(mapPath)) {
+        const items = JSON.parse(fs.readFileSync(mapPath, 'utf8'));
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.json({ ok: true, count: Object.keys(items || {}).length, items });
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    res.json({ ok: true, count: 0, items: {} });
   });
 
   interface AiAutoPostLogEntry {
@@ -7910,7 +7977,7 @@ Official SwariBet facts (always use these exact values):
 - Support email: support@swaribet.shop.
 - Payments (SasaPay): M-PESA (NetworkCode 63902), Airtel Money (63903), SasaPay Wallet (0).
 - Live limits: Minimum Deposit KES ${limits.minDeposit}, Maximum Deposit KES ${limits.maxDeposit.toLocaleString()}. Minimum Withdrawal KES ${limits.minWithdraw}, Maximum Withdrawal KES ${limits.maxWithdraw.toLocaleString()}.
-- Fees (transparently shown before confirmation): Deposit fee ${limits.depositFeePct}%${limits.depositFeeFlat > 0 ? ` + KES ${limits.depositFeeFlat}` : ''}; Withdrawal fee ${limits.withdrawFeePct}%${limits.withdrawFeeFlat > 0 ? ` + KES ${limits.withdrawFeeFlat}` : ''} (deducted from payout amount).
+- Deposits and withdrawals are processed automatically through enabled payment gateways; do not quote internal fee breakdowns unless asked by an admin.
 - Sports & Jackpots: Live & pre-match Football, Basketball, Tennis, and Cricket (1X2, Double Chance, BTTS, Over/Under, Accumulators/Multibets settled after the official final whistle), Daily Jackpot, Mega Jackpot, and Virtual Sports Leagues.
 - Complete Casino & Crash Games Catalog: ${gameCatalog}.
 Keep replies warm, accurate, concise (2–4 sentences unless listing games), and never invent games or promise guaranteed winnings. If a player has a stuck payment or needs account-level action, invite them to switch to the **Live Admin Support** tab.`;
@@ -11357,7 +11424,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         fee,
         totalDebit,
         netPayout,
-        message: `Withdrawal request of KES ${amount.toLocaleString()} (Net KES ${netPayout.toLocaleString()}) to ${internationalPhone} received! Your payout is queued for processing and will arrive shortly.`,
+        message: `Withdrawal request of KES ${amount.toLocaleString()} to ${internationalPhone} received! Your payout is queued for processing and will arrive shortly.`,
       });
     };
 
@@ -12556,25 +12623,31 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       const footballOpen = feed.matches.filter(
         (m) => m.sport === 'football' && isFreshSportsbookMatch(m, now)
       );
-      const hubCacheKey = 'sportscore_football_hub_html_v1';
-      let parsedHub = cache.get(hubCacheKey)?.data as
-        | ReturnType<typeof parseFootballHubHtml>
-        | undefined;
-
-      if (!parsedHub || (cache.get(hubCacheKey)?.expiresAt || 0) <= Date.now()) {
-        const html = await fetchSportScoreHtml('/football/');
-        if (html) {
-          parsedHub = parseFootballHubHtml(html);
-          cache.set(hubCacheKey, { expiresAt: Date.now() + 10 * 60_000, data: parsedHub });
+      const leagueCounts = new Map<string, { name: string; country: string; logo?: string; count: number }>();
+      for (const m of footballOpen) {
+        const key = `${m.league || 'Football'}`;
+        const prev = leagueCounts.get(key);
+        if (prev) {
+          prev.count += 1;
+        } else {
+          leagueCounts.set(key, {
+            name: key,
+            country: m.country || 'World',
+            logo: m.leagueLogo,
+            count: 1,
+          });
         }
       }
+      const topLeagues = Array.from(leagueCounts.values())
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 16)
+        .map((l) => ({ name: l.name, country: l.country, logo: l.logo, path: '' }));
 
-      const safeHub = parsedHub || { topCompetitions: [], topLeagues: [], topScorers: [] };
       res.json({
         ok: true,
-        topCompetitions: safeHub.topCompetitions,
-        topLeagues: safeHub.topLeagues,
-        topScorers: safeHub.topScorers,
+        topCompetitions: topLeagues,
+        topLeagues,
+        topScorers: [],
         recentResults: feed.finishedMatches || [],
         counts: {
           live: footballOpen.filter((m) => m.isLive).length,
@@ -12583,63 +12656,16 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         },
       });
     } catch {
-      res.status(500).json({ ok: false, error: 'Failed to load SportScore football hub' });
+      res.status(500).json({ ok: false, error: 'Failed to load football hub' });
     }
   });
 
-  const COMP_PATH_RE = /^\/football\/competition\/[a-z0-9\-_]+\/[a-z0-9\-_]+\/[a-z0-9]+\/?$/i;
-  app.get('/api/sportsbook/standings', async (req, res) => {
-    const rawPath = String(req.query.path || '').trim();
-    if (!COMP_PATH_RE.test(rawPath)) {
-      res.status(400).json({ ok: false, error: 'Invalid competition path.' });
-      return;
-    }
-    const cacheKey = `sportscore_standings_${rawPath}`;
-    const hit = cache.get(cacheKey);
-    if (hit && hit.expiresAt > Date.now()) {
-      res.json(hit.data);
-      return;
-    }
-    try {
-      const html = await fetchSportScoreHtml(rawPath);
-      if (!html) {
-        res.status(502).json({ ok: false, error: 'Competition standings unavailable.' });
-        return;
-      }
-      const parsed = parseCompetitionStandingsHtml(html, rawPath);
-      const payload = { ok: true, path: rawPath, ...parsed };
-      cache.set(cacheKey, { expiresAt: Date.now() + 15 * 60_000, data: payload });
-      res.json(payload);
-    } catch {
-      res.status(500).json({ ok: false, error: 'Failed to load standings.' });
-    }
+  app.get('/api/sportsbook/standings', async (_req, res) => {
+    res.status(410).json({ ok: false, error: 'SportScore standings feed has been removed.' });
   });
 
-  const MATCH_PATH_RE = /^\/football\/match\/[a-z0-9\-_]+\/[a-z0-9]+\/?$/i;
-  app.get('/api/sportsbook/match-details', async (req, res) => {
-    const rawPath = String(req.query.path || '').trim();
-    if (!MATCH_PATH_RE.test(rawPath)) {
-      res.status(400).json({ ok: false, error: 'Invalid match path.' });
-      return;
-    }
-    const cacheKey = `sportscore_match_details_${rawPath}`;
-    const hit = cache.get(cacheKey);
-    if (hit && hit.expiresAt > Date.now()) {
-      res.json(hit.data);
-      return;
-    }
-    try {
-      const html = await fetchSportScoreHtml(rawPath);
-      if (!html) {
-        res.status(502).json({ ok: false, error: 'Match details unavailable.' });
-        return;
-      }
-      const payload = parseFootballMatchDetailsHtml(html, rawPath);
-      cache.set(cacheKey, { expiresAt: Date.now() + 2 * 60_000, data: payload });
-      res.json(payload);
-    } catch {
-      res.status(500).json({ ok: false, error: 'Failed to load match details.' });
-    }
+  app.get('/api/sportsbook/match-details', async (_req, res) => {
+    res.status(410).json({ ok: false, error: 'SportScore match details feed has been removed.' });
   });
 
   // Dynamic Web App Manifest so Admin Name & App Logo update installed PWAs
@@ -12709,8 +12735,31 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     res.sendFile(swPath);
   });
 
-  // Always serve generated/studio raster images & public assets across dev/prod and reverse proxies
-  app.use('/src/assets/images', express.static(path.resolve(__dirname, 'src/assets/images')));
+  // Always serve optimized AI images from photo storage cache with immutable browser caching
+  app.use(
+    '/images/ai',
+    express.static(path.resolve(__dirname, 'public/images/ai'), {
+      maxAge: '365d',
+      immutable: true,
+      etag: true,
+    })
+  );
+  app.use(
+    '/src/assets/images',
+    express.static(path.resolve(__dirname, 'public/images/ai'), {
+      maxAge: '365d',
+      immutable: true,
+      etag: true,
+    })
+  );
+  app.use(
+    '/src/assets/images',
+    express.static(path.resolve(__dirname, 'src/assets/images'), {
+      maxAge: '365d',
+      immutable: true,
+      etag: true,
+    })
+  );
   app.use(express.static(path.resolve(__dirname, 'public'), { index: false }));
 
   function escapeHtmlAttr(input: string): string {

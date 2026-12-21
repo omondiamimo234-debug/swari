@@ -9,8 +9,10 @@ import {
   playCrashLaunch,
   setCrashMusicEnabled,
   startCrashMusic,
+  stopCrashFlightLoop,
   stopCrashMusic,
   unlockCrashAudio,
+  updateCrashFlightLoop,
 } from '../utils/crashAudio';
 import {
   CrashRoundPhase,
@@ -273,6 +275,12 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
           playCrashBoom(game.id);
         }
       }
+      // Smooth continuous in-flight SFX (Aviator propeller/turbine, HelicopterX rotor chop, JetX afterburner, etc.)
+      if (!muted && current.phase === 'flying') {
+        updateCrashFlightLoop(game.id, current.multiplier, true);
+      } else {
+        stopCrashFlightLoop();
+      }
       prevRoundPhaseRef.current = {
         gameId: game.id,
         roundKey: current.roundKey,
@@ -288,8 +296,11 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     };
 
     rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [game.id, game.title, crashBets, onWalletDelta]);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      stopCrashFlightLoop();
+    };
+  }, [game.id, game.title, crashBets, onWalletDelta, muted]);
 
   // Subtle social crowd counter
   useEffect(() => {

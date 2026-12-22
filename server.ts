@@ -8659,7 +8659,8 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
           amount: walletCreditAmount,
           bonusAwarded: welcomeBonus,
           currency: entry.currency || 'KES',
-          reference: entry.receiptNumber || entry.reference,
+          reference: entry.reference,
+          receiptNumber: entry.receiptNumber,
         });
         // Trigger verified deposit push notification immediately (idempotent on reference)
         void sendVerifiedDepositNotification({
@@ -8727,6 +8728,12 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
 
     const p = runCredit()
       .catch((err) => {
+        if (!entry.creditedOnServer) {
+          entry.walletCreditStatus = 'failed';
+          entry.walletCreditError = err instanceof Error ? err.message : String(err);
+          entry.updatedAt = Date.now();
+          persistPaymentLedgerSync();
+        }
         console.error(
           `[deposit-credit] failed ref=${entry.reference}:`,
           err instanceof Error ? err.message : String(err)
@@ -9145,6 +9152,29 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
   app.get('/api/player/wallet/reconcile', requireFirebaseAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    // Retry any completed deposit for this user that has not yet been credited on the server
+    // before reading the durable balance so confirmed deposits never get stuck invisible.
+    const uncreditedSeen = new Set<string>();
+    const pendingRetryPromises: Promise<void>[] = [];
+    for (const entry of paymentLedger.values()) {
+      if (
+        !entry?.reference ||
+        uncreditedSeen.has(entry.reference) ||
+        entry.uid !== authUser.uid ||
+        entry.type !== 'deposit' ||
+        entry.status !== 'completed' ||
+        (entry.creditedOnServer && entry.walletCreditStatus === 'credited')
+      ) {
+        continue;
+      }
+      uncreditedSeen.add(entry.reference);
+      onPaymentEntryFinalized?.(entry);
+      const retryP = inFlightDepositPromises.get(entry.reference);
+      if (retryP) pendingRetryPromises.push(retryP);
+    }
+    if (pendingRetryPromises.length > 0) {
+      await Promise.allSettled(pendingRetryPromises);
+    }
     // Always wait for any in-flight durable bet/win/withdrawal write to commit before reading balance
     // so refreshing immediately after winning, losing, or withdrawing NEVER shows a stale balance!
     const pendingDurableChain = durableWalletStepChains.get(authUser.uid);
@@ -16522,14 +16552,22 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     if (pendingDepPromise) {
       await pendingDepPromise;
     }
+    const pendingChain = durableWalletStepChains.get(authUser.uid);
+    if (pendingChain) {
+      await pendingChain.catch(() => {});
+    }
 
-    const statusWallet = playersWalletStore.get(authUser.uid) || null;
+    const statusWallet =
+      playersWalletStore.get(authUser.uid) ||
+      (entry.status === 'completed'
+        ? await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid)
+        : null);
     res.json({
       ok: true,
       status: entry.status,
       receiptNumber: entry.receiptNumber,
       resultDesc: entry.resultDesc,
-      walletCreditStatus: entry.walletCreditStatus,
+      walletCreditStatus: entry.walletCreditStatus || (entry.creditedOnServer ? 'credited' : 'pending'),
       bonusAwarded: entry.bonusAwarded || 0,
       wallet: statusWallet,
       welcomeBonus: buildWelcomeBonusSummary(statusWallet),
@@ -17598,16 +17636,28 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         }
       }
     }
+    if (entry.status === 'completed' || entry.status === 'failed') {
+      finalizePaymentLedgerEntry(entry);
+    }
     const pendingAstroPromise = inFlightDepositPromises.get(entry.reference);
     if (pendingAstroPromise) {
       await pendingAstroPromise;
     }
-    const walletRec = playersWalletStore.get(entry.uid) || null;
+    const pendingAstroChain = durableWalletStepChains.get(entry.uid);
+    if (pendingAstroChain) {
+      await pendingAstroChain.catch(() => {});
+    }
+    const walletRec =
+      playersWalletStore.get(entry.uid) ||
+      (entry.status === 'completed'
+        ? await hydrateServerWalletFromFirestoreIfUninitialized(entry.uid)
+        : null);
     res.json({
       ok: true,
       status: entry.status,
       receiptNumber: entry.receiptNumber,
       resultDesc: entry.resultDesc,
+      walletCreditStatus: entry.walletCreditStatus || (entry.creditedOnServer ? 'credited' : 'pending'),
       bonusAwarded: entry.bonusAwarded || 0,
       wallet: walletRec
         ? { balance: walletRec.balance, realBalance: walletRec.realBalance, fakeBalance: walletRec.fakeBalance }

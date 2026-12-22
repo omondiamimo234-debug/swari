@@ -1498,22 +1498,80 @@ export default function App() {
               };
             });
           setServerDeposits(mappedServerDeps);
+
+          // Ensure every newly confirmed deposit triggers a visible alert + sound + inbox message
+          // even if the player was entering their M-Pesa PIN, locked their screen, refreshed, or missed SSE.
+          try {
+            const seenKey = `swaribet_seen_completed_deps_${uid}`;
+            const rawSeen = localStorage.getItem(seenKey);
+            const hasExistingSeen = rawSeen !== null;
+            const seenArr: string[] = hasExistingSeen ? JSON.parse(rawSeen) : [];
+            const seenSet = new Set<string>(Array.isArray(seenArr) ? seenArr : []);
+            const cutoffRecentMs = Date.now() - 30 * 60_000;
+            let seenChanged = false;
+            for (const d of json.recentDeposits) {
+              if (!d?.reference || d.status !== 'completed' || !(Number(d.amount) > 0)) continue;
+              if (seenSet.has(d.reference)) continue;
+              seenSet.add(d.reference);
+              seenChanged = true;
+              const completedAt = Number(d.updatedAt || 0);
+              const isRecent = !completedAt || completedAt >= cutoffRecentMs;
+              if (isRecent) {
+                const depId = `dep-${d.reference}`;
+                const depTitle = 'Deposit Confirmed!';
+                const depCur = d.currency || 'KES';
+                const depAmt = Number(d.amount);
+                const depBonus = Number(d.bonusAwarded || 0);
+                const displayRef = d.receiptNumber || d.reference;
+                const depBody = `${depCur} ${depAmt.toLocaleString('en-KE')}${
+                  depBonus > 0 ? ` + ${depCur} ${depBonus.toLocaleString('en-KE')} Bonus` : ''
+                } credited to your SwariBet wallet${displayRef ? ` (${displayRef})` : ''}.`;
+                pushInboxMessage({
+                  id: depId,
+                  title: depTitle,
+                  body: depBody,
+                  url: '/',
+                  playSound: true,
+                  variant: 'deposit',
+                  createdAtIso: completedAt ? new Date(completedAt).toISOString() : new Date().toISOString(),
+                });
+                void showLockscreenNotification({
+                  title: depTitle,
+                  body: depBody,
+                  url: '/',
+                  tag: depId,
+                  icon: resolvedAppIconRef.current,
+                  playSound: true,
+                  variant: 'deposit',
+                });
+              }
+            }
+            if (seenChanged || !hasExistingSeen) {
+              localStorage.setItem(seenKey, JSON.stringify(Array.from(seenSet).slice(-150)));
+            }
+          } catch {
+            // Non-fatal local storage / alert error
+          }
         }
 
-        // Proactively check any recent pending deposits (survives accidental page refresh mid-PIN)
+        // Proactively check any recent pending deposits (survives accidental page refresh mid-PIN or AstroPay return)
         const pendingDeps = Array.isArray(json.pendingDeposits) ? json.pendingDeposits.slice(0, 3) : [];
         for (const pdep of pendingDeps) {
           if (!pdep?.reference) continue;
           try {
-            const pRes = await fetch(`/api/mpesa/status/${encodeURIComponent(pdep.reference)}`, {
+            const statusBase =
+              String(pdep.provider || '').toLowerCase() === 'astropay'
+                ? '/api/astropay/status'
+                : '/api/mpesa/status';
+            const pRes = await fetch(`${statusBase}/${encodeURIComponent(pdep.reference)}?_t=${Date.now()}`, {
               headers: { Authorization: `Bearer ${token}` },
               cache: 'no-store',
             });
             if (pRes.ok) {
               const pJson = await safeParseJson<{ status?: string }>(pRes);
               if (pJson?.status === 'completed') {
-                // Re-fetch reconcile immediately on next loop tick so new balance appears fast
-                window.setTimeout(() => void reconcileWalletWithServer(targetUser, true), 1500);
+                // Re-fetch reconcile immediately on next loop tick so new balance + alert appear fast
+                window.setTimeout(() => void reconcileWalletWithServer(targetUser, true), 1200);
               }
             }
           } catch {
@@ -3449,21 +3507,64 @@ export default function App() {
           try {
             const payload = JSON.parse((ev as MessageEvent).data) as {
               uid?: string;
+              balance?: number;
+              realBalance?: number;
+              fakeBalance?: number;
+              updatedAtMs?: number;
               depositConfirmed?: boolean;
               amount?: number;
+              bonusAwarded?: number;
               currency?: string;
               reference?: string;
+              receiptNumber?: string;
               welcomeBonus?: WelcomeBonusStatus;
             };
-            if (!payload?.uid || payload.uid === firebaseUser.uid) {
+            if (payload?.uid && payload.uid === firebaseUser.uid) {
               if (payload?.welcomeBonus) {
                 setWelcomeBonusStatus(payload.welcomeBonus);
               }
-              void reconcileWalletWithServer(firebaseUser);
+              if (payload.depositConfirmed && typeof payload.balance === 'number' && Number.isFinite(payload.balance)) {
+                const nextBal = Number(Math.max(0, payload.balance).toFixed(2));
+                const nextFake = Number(
+                  Math.max(0, Math.min(nextBal, Number(payload.fakeBalance ?? profileFakeBalanceRef.current))).toFixed(2)
+                );
+                const nextMs = Number(payload.updatedAtMs) || Date.now();
+                serverAuthoritativeBalanceRef.current = {
+                  uid: firebaseUser.uid,
+                  balance: nextBal,
+                  fakeBalance: nextFake,
+                  updatedAtMs: nextMs,
+                };
+                profileBalanceRef.current = nextBal;
+                profileFakeBalanceRef.current = nextFake;
+                optimisticBalanceRef.current = nextBal;
+                optimisticFakeBalanceRef.current = nextFake;
+                setOptimisticBalance(nextBal);
+                setOptimisticFakeBalance(nextFake);
+                setProfile((prev) => (prev ? { ...prev, balance: nextBal, fakeBalance: nextFake } : prev));
+              }
+              // Force immediate reconcile (bypass 10s throttle) so confirmed deposits always show up instantly
+              void reconcileWalletWithServer(firebaseUser, true);
               if (payload.depositConfirmed && payload.amount && payload.amount > 0) {
+                const canonicalRef = payload.reference || payload.receiptNumber || String(Date.now());
+                const displayRef = payload.receiptNumber || payload.reference || '';
                 const depTitle = 'Deposit Confirmed!';
-                const depBody = `${payload.currency || 'KES'} ${Number(payload.amount).toLocaleString('en-KE')} credited to your SwariBet wallet${payload.reference ? ` (${payload.reference})` : ''}.`;
-                const depId = `dep-${payload.reference || Date.now()}`;
+                const depBonus = Number(payload.bonusAwarded || 0);
+                const depCur = payload.currency || 'KES';
+                const depBody = `${depCur} ${Number(payload.amount).toLocaleString('en-KE')}${
+                  depBonus > 0 ? ` + ${depCur} ${depBonus.toLocaleString('en-KE')} Bonus` : ''
+                } credited to your SwariBet wallet${displayRef ? ` (${displayRef})` : ''}.`;
+                const depId = `dep-${canonicalRef}`;
+                try {
+                  const seenKey = `swaribet_seen_completed_deps_${firebaseUser.uid}`;
+                  const seenArr: string[] = JSON.parse(localStorage.getItem(seenKey) || '[]');
+                  if (!seenArr.includes(canonicalRef)) {
+                    seenArr.push(canonicalRef);
+                    localStorage.setItem(seenKey, JSON.stringify(seenArr.slice(-150)));
+                  }
+                } catch {
+                  // ignore storage errors
+                }
                 pushInboxMessage({
                   id: depId,
                   title: depTitle,
@@ -3485,7 +3586,7 @@ export default function App() {
               }
             }
           } catch {
-            void reconcileWalletWithServer(firebaseUser);
+            void reconcileWalletWithServer(firebaseUser, true);
           }
         });
         evtSource.addEventListener('notification', (ev) => {
@@ -3732,6 +3833,47 @@ export default function App() {
     reconcileWalletWithServer,
     firebaseUser,
   ]);
+
+  // Verify AstroPay checkout return redirect immediately (?wallet=astropay&reference=...)
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('wallet') !== 'astropay') return;
+    const ref = (params.get('reference') || '').trim();
+    params.delete('wallet');
+    params.delete('reference');
+    const qs = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`);
+    if (!ref) {
+      void reconcileWalletWithServer(firebaseUser, true);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const token = await firebaseUser.getIdToken();
+        for (let i = 0; i < 6 && !cancelled; i++) {
+          const res = await fetch(`/api/astropay/status/${encodeURIComponent(ref)}?_t=${Date.now()}`, {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          });
+          if (res.ok) {
+            const json = await safeParseJson<{ status?: string; walletCreditStatus?: string }>(res);
+            if (json?.status === 'completed' || json?.status === 'failed') break;
+          }
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      } catch {
+        // Reconcile will pick up status on next pass
+      }
+      if (!cancelled) {
+        void reconcileWalletWithServer(firebaseUser, true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser, reconcileWalletWithServer]);
 
   useEffect(() => {
     if (!authReady || !firebaseUser) return;
@@ -4843,6 +4985,7 @@ export default function App() {
 
       // Poll Payment Gateway status rapidly (1.5s first, then every 2s for up to 3 minutes) with network-blip resilience
       let serverConfirmedWallet: { balance: number; fakeBalance: number; realBalance: number } | null = null;
+      let serverWalletCredited = false;
       let serverBonusAwarded = 0;
       let serverWelcomeBonus: WelcomeBonusStatus | null = null;
       if (finalStatus === 'pending' && data.checkoutRequestId) {
@@ -4861,6 +5004,7 @@ export default function App() {
                 status?: 'pending' | 'completed' | 'failed';
                 receiptNumber?: string;
                 resultDesc?: string;
+                walletCreditStatus?: 'pending' | 'credited' | 'failed';
                 bonusAwarded?: number;
                 welcomeBonus?: WelcomeBonusStatus;
                 wallet?: { balance: number; fakeBalance: number; realBalance: number } | null;
@@ -4868,7 +5012,8 @@ export default function App() {
               if (pollJson?.status === 'completed') {
                 finalStatus = 'completed';
                 receipt = pollJson.receiptNumber || receipt;
-                serverConfirmedWallet = pollJson.wallet || null;
+                serverWalletCredited = pollJson.walletCreditStatus === 'credited';
+                serverConfirmedWallet = serverWalletCredited ? pollJson.wallet || null : null;
                 serverBonusAwarded = Math.max(0, Number(Number(pollJson.bonusAwarded || 0).toFixed(2)));
                 serverWelcomeBonus = pollJson.welcomeBonus || null;
                 finalMessage = `Payment confirmed (${receipt || data.checkoutRequestId}) · ${activeCurrency} ${creditedAmount.toLocaleString()} credited.`;
@@ -4914,8 +5059,9 @@ export default function App() {
         : `Deposit (${cleanPhone})`
       ).slice(0, 140);
 
+      // ONLY treat serverConfirmedWallet as authoritative when server confirms the deposit credit committed!
       const hasAuthoritativeServerWallet = Boolean(
-        serverConfirmedWallet && Number.isFinite(serverConfirmedWallet.balance)
+        serverWalletCredited && serverConfirmedWallet && Number.isFinite(serverConfirmedWallet.balance)
       );
 
       inFlightWalletOpsRef.current += 1;
@@ -5158,23 +5304,9 @@ export default function App() {
       );
 
       if (!hasAuthoritativeServerWallet) {
-        void syncOpToServerWallet(firebaseUser, {
-          op: {
-            id: depositTxId,
-            delta: creditedAmount,
-            label: receipt ? `Deposit ${receipt} (${cleanPhone})` : `Deposit (${cleanPhone})`,
-            before: ledgerBefore,
-            after: ledgerBefore + creditedAmount,
-            timestamp: nowLabel,
-            createdAtMs: Date.now(),
-            status: firestoreSynced ? 'synced' : 'pending',
-          },
-          kind: 'real',
-          isDeposit: true,
-          paymentRef: data.checkoutRequestId,
-        });
-      }
-      if (firestoreSynced && data.checkoutRequestId) {
+        // Let the server retry the verified payment ledger credit atomically instead of writing a client-side deposit op.
+        window.setTimeout(() => void reconcileWalletWithServer(firebaseUser, true), 1200);
+      } else if (firestoreSynced && serverWalletCredited && data.checkoutRequestId) {
         void fetch('/api/player/wallet/mark-reconciled', {
           method: 'POST',
           headers: {
@@ -5203,6 +5335,18 @@ export default function App() {
       const depMsgId = `dep-${data.checkoutRequestId || Date.now()}`;
       const depMsgTitle = 'Deposit Successful!';
       const depMsgBody = `${activeCurrency} ${creditedAmount.toLocaleString('en-KE')}${bonusAwarded > 0 ? ` + ${activeCurrency} ${bonusAwarded.toLocaleString('en-KE')} 1st-Time Bonus (Play KES 10,000 in Casino to withdraw)` : ''} credited to your SwariBet wallet${receipt ? ` (${receipt})` : ''}.`;
+      if (data.checkoutRequestId) {
+        try {
+          const seenKey = `swaribet_seen_completed_deps_${uid}`;
+          const seenArr: string[] = JSON.parse(localStorage.getItem(seenKey) || '[]');
+          if (!seenArr.includes(data.checkoutRequestId)) {
+            seenArr.push(data.checkoutRequestId);
+            localStorage.setItem(seenKey, JSON.stringify(seenArr.slice(-150)));
+          }
+        } catch {
+          // ignore storage errors
+        }
+      }
       pushInboxMessage({
         id: depMsgId,
         title: depMsgTitle,

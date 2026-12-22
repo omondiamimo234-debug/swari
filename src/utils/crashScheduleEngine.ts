@@ -3,6 +3,7 @@
 
 import {
   fetchPublicCrashState,
+  ServerCrashLiveRoom,
   ServerPublicCrashState,
   verifyCrashedRoundServer,
 } from './casinoControlClient';
@@ -58,7 +59,7 @@ const serverCrashCache = new Map<string, CachedCrashEntry>();
 const inFlightCrashPolls = new Map<string, Promise<ServerPublicCrashState | null>>();
 const lastCrashPollMs = new Map<string, number>();
 const verifiedRoundCache = new Map<string, number | 'pending' | 'unknown'>();
-const MIN_CRASH_POLL_INTERVAL_MS = 120;
+const MIN_CRASH_POLL_INTERVAL_MS = 380;
 
 interface VisualDisplayState {
   roundKey: string;
@@ -124,6 +125,13 @@ export async function pollServerCrashState(
         });
         if (state.phase === 'crashed' && typeof state.crashPoint === 'number') {
           verifiedRoundCache.set(state.roundKey, state.crashPoint);
+        }
+        if (typeof window !== 'undefined' && state.liveRoom) {
+          window.dispatchEvent(
+            new CustomEvent('swaribet:crash-live-room', {
+              detail: { gameId, roundKey: state.roundKey, liveRoom: state.liveRoom },
+            })
+          );
         }
         return state;
       }
@@ -203,37 +211,36 @@ interface DayRoundEntry {
   crashPoint: number;
 }
 
-const dayTableCache = new Map<string, DayRoundEntry[]>();
+const dayTableCache = new Map<string, { entries: DayRoundEntry[]; cursor: number; idx: number }>();
 
-function getDayTable(gameId: string, dayIndex: number): DayRoundEntry[] {
+function getDayTable(gameId: string, dayIndex: number, minOffsetMs = DAY_MS + 45_000): DayRoundEntry[] {
   const key = `${gameId}:${dayIndex}`;
-  const cached = dayTableCache.get(key);
-  if (cached) return cached;
-
-  if (dayTableCache.size > 48) {
-    dayTableCache.clear();
+  let bucket = dayTableCache.get(key);
+  if (!bucket) {
+    if (dayTableCache.size > 48) {
+      dayTableCache.clear();
+    }
+    bucket = { entries: [], cursor: 0, idx: 0 };
+    dayTableCache.set(key, bucket);
   }
 
-  const entries: DayRoundEntry[] = [];
-  let cursor = 0;
-  let idx = 0;
-  while (cursor < DAY_MS + 45_000) {
-    const crashPoint = sampleDeterministicCrash(gameId, dayIndex, idx);
+  const targetCursor = Math.min(DAY_MS + 45_000, Math.max(0, minOffsetMs) + 45_000);
+  while (bucket.cursor < targetCursor) {
+    const crashPoint = sampleDeterministicCrash(gameId, dayIndex, bucket.idx);
     const flightMs = Math.max(250, Math.round((Math.log(crashPoint) / GROWTH_RATE) * 1000));
     const totalMs = WAIT_MS + flightMs + CRASH_HOLD_MS;
-    entries.push({
-      roundIndex: idx,
-      startOffsetMs: cursor,
-      endOffsetMs: cursor + totalMs,
+    bucket.entries.push({
+      roundIndex: bucket.idx,
+      startOffsetMs: bucket.cursor,
+      endOffsetMs: bucket.cursor + totalMs,
       flightMs,
       crashPoint,
     });
-    cursor += totalMs;
-    idx += 1;
+    bucket.cursor += totalMs;
+    bucket.idx += 1;
   }
 
-  dayTableCache.set(key, entries);
-  return entries;
+  return bucket.entries;
 }
 
 function getGameShift(gameId: string): number {
@@ -245,7 +252,7 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
   const cached = serverCrashCache.get(gameId);
   const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-  if (cached && nowPerf - cached.receivedPerfMs < 15000) {
+  if (cached && nowPerf - cached.receivedPerfMs < 25000) {
     const st = cached.state;
     const dtSec = Math.max(0, (nowPerf - cached.receivedPerfMs) / 1000);
     // Crash flights stay continuously live without pause interruptions
@@ -278,11 +285,11 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
 
     if (st.phase === 'flying') {
       // CONTINUOUS 60FPS MONOTONIC FLIGHT ENGINE (ZERO MID-FLIGHT PAUSES):
-      // Smoothly advances local flight time between HTTP polls (bounded lookahead <= 0.24s)
+      // Smoothly advances local flight time between HTTP polls (bounded lookahead <= 0.65s)
       // while strictly guaranteeing elapsedFlightSec & multiplier NEVER go backwards.
       const prevVis = visualDisplayMap.get(gameId);
       const sameRound = Boolean(prevVis && prevVis.roundKey === st.roundKey);
-      const liveEstimatedElapsed = Math.max(0, st.elapsedFlightSec) + Math.min(dtSec, 0.24);
+      const liveEstimatedElapsed = Math.max(0, st.elapsedFlightSec) + Math.min(dtSec, 0.65);
       const safeTargetElapsed = Math.max(
         sameRound ? prevVis!.displayedElapsedSec : 0,
         liveEstimatedElapsed
@@ -405,7 +412,7 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
   const shiftedNow = rawNowMs + getGameShift(gameId);
   const dayIndex = Math.floor(shiftedNow / DAY_MS);
   const offsetInDay = shiftedNow - dayIndex * DAY_MS;
-  const table = getDayTable(gameId, dayIndex);
+  const table = getDayTable(gameId, dayIndex, offsetInDay);
 
   let lo = 0;
   let hi = table.length - 1;
@@ -512,4 +519,139 @@ export function getRoundCrashPointByKey(roundKey: string): number | null {
     return null;
   }
   return sampleDeterministicCrash(gameId, dayIndex, roundIndex);
+}
+
+export interface CrashStageKinematics {
+  x: number;
+  y: number;
+  tailX: number;
+  tailY: number;
+  pitchDeg: number;
+  originX: number;
+  originY: number;
+}
+
+export function computeCrashStageKinematics(
+  gameId: string,
+  phase: CrashRoundPhase,
+  multiplier: number,
+  elapsedFlightSec?: number
+): CrashStageKinematics {
+  const safeMult = Math.max(1.0, multiplier);
+  const progress = phase === 'waiting' ? 0 : Math.min(1, Math.log(safeMult) / Math.log(12));
+  const flightT =
+    phase === 'waiting'
+      ? 0
+      : Math.max(0, elapsedFlightSec ?? Math.log(safeMult) / GROWTH_RATE);
+
+  if (gameId === 'aviator') {
+    const originX = 4;
+    const originY = 92;
+    if (phase === 'waiting') {
+      return { x: 11.5, y: 85.5, tailX: 4, tailY: 92, pitchDeg: -6, originX, originY };
+    }
+    if (phase === 'crashed') {
+      return { x: 120, y: -20, tailX: 112, tailY: -12, pitchDeg: -26, originX, originY };
+    }
+    const climbNorm = Math.min(1, flightT / 4.5);
+    const easedClimb = 1 - Math.pow(1 - climbNorm, 2.15);
+    const cruiseBlend = Math.min(1, Math.max(0, (flightT - 2.6) / 2.2));
+    const waveY = Math.sin(Math.max(0, flightT - 2.4) * 1.85) * 4.8 * cruiseBlend;
+    const waveX = Math.cos(Math.max(0, flightT - 2.4) * 1.15) * 2.8 * cruiseBlend;
+    const highAltBoost = Math.min(4.5, Math.max(0, Math.log(safeMult) - 0.8) * 1.3);
+
+    const x = Math.min(82, Math.max(11.5, 11.5 + easedClimb * 64.5 + waveX));
+    const y = Math.max(13, Math.min(85.5, 85.5 - Math.pow(easedClimb, 0.94) * 62.5 - highAltBoost + waveY));
+    const tailX = Math.max(originX, x - 3.2);
+    const tailY = Math.min(originY, y + 2.4);
+    const pitchDeg =
+      -15 * (1 - cruiseBlend * 0.42) +
+      Math.cos(Math.max(0, flightT - 2.4) * 1.85) * 2.6 * cruiseBlend;
+    return { x, y, tailX, tailY, pitchDeg, originX, originY };
+  }
+
+  const originX = 8;
+  const originY = 86;
+  const climbNorm = Math.min(1, flightT / 5.0);
+  const eased = 1 - Math.pow(1 - climbNorm, 2.05);
+  const cruiseBlend = Math.min(1, Math.max(0, (flightT - 3.0) / 2.0));
+  const wave = Math.sin(Math.max(0, flightT - 2.8) * 1.9) * 3.6 * cruiseBlend;
+
+  let x = 13;
+  let y = 83;
+  let pitchDeg = -15;
+
+  if (phase === 'waiting') {
+    if (gameId === 'balloon') {
+      x = 50;
+      y = 52;
+      pitchDeg = 0;
+    } else {
+      x = 13;
+      y = 83;
+      pitchDeg = -7;
+    }
+  } else if (phase === 'crashed') {
+    if (gameId === 'balloon') {
+      x = 50;
+      y = 48;
+      pitchDeg = 0;
+    } else if (gameId === 'footballx' || gameId === 'cricketx') {
+      x = 46 + progress * 36;
+      y = 78 - Math.pow(progress, 0.85) * 52;
+      pitchDeg = 0;
+    } else if (gameId === 'spaceman') {
+      x = 64;
+      y = -18;
+      pitchDeg = -28;
+    } else {
+      x = 122;
+      y = -22;
+      pitchDeg = -28;
+    }
+  } else if (gameId === 'balloon') {
+    x = 50;
+    y = 50 - eased * 6;
+    pitchDeg = 0;
+  } else if (gameId === 'footballx') {
+    const bounce = Math.abs(Math.sin(flightT * 3.6)) * 13;
+    x = 13 + eased * 67;
+    y = Math.max(16, 78 - eased * 42 - bounce);
+    pitchDeg = 0;
+  } else if (gameId === 'cricketx') {
+    const arc = Math.sin(Math.min(1, eased) * Math.PI) * 24;
+    x = 12 + eased * 69;
+    y = Math.max(14, 80 - eased * 38 - arc);
+    pitchDeg = 0;
+  } else if (gameId === 'helicopterx') {
+    x = 15 + eased * 62;
+    y = Math.max(17, 80 - eased * 54 + wave);
+    pitchDeg = -5;
+  } else if (gameId === 'spaceman') {
+    x = 15 + eased * 63;
+    y = Math.max(16, 82 - eased * 58 + wave * 1.1);
+    pitchDeg = -12;
+  } else if (gameId === 'bazooka' || gameId === 'pepeta') {
+    x = 13 + eased * 65;
+    y = Math.max(15, 84 - Math.pow(eased, 1.12) * 62 + wave * 0.7);
+    pitchDeg = -26;
+  } else {
+    x = 13 + eased * 65;
+    y = Math.max(15, 83 - Math.pow(eased, 0.95) * 61 + wave);
+    pitchDeg = -15;
+  }
+
+  return {
+    x,
+    y,
+    tailX: Math.max(8, x - 3),
+    tailY: Math.min(86, y + 2),
+    pitchDeg,
+    originX,
+    originY,
+  };
+}
+
+export function getCrashLiveRoomSnapshot(gameId: string): ServerCrashLiveRoom | null {
+  return serverCrashCache.get(gameId)?.state.liveRoom ?? null;
 }

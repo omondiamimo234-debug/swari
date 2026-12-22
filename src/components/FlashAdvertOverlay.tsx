@@ -239,7 +239,7 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
       aria-modal="false"
       aria-label={isSupportAd ? 'Live Support & Help' : 'Featured Offer & Support'}
       onClick={handleDismiss}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 pointer-events-auto animate-[fadeIn_120ms_ease-out]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#071426]/75 backdrop-blur-xs pointer-events-auto animate-[fadeIn_120ms_ease-out]"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -249,10 +249,10 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
         onMouseLeave={() => {
           hoveredRef.current = false;
         }}
-        className="relative w-full max-w-[460px] max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0A0F18] text-white shadow-2xl"
+        className="relative w-full max-w-[460px] max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl sb-card-3d text-white"
       >
         {displayMediaUrl && (
-          <div className="relative w-full aspect-[16/9] max-h-[54dvh] overflow-hidden bg-[#0A0F18]">
+          <div className="relative w-full aspect-[16/9] max-h-[54dvh] overflow-hidden bg-[#071426]">
             {isFlashVideo(visibleAd) ? (
               <video
                 src={displayMediaUrl}
@@ -281,7 +281,7 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
             )}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0A0F18] via-[#0A0F18]/50 to-transparent"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#101F33] via-[#101F33]/50 to-transparent"
             />
           </div>
         )}
@@ -290,7 +290,7 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
           type="button"
           onClick={handleDismiss}
           aria-label="Close flash advert"
-          className="absolute top-2.5 right-2.5 z-20 min-w-[34px] min-h-[34px] rounded-full bg-black/60 hover:bg-black/85 text-white/90 flex items-center justify-center cursor-pointer backdrop-blur-sm border border-white/15"
+          className="absolute top-2.5 right-2.5 z-20 min-w-[34px] min-h-[34px] rounded-full bg-[#071426]/80 hover:bg-[#172A42] text-white flex items-center justify-center cursor-pointer backdrop-blur-sm border border-[#30445F]"
         >
           <X className="w-4 h-4" />
         </button>
@@ -298,7 +298,7 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
         <div className="relative z-10 px-4 pb-4 pt-2 flex flex-col gap-2 shrink-0">
           <div
             className={`inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wide ${
-              isSupportAd ? 'text-emerald-400' : 'text-amber-400'
+              isSupportAd ? 'text-[#00B8FF]' : 'text-[#A3F500]'
             }`}
           >
             {isSupportAd ? (
@@ -312,7 +312,7 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
             {visibleAd.title}
           </h3>
           {visibleAd.message && (
-            <p className="text-xs text-slate-300 leading-relaxed line-clamp-2">
+            <p className="text-xs text-[#AAB6C8] leading-relaxed line-clamp-2">
               {visibleAd.message}
             </p>
           )}
@@ -321,7 +321,7 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
               <button
                 type="button"
                 onClick={handleCta}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer min-h-[36px] whitespace-nowrap shrink-0 bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs cursor-pointer min-h-[36px] whitespace-nowrap shrink-0 sb-btn-lime"
               >
                 <span>{visibleAd.ctaLabel || (isSupportAd ? 'Open Live Support' : 'Play Now')}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -331,23 +331,23 @@ export const FlashAdvertOverlay: React.FC<FlashAdvertOverlayProps> = ({
                 <button
                   type="button"
                   onClick={() => handleOpenSupport(isSupportAd ? 'help' : 'chat')}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-emerald-300 text-xs font-semibold cursor-pointer min-h-[36px] whitespace-nowrap shrink-0 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#14243A] hover:bg-[#172A42] border border-[#30445F] text-[#00B8FF] text-xs font-semibold cursor-pointer min-h-[36px] whitespace-nowrap shrink-0 transition-colors"
                 >
                   <Headset className="w-3.5 h-3.5" />
                   <span>{isSupportAd ? 'Help Centre' : 'Live Support'}</span>
                 </button>
               )}
             </div>
-            <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+            <span className="text-[11px] font-mono text-[#AAB6C8] tabular-nums">
               {Math.max(1, Math.ceil((progressPct / 100) * (FLASH_DURATION_MS / 1000)))}s
             </span>
           </div>
         </div>
 
         {/* Auto-dismiss countdown bar (pauses on hover) */}
-        <div className="h-1 w-full bg-white/10 shrink-0">
+        <div className="h-1 w-full bg-[#071426] shrink-0">
           <div
-            className="h-full transition-[width] duration-75 ease-linear bg-gradient-to-r from-emerald-400 to-amber-400"
+            className="h-full transition-[width] duration-75 ease-linear bg-gradient-to-r from-[#A3F500] to-[#00B8FF]"
             style={{ width: `${progressPct}%` }}
           />
         </div>

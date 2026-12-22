@@ -275,18 +275,18 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
   const stats = overview?.stats;
 
   return (
-    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-5">
+    <div className="rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-5 flex flex-col gap-5">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Bell className="w-4 h-4 text-emerald-500" />
+            <Bell className="w-4 h-4 text-[#A3F500]" />
             <span>Firebase Cloud Messaging (HTTP v1)</span>
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Project <span className="font-mono font-semibold">swaribet</span> · Sender ID{' '}
-            <span className="font-mono font-semibold">628983004230</span> · Domain{' '}
-            <span className="font-mono font-semibold">https://swaribet.shop</span>
+          <p className="text-xs text-slate-500 dark:text-[#AAB6C8] mt-0.5">
+            Project <span className="font-mono font-semibold text-white">swaribet</span> · Sender ID{' '}
+            <span className="font-mono font-semibold text-white">628983004230</span> · Domain{' '}
+            <span className="font-mono font-semibold text-[#00B8FF]">https://swaribet.shop</span>
             {overview && (
               <>
                 {' '}
@@ -300,7 +300,7 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
           type="button"
           disabled={loading}
           onClick={() => void loadOverview(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer min-h-[38px]"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] hover:border-[#00B8FF] text-slate-700 dark:text-white text-xs font-semibold cursor-pointer min-h-[38px] transition-colors"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
@@ -309,10 +309,10 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
 
       {resultBanner && (
         <div
-          className={`flex items-start gap-2 rounded-lg px-3.5 py-2.5 text-xs font-medium ${
+          className={`flex items-start gap-2 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
             resultBanner.ok
-              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'bg-amber-500/10 text-amber-800 dark:text-amber-300'
+              ? 'bg-[#22C55E]/10 border-[#22C55E]/30 text-[#22C55E]'
+              : 'bg-[#FFB020]/10 border-[#FFB020]/30 text-[#FFB020]'
           }`}
         >
           {resultBanner.ok ? (
@@ -326,39 +326,39 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
 
       {/* Metrics Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Registered Devices</div>
+        <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] p-3">
+          <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">Registered Devices</div>
           <div className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
             {stats?.totalDevices ?? 0}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Active Opted-In</div>
-          <div className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
+        <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] p-3">
+          <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">Active Opted-In</div>
+          <div className="text-lg font-extrabold text-[#22C55E] tabular-nums mt-0.5">
             {stats?.activeDevices ?? 0}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Opted-In Users</div>
+        <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] p-3">
+          <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">Opted-In Users</div>
           <div className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
             {stats?.optedInUsers ?? 0}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Delivered</div>
-          <div className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
+        <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] p-3">
+          <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">Delivered</div>
+          <div className="text-lg font-extrabold text-[#A3F500] tabular-nums mt-0.5">
             {stats?.totalSent ?? 0}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Delivery Errors</div>
-          <div className="text-lg font-extrabold text-rose-500 tabular-nums mt-0.5">
+        <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] p-3">
+          <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">Delivery Errors</div>
+          <div className="text-lg font-extrabold text-[#EF4444] tabular-nums mt-0.5">
             {stats?.totalFailures ?? 0}
           </div>
         </div>
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 p-3">
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">Expired Pruned</div>
-          <div className="text-lg font-extrabold text-slate-700 dark:text-slate-300 tabular-nums mt-0.5">
+        <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] p-3">
+          <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">Expired Pruned</div>
+          <div className="text-lg font-extrabold text-slate-700 dark:text-[#AAB6C8] tabular-nums mt-0.5">
             {stats?.prunedTokens ?? 0}
           </div>
         </div>
@@ -366,23 +366,23 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
 
       {/* VAPID Public Key & Global Category Toggles */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 flex flex-col gap-3">
+        <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50/70 dark:bg-[#14243A] p-4 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-              <KeyRound className="w-3.5 h-3.5 text-amber-500" />
+              <KeyRound className="w-3.5 h-3.5 text-[#FFB020]" />
               <span>Web Push VAPID Public Key</span>
             </h3>
             <span
-              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
+              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${
                 overview?.vapidConfigured
-                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                  : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                  ? 'bg-[#22C55E]/15 border-[#22C55E]/30 text-[#22C55E]'
+                  : 'bg-[#FFB020]/15 border-[#FFB020]/30 text-[#FFB020]'
               }`}
             >
               {overview?.vapidConfigured ? 'Configured' : 'Missing'}
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+          <p className="text-[11px] text-slate-500 dark:text-[#AAB6C8] leading-relaxed">
             In Firebase Console → Project <strong>swaribet</strong> → Project Settings → Cloud Messaging → Web Push certificates, copy the public Key pair and paste it below. Private keys remain strictly server-side in your server Secrets.
           </p>
           <div className="flex flex-wrap gap-2">
@@ -390,19 +390,19 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
               href="https://console.firebase.google.com/project/swaribet/settings/cloudmessaging"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-500 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] hover:border-[#A3F500] text-[11px] font-bold text-slate-700 dark:text-white transition-colors"
             >
               <span>Open Firebase Cloud Messaging</span>
-              <ExternalLink className="w-3 h-3 text-emerald-500" />
+              <ExternalLink className="w-3 h-3 text-[#00B8FF]" />
             </a>
             <a
               href="https://console.firebase.google.com/project/swaribet/settings/serviceaccounts/adminsdk"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-500 text-[11px] font-bold text-slate-700 dark:text-slate-200 transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] hover:border-[#A3F500] text-[11px] font-bold text-slate-700 dark:text-white transition-colors"
             >
               <span>Open Service Accounts</span>
-              <ExternalLink className="w-3 h-3 text-emerald-500" />
+              <ExternalLink className="w-3 h-3 text-[#00B8FF]" />
             </a>
           </div>
           <div className="flex flex-col sm:flex-row gap-2">
@@ -411,22 +411,22 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
               value={vapidDraft}
               onChange={(e) => setVapidDraft(e.target.value)}
               placeholder="Paste public VAPID key (e.g. B...)"
-              className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white"
+              className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
             />
             <button
               type="button"
               disabled={savingConfig}
               onClick={() => void handleSaveConfig(undefined, vapidDraft)}
-              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+              className="px-4 py-2 rounded-lg bg-[#A3F500] hover:bg-[#93DF00] disabled:opacity-60 text-[#071426] text-xs font-extrabold cursor-pointer whitespace-nowrap transition-colors"
             >
               {savingConfig ? 'Saving…' : 'Save Key'}
             </button>
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 flex flex-col gap-3">
+        <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50/70 dark:bg-[#14243A] p-4 flex flex-col gap-3">
           <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+            <ShieldCheck className="w-3.5 h-3.5 text-[#22C55E]" />
             <span>Notification Categories</span>
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -436,13 +436,13 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
               return (
                 <label
                   key={cat}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-xs cursor-pointer"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] px-3 py-2 text-xs cursor-pointer"
                 >
                   <div>
                     <div className="font-semibold text-slate-900 dark:text-white">
                       {CATEGORY_LABELS[cat]}
                     </div>
-                    <div className="text-[10px] text-slate-400">
+                    <div className="text-[10px] text-[#64748B]">
                       {optInCount} opted-in device(s)
                     </div>
                   </div>
@@ -451,7 +451,7 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
                     checked={enabled}
                     disabled={savingConfig}
                     onChange={() => void handleSaveConfig({ [cat]: !enabled })}
-                    className="w-4 h-4 accent-emerald-600"
+                    className="w-4 h-4 accent-[#A3F500]"
                   />
                 </label>
               );
@@ -463,11 +463,11 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
       {/* Send Notification Composer */}
       <form
         onSubmit={(e) => void handleSend(e)}
-        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 flex flex-col gap-4"
+        className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50/70 dark:bg-[#14243A] p-4 flex flex-col gap-4"
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-            <Send className="w-3.5 h-3.5 text-emerald-500" />
+            <Send className="w-3.5 h-3.5 text-[#A3F500]" />
             <span>Send FCM Push Notification</span>
           </h3>
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -482,10 +482,10 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
                 key={opt.id}
                 type="button"
                 onClick={() => setTargetType(opt.id)}
-                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer border ${
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer border transition-colors ${
                   targetType === opt.id
-                    ? 'bg-emerald-600 text-white border-emerald-600'
-                    : 'bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    ? 'bg-[#A3F500] text-[#071426] border-[#A3F500]'
+                    : 'bg-white dark:bg-[#071426] text-slate-600 dark:text-[#AAB6C8] border-slate-200 dark:border-[#30445F]'
                 }`}
               >
                 {opt.label}
@@ -496,11 +496,11 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <label className="flex flex-col gap-1">
-            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">Category</span>
+            <span className="text-[11px] font-bold text-slate-700 dark:text-[#AAB6C8]">Category</span>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value as PushCategory)}
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
             >
               {ALL_CATEGORIES.map((cat) => (
                 <option key={cat} value={cat}>
@@ -510,13 +510,13 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
             </select>
           </label>
           <label className="flex flex-col gap-1">
-            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+            <span className="text-[11px] font-bold text-slate-700 dark:text-[#AAB6C8]">
               Click Action Page
             </span>
             <select
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
             >
               <option value="/">Sportsbook Home (/)</option>
               <option value="/live">Live Matches (/live)</option>
@@ -527,7 +527,7 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
             </select>
           </label>
           <label className="flex flex-col gap-1">
-            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+            <span className="text-[11px] font-bold text-slate-700 dark:text-[#AAB6C8]">
               Event ID (optional idempotency key)
             </span>
             <input
@@ -535,38 +535,38 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
               value={eventId}
               onChange={(e) => setEventId(e.target.value)}
               placeholder="Auto-generated if blank"
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white"
+              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
             />
           </label>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <label className="flex flex-col gap-1">
-            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">Title</span>
+            <span className="text-[11px] font-bold text-slate-700 dark:text-[#AAB6C8]">Title</span>
             <input
               type="text"
               maxLength={90}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Weekend Mega Jackpot Update"
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
             />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">Message</span>
+            <span className="text-[11px] font-bold text-slate-700 dark:text-[#AAB6C8]">Message</span>
             <input
               type="text"
               maxLength={260}
               value={body}
               onChange={(e) => setBody(e.target.value)}
               placeholder="Short, clear notification text for opted-in users."
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white"
+              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
             />
           </label>
         </div>
 
         {targetType === 'selected' && (
-          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-3 max-h-48 overflow-y-auto">
+          <div className="rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] p-3 max-h-48 overflow-y-auto">
             {overview && overview.users.length > 0 ? (
               <div className="flex flex-col gap-1.5">
                 {overview.users.map((u) => (
@@ -579,23 +579,23 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
                         type="checkbox"
                         checked={selectedUids.includes(u.uid)}
                         onChange={() => toggleUserUid(u.uid)}
-                        className="w-4 h-4 accent-emerald-600"
+                        className="w-4 h-4 accent-[#A3F500]"
                       />
-                      <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                      <span className="font-semibold text-slate-800 dark:text-white truncate">
                         {u.displayName || u.email || u.uid}
                       </span>
-                      <span className="text-[10px] text-slate-400 font-mono truncate">
+                      <span className="text-[10px] text-[#64748B] font-mono truncate">
                         {u.platforms.join(', ')}
                       </span>
                     </div>
-                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold shrink-0">
+                    <span className="text-[10px] text-[#22C55E] font-bold shrink-0">
                       {u.activeDeviceCount} device(s)
                     </span>
                   </label>
                 ))}
               </div>
             ) : (
-              <div className="text-xs text-slate-400 py-3 text-center flex items-center justify-center gap-1.5">
+              <div className="text-xs text-[#64748B] py-3 text-center flex items-center justify-center gap-1.5">
                 <Users className="w-3.5 h-3.5" />
                 <span>No customers have registered an FCM push device yet.</span>
               </div>
@@ -604,13 +604,13 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
         )}
 
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+          <span className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">
             Strictly delivers only to users who opted in and kept the selected category enabled.
           </span>
           <button
             type="submit"
             disabled={sending}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer min-h-[40px]"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#A3F500] hover:bg-[#93DF00] disabled:opacity-60 text-[#071426] text-xs font-extrabold cursor-pointer min-h-[40px] transition-colors"
           >
             {sending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
             <span>{sending ? 'Sending via FCM…' : 'Send Push Notification'}</span>
@@ -620,12 +620,12 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
 
       {/* History & Delivery Errors */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col gap-2">
+        <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] p-4 flex flex-col gap-2">
           <h3 className="text-xs font-bold text-slate-900 dark:text-white">
             Notification History
           </h3>
           {overview && overview.history.length > 0 ? (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-72 overflow-y-auto">
+            <div className="divide-y divide-slate-100 dark:divide-[#30445F] max-h-72 overflow-y-auto">
               {overview.history.map((item) => (
                 <div key={item.eventId} className="py-2.5 text-xs flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-2">
@@ -635,19 +635,19 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
                     <span
                       className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${
                         item.status === 'sent'
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                          ? 'bg-[#22C55E]/15 text-[#22C55E]'
                           : item.status === 'partial' || item.status === 'skipped'
-                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                          : 'bg-rose-500/15 text-rose-500'
+                          ? 'bg-[#FFB020]/15 text-[#FFB020]'
+                          : 'bg-[#EF4444]/15 text-[#EF4444]'
                       }`}
                     >
                       {item.status}
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">
                     {item.body}
                   </div>
-                  <div className="text-[10px] text-slate-400 font-mono flex flex-wrap gap-x-2">
+                  <div className="text-[10px] text-[#64748B] font-mono tabular-nums flex flex-wrap gap-x-2">
                     <span>{CATEGORY_LABELS[item.category]}</span>
                     <span>target:{item.targetType}</span>
                     <span>sent:{item.sentCount}</span>
@@ -659,34 +659,34 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
               ))}
             </div>
           ) : (
-            <div className="text-xs text-slate-400 py-6 text-center">
+            <div className="text-xs text-[#64748B] py-6 text-center">
               No FCM notifications sent yet.
             </div>
           )}
         </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col gap-2">
+        <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] p-4 flex flex-col gap-2">
           <h3 className="text-xs font-bold text-slate-900 dark:text-white">
             Delivery Errors &amp; Token Cleanup
           </h3>
           {overview && overview.errors.length > 0 ? (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-72 overflow-y-auto">
+            <div className="divide-y divide-slate-100 dark:divide-[#30445F] max-h-72 overflow-y-auto">
               {overview.errors.map((err) => (
                 <div key={err.id} className="py-2 text-xs flex flex-col gap-0.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-bold text-rose-500 text-[11px]">
+                    <span className="font-mono font-bold text-[#EF4444] text-[11px]">
                       {err.code}
                     </span>
                     {err.pruned && (
-                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                      <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-200 dark:bg-[#071426] text-slate-600 dark:text-[#AAB6C8]">
                         Token Removed
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                  <div className="text-[11px] text-slate-600 dark:text-[#AAB6C8]">
                     {err.message}
                   </div>
-                  <div className="text-[10px] text-slate-400 font-mono">
+                  <div className="text-[10px] text-[#64748B] font-mono tabular-nums">
                     {err.tokenSuffix ? `token:${err.tokenSuffix} · ` : ''}
                     {new Date(err.createdAtIso).toLocaleString()}
                   </div>
@@ -694,7 +694,7 @@ export const AdminPushDashboard: React.FC<AdminPushDashboardProps> = ({ onStatus
               ))}
             </div>
           ) : (
-            <div className="text-xs text-slate-400 py-6 text-center">
+            <div className="text-xs text-[#64748B] py-6 text-center">
               No FCM delivery errors recorded.
             </div>
           )}

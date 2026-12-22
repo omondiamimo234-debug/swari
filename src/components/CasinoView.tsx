@@ -143,8 +143,8 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Clean Full-Bleed 3D Widescreen Slideshow (Betika Casino Lobby Style) */}
-      <section className="relative overflow-hidden rounded-2xl bg-[#070B12] border border-slate-800/80 aspect-[16/7] min-h-[210px] max-h-[340px] flex items-end p-4 sm:p-6">
+      {/* Clean Full-Bleed 3D Widescreen Slideshow */}
+      <section className="relative overflow-hidden rounded-2xl bg-[#071426] border border-[#30445F] aspect-[16/7] min-h-[210px] max-h-[340px] flex items-end p-4 sm:p-6">
         {heroBgUrl ? (
           <>
             {isBgVideo ? (
@@ -182,11 +182,11 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
         ) : null}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#06090F]/82 via-[#06090F]/35 to-transparent pointer-events-none"
+          className="absolute inset-0 bg-gradient-to-r from-[#071426]/88 via-[#071426]/45 to-transparent pointer-events-none"
         />
         <div
           aria-hidden="true"
-          className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#06090F]/80 to-transparent pointer-events-none"
+          className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#071426]/85 to-transparent pointer-events-none"
         />
 
         {casinoHeroSlides.length > 1 && (
@@ -197,7 +197,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               onClick={() =>
                 setHeroSlideIdx((i) => (i - 1 + casinoHeroSlides.length) % casinoHeroSlides.length)
               }
-              className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer border border-white/15"
+              className="w-8 h-8 rounded-full bg-[#071426]/70 hover:bg-[#14243A] text-white flex items-center justify-center cursor-pointer border border-[#30445F]"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -205,7 +205,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               type="button"
               aria-label="Next featured game"
               onClick={() => setHeroSlideIdx((i) => (i + 1) % casinoHeroSlides.length)}
-              className="w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer border border-white/15"
+              className="w-8 h-8 rounded-full bg-[#071426]/70 hover:bg-[#14243A] text-white flex items-center justify-center cursor-pointer border border-[#30445F]"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -214,14 +214,14 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
 
         <div className="relative z-10 w-full flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
           <div className="max-w-2xl">
-            <div className="flex items-center gap-2 text-amber-300 text-xs font-bold tracking-wide drop-shadow-sm">
+            <div className="flex items-center gap-2 text-[#FFB020] text-xs font-bold tracking-wide drop-shadow-sm">
               <Sparkles className="w-4 h-4" />
               <span>{activeCasinoSlide ? activeCasinoSlide.kicker : 'SwariBet Native Casino'}</span>
             </div>
             <h1 className="text-2xl sm:text-4xl font-black text-white mt-1.5 tracking-tight drop-shadow [text-wrap:balance]">
               {activeCasinoSlide ? activeCasinoSlide.title : 'Aviator, Slots, Mines, Roulette & Live Tables.'}
             </h1>
-            <p className="text-xs sm:text-sm text-slate-200 mt-1.5 drop-shadow-sm max-w-xl">
+            <p className="text-xs sm:text-sm text-[#AAB6C8] mt-1.5 drop-shadow-sm max-w-xl">
               {activeCasinoSlide
                 ? activeCasinoSlide.subtitle
                 : `All ${CASINO_GAMES.length} casino games run natively inside SwariBet and settle directly in Kenyan Shillings (KSh).`}
@@ -235,7 +235,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                     aria-label={`Show ${sl.title}`}
                     onClick={() => setHeroSlideIdx(idx)}
                     className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                      idx === heroSlideIdx ? 'w-7 bg-amber-400' : 'w-2 bg-white/35 hover:bg-white/60'
+                      idx === heroSlideIdx ? 'w-7 bg-[#A3F500]' : 'w-2 bg-white/35 hover:bg-white/60'
                     }`}
                   />
                 ))}
@@ -252,20 +252,20 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                   const found = CASINO_GAMES.find((g) => g.id === activeCasinoSlide.gameId);
                   if (found) launchGame(found);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 px-4 py-3 text-xs font-black cursor-pointer shadow-lg whitespace-nowrap shrink-0"
+                className="sb-btn-amber inline-flex items-center gap-1.5 rounded-xl px-4 py-3 text-xs font-black cursor-pointer shadow-lg whitespace-nowrap shrink-0"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span>{activeCasinoSlide.ctaLabel}</span>
               </a>
             )}
             {isLoggedIn && (
-              <div className="rounded-xl bg-black/65 border border-white/15 px-3.5 py-2 shadow-lg">
-                <div className="text-[10px] uppercase tracking-wider text-slate-300">
+              <div className="rounded-xl bg-[#071426]/80 border border-[#30445F] px-3.5 py-2 shadow-lg">
+                <div className="text-[10px] uppercase tracking-wider text-[#AAB6C8]">
                   Real KES Wallet
                 </div>
                 <div
                   className={`font-mono text-sm sm:text-base font-black tabular-nums ${
-                    balance <= 0 ? 'text-rose-400' : 'text-emerald-400'
+                    balance <= 0 ? 'text-[#EF4444]' : 'text-[#A3F500]'
                   }`}
                 >
                   KSh {balance.toLocaleString('en-KE', { minimumFractionDigits: 2 })}
@@ -276,7 +276,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               <button
                 type="button"
                 onClick={isLoggedIn ? onOpenWallet : onLogin}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-4 py-3 text-xs font-black cursor-pointer shadow-lg whitespace-nowrap shrink-0"
+                className="sb-btn-lime inline-flex items-center gap-2 rounded-xl px-4 py-3 text-xs font-black cursor-pointer shadow-lg whitespace-nowrap shrink-0"
               >
                 <Wallet className="w-4 h-4" />
                 {isLoggedIn ? 'Deposit M-Pesa' : 'Sign In to Play'}
@@ -286,7 +286,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
         </div>
       </section>
 
-      {/* Flagship Studio Spotlight (6 Distinct Redesigned Games) */}
+      {/* Flagship Studio Spotlight */}
       <section aria-label="Featured casino games" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         {['aviator', 'jetx', 'spaceman', 'sweet-bonanza', 'gates-olympus', 'swari-roulette']
           .map((id) => CASINO_GAMES.find((g) => g.id === id))
@@ -296,7 +296,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               key={fg.id}
               type="button"
               onClick={() => launchGame(fg)}
-              className="group relative aspect-[16/9] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 hover:border-amber-500/70 transition-colors cursor-pointer text-left bg-[#0B111B]"
+              className="group relative aspect-[16/9] rounded-xl overflow-hidden border border-slate-200 dark:border-[#30445F] hover:border-[#A3F500]/75 transition-colors cursor-pointer text-left bg-[#071426]"
             >
               <img
                 src={(casinoGameImages?.[fg.id] || '').trim() || fg.imageUrl}
@@ -312,23 +312,23 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               />
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-transparent"
+                className="absolute inset-0 bg-gradient-to-t from-[#071426]/95 via-[#071426]/30 to-transparent"
               />
               <div className="absolute inset-x-2.5 bottom-2 flex items-end justify-between gap-1">
                 <div className="min-w-0">
-                  <div className="text-[10px] text-slate-300 truncate">{fg.provider}</div>
+                  <div className="text-[10px] text-[#AAB6C8] truncate">{fg.provider}</div>
                   <div className="text-xs font-extrabold text-white truncate leading-tight">
                     {fg.title}
                   </div>
                 </div>
-                <Play className="w-3.5 h-3.5 text-amber-400 fill-current shrink-0 mb-0.5" />
+                <Play className="w-3.5 h-3.5 text-[#A3F500] fill-current shrink-0 mb-0.5" />
               </div>
             </button>
           ))}
       </section>
 
       {/* Filters & Search */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3 sm:p-4 flex flex-col gap-3">
+      <div className="sb-card rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-3 sm:p-4 flex flex-col gap-3">
         <div className="flex flex-wrap gap-1.5">
           {CATEGORIES.map((item) => (
             <button
@@ -337,8 +337,8 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               onClick={() => setCategory(item.id)}
               className={`px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 category === item.id
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  ? 'bg-[#A3F500] text-[#071426] font-extrabold shadow-sm shadow-[#A3F500]/25'
+                  : 'bg-slate-100 dark:bg-[#071426] border border-transparent dark:border-[#30445F] text-slate-600 dark:text-[#AAB6C8] hover:bg-slate-200 dark:hover:bg-[#172A42] dark:hover:text-white'
               }`}
             >
               {item.label}
@@ -348,19 +348,19 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-[1fr_220px] gap-2.5">
           <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#64748B]" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search Aviator, Sweet Bonanza, Mines, Roulette, Blackjack..."
-              className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 pl-9 pr-3 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+              className="sb-input w-full rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] pl-9 pr-3 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-[#64748B] focus:outline-none focus:border-[#A3F500]"
             />
           </div>
           <select
             value={provider}
             onChange={(e) => setProvider(e.target.value)}
             aria-label="Filter by studio"
-            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2.5 text-sm text-slate-900 dark:text-white"
+            className="sb-input rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] px-3 py-2.5 text-sm text-slate-900 dark:text-white"
           >
             {CASINO_PROVIDERS.map((p) => (
               <option key={p} value={p}>
@@ -370,9 +370,9 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
           </select>
         </div>
 
-        <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+        <div className="flex items-center justify-between text-xs text-slate-500 dark:text-[#AAB6C8]">
           <span>{filteredGames.length} playable games · Stakes from KSh 10</span>
-          <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-semibold">
+          <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-[#22C55E] font-semibold">
             <ShieldCheck className="w-3.5 h-3.5" /> Real KES M-Pesa Settlement
           </span>
         </div>
@@ -380,8 +380,8 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
 
       {/* Game Grid */}
       {filteredGames.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-12 text-center text-sm text-slate-500 dark:text-slate-400 flex flex-col items-center gap-3">
-          <Gamepad2 className="w-8 h-8 text-slate-400" />
+        <div className="sb-card rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-12 text-center text-sm text-slate-500 dark:text-[#AAB6C8] flex flex-col items-center gap-3">
+          <Gamepad2 className="w-8 h-8 text-[#64748B]" />
           <span>No games match your search or studio filter.</span>
           <button
             type="button"
@@ -390,7 +390,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               setProvider('All Studios');
               setQuery('');
             }}
-            className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+            className="sb-btn-lime px-4 py-2 rounded-lg text-xs font-extrabold cursor-pointer"
           >
             Reset filters
           </button>
@@ -401,21 +401,21 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
             <article
               key={game.id}
               onClick={() => launchGame(game)}
-              className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] hover:border-emerald-500/60 transition-colors group cursor-pointer flex flex-col"
+              className="sb-card overflow-hidden rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] hover:border-[#A3F500]/70 transition-colors group cursor-pointer flex flex-col"
             >
-              <div className="relative aspect-[4/3] bg-slate-950 overflow-hidden">
+              <div className="relative aspect-[4/3] bg-[#071426] overflow-hidden">
                 <CasinoGameArtwork game={game} customImageUrl={casinoGameImages?.[game.id]} />
               </div>
 
               <div className="p-3 flex flex-col flex-1 justify-between gap-2.5">
                 <div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8] truncate">
                     {CATEGORY_LABEL[game.category]} · {game.provider} · RTP {game.rtp}
                   </div>
                   <h3 className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white leading-snug truncate">
                     {game.title}
                   </h3>
-                  <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-[#64748B]">
                     Min KSh {game.minBet} · Max {game.maxMultiplier}
                   </div>
                 </div>
@@ -426,7 +426,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                     e.stopPropagation();
                     launchGame(game);
                   }}
-                  className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white py-2 text-xs font-bold inline-flex justify-center items-center gap-1.5 cursor-pointer"
+                  className="sb-btn-lime w-full rounded-lg py-2 text-xs font-extrabold inline-flex justify-center items-center gap-1.5 cursor-pointer"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" /> Play KES
                 </button>

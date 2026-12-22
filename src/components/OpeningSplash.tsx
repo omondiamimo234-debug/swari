@@ -65,22 +65,22 @@ export const OpeningSplash: React.FC<OpeningSplashProps> = ({
   const isGold = animationStyle === 'gold';
 
   const glowClass = isEmerald
-    ? 'from-emerald-500/25 via-teal-500/10 to-transparent'
+    ? 'from-[#A3F500]/25 via-[#00B8FF]/12 to-transparent'
     : isGold
-    ? 'from-amber-400/30 via-yellow-500/10 to-transparent'
-    : 'from-amber-500/25 via-emerald-500/15 to-transparent';
+    ? 'from-[#FFB020]/30 via-[#A3F500]/12 to-transparent'
+    : 'from-[#A3F500]/25 via-[#00B8FF]/15 to-transparent';
 
   const ringBorder = isEmerald
-    ? 'border-emerald-400/70'
+    ? 'border-[#A3F500]/75'
     : isGold
-    ? 'border-amber-400/80'
-    : 'border-amber-500/70';
+    ? 'border-[#FFB020]/80'
+    : 'border-[#A3F500]/70';
 
   const barGradient = isEmerald
-    ? 'from-emerald-400 via-teal-300 to-emerald-500'
+    ? 'from-[#A3F500] via-[#00B8FF] to-[#22C55E]'
     : isGold
-    ? 'from-amber-300 via-yellow-400 to-amber-500'
-    : 'from-emerald-400 via-amber-400 to-amber-500';
+    ? 'from-[#FFB020] via-[#A3F500] to-[#FFB020]'
+    : 'from-[#A3F500] via-[#00B8FF] to-[#A3F500]';
 
   const cleanName = siteName.trim() || 'SwariBet';
   const isDefaultBrand = cleanName.toLowerCase() === 'swaribet';
@@ -90,7 +90,7 @@ export const OpeningSplash: React.FC<OpeningSplashProps> = ({
       role="status"
       aria-label={`${cleanName} launching`}
       onClick={onFinish}
-      className={`fixed inset-0 z-[100] bg-[#080D16] flex flex-col items-center justify-center p-6 select-none cursor-pointer transition-opacity duration-300 ${
+      className={`fixed inset-0 z-[100] bg-[#071426] flex flex-col items-center justify-center p-6 select-none cursor-pointer transition-opacity duration-300 ${
         fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
@@ -108,14 +108,14 @@ export const OpeningSplash: React.FC<OpeningSplashProps> = ({
         />
         <span
           aria-hidden="true"
-          className="animate-splash-orbit absolute inset-1 rounded-full border-2 border-dashed border-amber-400/50"
+          className="animate-splash-orbit absolute inset-1 rounded-full border-2 border-dashed border-[#00B8FF]/50"
         />
 
         <div
           className={`animate-splash-crest relative w-24 h-24 flex items-center justify-center overflow-hidden ${
             customMedia || crestLogo
               ? 'bg-transparent border-0 shadow-none'
-              : 'rounded-2xl bg-[#111927] border border-white/15 shadow-2xl shadow-amber-500/20'
+              : 'rounded-2xl bg-[#101F33] border border-[#30445F] shadow-2xl shadow-[#A3F500]/15'
           }`}
         >
           {customMedia ? (
@@ -141,8 +141,8 @@ export const OpeningSplash: React.FC<OpeningSplashProps> = ({
             >
               <defs>
                 <linearGradient id="swariShieldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#F59E0B" />
-                  <stop offset="100%" stopColor="#10B981" />
+                  <stop offset="0%" stopColor="#A3F500" />
+                  <stop offset="100%" stopColor="#00B8FF" />
                 </linearGradient>
               </defs>
               <path
@@ -155,7 +155,7 @@ export const OpeningSplash: React.FC<OpeningSplashProps> = ({
               />
               <path
                 d="M24 38L30 22L35 30L41 20L37 40H24Z"
-                fill="#F59E0B"
+                fill="#A3F500"
               />
             </svg>
           )}
@@ -167,19 +167,19 @@ export const OpeningSplash: React.FC<OpeningSplashProps> = ({
         <div className="text-3xl sm:text-4xl font-black font-display tracking-tight text-white">
           {isDefaultBrand ? (
             <>
-              Swari<span className="text-amber-400">Bet</span>
+              Swari<span className="text-[#A3F500]">Bet</span>
             </>
           ) : (
             cleanName
           )}
         </div>
-        <div className="mt-1.5 text-[10px] font-mono uppercase tracking-[0.26em] text-slate-400">
+        <div className="mt-1.5 text-[10px] font-mono uppercase tracking-[0.26em] text-[#AAB6C8]">
           SPORTS · LIVE · JACKPOTS · AVIATOR
         </div>
       </div>
 
       {/* Kinetic Loading Bar */}
-      <div className="mt-6 w-44 h-1 rounded-full bg-white/10 overflow-hidden">
+      <div className="mt-6 w-44 h-1 rounded-full bg-[#172A42] overflow-hidden">
         <div
           className={`h-full w-full rounded-full bg-gradient-to-r ${barGradient} animate-splash-bar`}
         />

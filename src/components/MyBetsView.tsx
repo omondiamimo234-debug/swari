@@ -201,7 +201,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
   return (
     <div className="flex flex-col gap-5">
       {/* Top Header + Mode Switcher (Tickets Follow-Up | Livescores & Records) */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-4 sm:p-5 flex flex-col gap-4">
+      <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-4 sm:p-5 flex flex-col gap-4 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
@@ -209,21 +209,21 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                 ? 'My Bets & Ticket Follow-Up'
                 : 'Livescores & Match Records'}
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-500 dark:text-[#AAB6C8]">
               {viewMode === 'tickets'
                 ? 'Live leg progress, match start & end times, and real-time results'
                 : 'Real-time in-play scoreboards, finished results, league standings, and bet records'}
             </p>
           </div>
 
-          <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 self-start sm:self-auto">
+          <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-[#14243A] border border-slate-200 dark:border-[#30445F] self-start sm:self-auto">
             <button
               type="button"
               onClick={() => setViewMode('tickets')}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
                 viewMode === 'tickets'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-[#A3F500] text-[#071426] shadow-sm'
+                  : 'text-slate-600 dark:text-[#AAB6C8] hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <Receipt className="w-3.5 h-3.5" />
@@ -234,14 +234,14 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
               onClick={() => setViewMode('livescores')}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
                 viewMode === 'livescores'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-[#A3F500] text-[#071426] shadow-sm'
+                  : 'text-slate-600 dark:text-[#AAB6C8] hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <Tv className="w-3.5 h-3.5" />
               <span>Livescores &amp; Records</span>
               {liveMatches.length > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white font-mono text-[10px] leading-none">
+                <span className="px-1.5 py-0.5 rounded-full bg-[#EF4444] text-white font-mono text-[10px] leading-none">
                   {liveMatches.length}
                 </span>
               )}
@@ -253,13 +253,13 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
           <>
             <div className="flex items-center gap-2 w-full">
               <div className="relative flex-1">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-slate-400 dark:text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="search"
                   value={ticketQuery}
                   onChange={(e) => setTicketQuery(e.target.value)}
                   placeholder="Search ticket code or team..."
-                  className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 min-h-[38px]"
+                  className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#A3F500] min-h-[38px]"
                 />
               </div>
               {onRefreshResults && (
@@ -267,7 +267,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                   type="button"
                   disabled={evaluatingBets}
                   onClick={onRefreshResults}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:border-emerald-500 cursor-pointer disabled:opacity-60 min-h-[38px] whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] text-xs font-semibold text-[#00B8FF] hover:border-[#00B8FF] cursor-pointer disabled:opacity-60 min-h-[38px] whitespace-nowrap"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${evaluatingBets ? 'animate-spin' : ''}`} />
                   <span className="hidden sm:inline">
@@ -277,7 +277,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100 dark:border-[#30445F]/70">
               {[
                 { id: 'placed', label: `Placed (${placedBets.filter((b) => b.status === 'open').length})` },
                 {
@@ -290,12 +290,12 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setFilter(tab.id as typeof filter)}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[36px] ${
+                  className={`px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors min-h-[36px] ${
                     filter === tab.id
                       ? tab.id === 'lost'
-                        ? 'bg-rose-600 text-white'
-                        : 'bg-emerald-600 text-white'
-                      : 'bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300'
+                        ? 'bg-[#EF4444] text-white'
+                        : 'bg-[#A3F500] text-[#071426]'
+                      : 'bg-slate-100 dark:bg-[#14243A] text-slate-700 dark:text-[#AAB6C8] hover:text-white'
                   }`}
                 >
                   {tab.label}
@@ -307,20 +307,20 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
           <>
             <div className="flex items-center gap-2 w-full">
               <div className="relative flex-1">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-slate-400 dark:text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="search"
                   value={scoreQuery}
                   onChange={(e) => setScoreQuery(e.target.value)}
                   placeholder="Search team, country, or competition..."
-                  className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 min-h-[38px]"
+                  className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#A3F500] min-h-[38px]"
                 />
               </div>
               {onRefreshFeed && (
                 <button
                   type="button"
                   onClick={onRefreshFeed}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:border-emerald-500 cursor-pointer min-h-[38px] whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] text-xs font-semibold text-[#00B8FF] hover:border-[#00B8FF] cursor-pointer min-h-[38px] whitespace-nowrap"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Refresh Scores</span>
@@ -328,7 +328,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100 dark:border-[#30445F]/70">
               {[
                 { id: 'live', label: `Live Scores (${matches.filter((m) => m.isLive).length})` },
                 { id: 'results', label: `Recent Results (${footballHub?.recentResults?.length || 0})` },
@@ -339,10 +339,10 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setRecordsTab(tab.id as typeof recordsTab)}
-                  className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors min-h-[36px] ${
+                  className={`px-3 py-2 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors min-h-[36px] ${
                     recordsTab === tab.id
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300'
+                      ? 'bg-[#A3F500] text-[#071426]'
+                      : 'bg-slate-100 dark:bg-[#14243A] text-slate-700 dark:text-[#AAB6C8] hover:text-white'
                   }`}
                 >
                   {tab.label}
@@ -371,10 +371,10 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                     key={sp.id}
                     type="button"
                     onClick={() => setLiveSportFilter(sp.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer border ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer border transition-colors ${
                       liveSportFilter === sp.id
-                        ? 'bg-amber-500 border-amber-400 text-slate-950 font-bold'
-                        : 'bg-white dark:bg-[#121A27] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                        ? 'bg-[#A3F500] border-[#A3F500] text-[#071426] font-bold'
+                        : 'bg-white dark:bg-[#101F33] border-slate-200 dark:border-[#30445F] text-slate-600 dark:text-[#AAB6C8] hover:border-[#A3F500]/50'
                     }`}
                   >
                     {sp.label}
@@ -383,15 +383,15 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
               </div>
 
               {liveMatches.length === 0 ? (
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] py-14 px-6 text-center flex flex-col items-center gap-2.5">
-                  <Activity className="w-8 h-8 text-slate-400" />
-                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] py-14 px-6 text-center flex flex-col items-center gap-2.5">
+                  <Activity className="w-8 h-8 text-[#64748B]" />
+                  <p className="text-sm font-semibold text-slate-800 dark:text-white">
                     No live matches matching your filter right now
                   </p>
                   <button
                     type="button"
                     onClick={() => setRecordsTab('results')}
-                    className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+                    className="sb-btn-lime px-4 py-2 rounded-lg text-xs cursor-pointer"
                   >
                     View Recent Final Scores
                   </button>
@@ -402,9 +402,9 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                     <div
                       key={m.id}
                       onClick={() => onOpenMatch?.(m)}
-                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] hover:border-emerald-500/60 p-4 flex flex-col gap-3 cursor-pointer transition-colors"
+                      className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] hover:border-[#A3F500]/60 p-4 flex flex-col gap-3 cursor-pointer transition-colors"
                     >
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-[#AAB6C8]">
                         <div className="flex items-center gap-1.5 min-w-0">
                           {m.leagueLogo && (
                             <img
@@ -418,8 +418,8 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                             {m.country} · {m.league}
                           </span>
                         </div>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 text-rose-500 font-mono font-bold shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#EF4444]/15 text-[#EF4444] font-mono font-bold shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444] animate-pulse" />
                           {m.liveMinute || 'LIVE'}
                         </span>
                       </div>
@@ -440,7 +440,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex flex-col items-center justify-center px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono text-base font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                        <div className="flex flex-col items-center justify-center px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-[#14243A] border border-slate-200 dark:border-[#30445F] font-mono text-base font-black text-emerald-600 dark:text-[#A3F500] tabular-nums">
                           <span>{m.homeScore ?? 0}</span>
                           <span>{m.awayScore ?? 0}</span>
                         </div>
@@ -453,41 +453,41 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
           )}
 
           {recordsTab === 'results' && (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+            <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-[#30445F] bg-slate-50/70 dark:bg-[#14243A] flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800 dark:text-white">
                   Finished Football Match Results
                 </span>
-                <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                <span className="text-[11px] font-mono text-[#64748B] dark:text-[#AAB6C8] tabular-nums">
                   {recentResults.length} fixtures
                 </span>
               </div>
               {recentResults.length === 0 ? (
-                <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                <div className="p-10 text-center text-xs text-slate-500 dark:text-[#AAB6C8]">
                   No finished match results match your filter.
                 </div>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                <div className="divide-y divide-slate-100 dark:divide-[#30445F]/70">
                   {recentResults.slice(0, 60).map((r) => (
                     <div
                       key={r.id}
-                      className="px-4 py-3 flex items-center justify-between gap-3 text-xs hover:bg-slate-50 dark:hover:bg-slate-900/40"
+                      className="px-4 py-3 flex items-center justify-between gap-3 text-xs hover:bg-slate-50 dark:hover:bg-[#172A42]/60"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="text-[10px] text-slate-400 truncate">
+                        <div className="text-[10px] text-[#64748B] dark:text-[#AAB6C8] truncate">
                           {r.country} · {r.league} · {r.startTimeLabel}
                         </div>
                         <div className="mt-1 flex items-center gap-2 font-semibold text-slate-900 dark:text-white truncate">
                           <span className="truncate">{r.homeTeam}</span>
-                          <span className="text-slate-400">vs</span>
+                          <span className="text-[#64748B]">vs</span>
                           <span className="truncate">{r.awayTeam}</span>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 font-mono font-extrabold text-slate-900 dark:text-white tabular-nums">
+                        <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-[#14243A] border border-slate-200 dark:border-[#30445F] font-mono font-extrabold text-slate-900 dark:text-white tabular-nums">
                           {r.homeScore} - {r.awayScore}
                         </span>
-                        <span className="text-[10px] font-mono uppercase text-emerald-600 dark:text-emerald-400 font-bold">
+                        <span className="text-[10px] font-mono uppercase text-[#22C55E] font-bold">
                           {r.statusText || 'FT'}
                         </span>
                       </div>
@@ -500,10 +500,10 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
 
           {recordsTab === 'standings' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-4 flex flex-col gap-3">
+              <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-4 flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <div className="flex items-center gap-2">
-                    <Trophy className="w-4 h-4 text-amber-500" />
+                    <Trophy className="w-4 h-4 text-[#FFB020]" />
                     <span className="text-sm font-bold text-slate-900 dark:text-white">
                       League Standings
                     </span>
@@ -511,7 +511,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                   <select
                     value={selectedStandingsPath}
                     onChange={(e) => setSelectedStandingsPath(e.target.value)}
-                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#A3F500]"
                   >
                     {standingsCompetitions.map((comp) => (
                       <option key={comp.path} value={comp.path}>
@@ -522,16 +522,16 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                 </div>
 
                 {standingsLoading ? (
-                  <div className="py-10 text-center text-xs text-slate-400">Loading league table...</div>
+                  <div className="py-10 text-center text-xs text-[#AAB6C8]">Loading league table...</div>
                 ) : !standingsData || standingsData.standings.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-slate-400">
+                  <div className="py-10 text-center text-xs text-[#AAB6C8]">
                     Select a competition above to inspect its live standings table.
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                        <tr className="border-b border-slate-200 dark:border-[#30445F] text-slate-500 dark:text-[#AAB6C8]">
                           <th className="py-2 text-left font-semibold">#</th>
                           <th className="py-2 text-left font-semibold">Team</th>
                           <th className="py-2 text-right font-semibold">P</th>
@@ -542,10 +542,10 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                           <th className="py-2 text-right font-semibold">Pts</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                      <tbody className="divide-y divide-slate-100 dark:divide-[#30445F]/60">
                         {standingsData.standings.map((row) => (
                           <tr key={`${row.position}-${row.team}`}>
-                            <td className="py-2 pr-2 font-mono text-slate-400 tabular-nums">
+                            <td className="py-2 pr-2 font-mono text-[#64748B] tabular-nums">
                               {row.position}
                             </td>
                             <td className="py-2 pr-2 font-semibold text-slate-900 dark:text-white flex items-center gap-2">
@@ -559,22 +559,22 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                               )}
                               <span className="truncate">{row.team}</span>
                             </td>
-                            <td className="py-2 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                            <td className="py-2 text-right font-mono tabular-nums text-slate-600 dark:text-[#AAB6C8]">
                               {row.played}
                             </td>
-                            <td className="py-2 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                            <td className="py-2 text-right font-mono tabular-nums text-[#22C55E]">
                               {row.won}
                             </td>
-                            <td className="py-2 text-right font-mono tabular-nums text-slate-500">
+                            <td className="py-2 text-right font-mono tabular-nums text-[#64748B]">
                               {row.drawn}
                             </td>
-                            <td className="py-2 text-right font-mono tabular-nums text-rose-500">
+                            <td className="py-2 text-right font-mono tabular-nums text-[#EF4444]">
                               {row.lost}
                             </td>
-                            <td className="py-2 text-right font-mono tabular-nums text-slate-500">
+                            <td className="py-2 text-right font-mono tabular-nums text-[#AAB6C8]">
                               {row.gd}
                             </td>
-                            <td className="py-2 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+                            <td className="py-2 text-right font-mono font-bold tabular-nums text-slate-900 dark:text-[#A3F500]">
                               {row.points}
                             </td>
                           </tr>
@@ -585,20 +585,20 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                 )}
               </div>
 
-              <div className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-4 flex flex-col gap-3">
+              <div className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-4 flex flex-col gap-3">
                 <div className="flex items-center gap-2">
-                  <Award className="w-4 h-4 text-emerald-500" />
+                  <Award className="w-4 h-4 text-[#A3F500]" />
                   <span className="text-sm font-bold text-slate-900 dark:text-white">Top Scorers</span>
                 </div>
                 {(standingsData?.topScorers?.length
                   ? standingsData.topScorers
                   : footballHub?.topScorers || []
                 ).length === 0 ? (
-                  <div className="py-8 text-center text-xs text-slate-400">
+                  <div className="py-8 text-center text-xs text-[#AAB6C8]">
                     No top scorers list published yet.
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  <div className="divide-y divide-slate-100 dark:divide-[#30445F]/60">
                     {(standingsData?.topScorers?.length
                       ? standingsData.topScorers
                       : footballHub?.topScorers || []
@@ -610,7 +610,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                           className="py-2.5 flex items-center justify-between gap-2 text-xs"
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="w-5 text-center font-mono text-slate-400 tabular-nums shrink-0">
+                            <span className="w-5 text-center font-mono text-[#64748B] tabular-nums shrink-0">
                               {sc.rank}
                             </span>
                             <div className="min-w-0">
@@ -618,11 +618,11 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                                 {sc.name}
                               </div>
                               {sc.team && (
-                                <div className="text-[10px] text-slate-400 truncate">{sc.team}</div>
+                                <div className="text-[10px] text-[#64748B] truncate">{sc.team}</div>
                               )}
                             </div>
                           </div>
-                          <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-mono font-bold tabular-nums shrink-0">
+                          <span className="px-2 py-0.5 rounded bg-[#A3F500]/15 text-[#A3F500] font-mono font-bold tabular-nums shrink-0">
                             {sc.goals} G
                           </span>
                         </div>
@@ -636,47 +636,47 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
           {recordsTab === 'account' && (
             <div className="flex flex-col gap-4">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3.5">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Total Bets</div>
+                <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-3.5">
+                  <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">Total Bets</div>
                   <div className="font-mono text-lg font-extrabold text-slate-900 dark:text-white mt-0.5 tabular-nums">
                     {accountSummary.totalBets}
                   </div>
                 </div>
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3.5">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Won / Cashed</div>
-                  <div className="font-mono text-lg font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
+                <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-3.5">
+                  <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">Won / Cashed</div>
+                  <div className="font-mono text-lg font-extrabold text-[#22C55E] mt-0.5 tabular-nums">
                     {accountSummary.won} / {accountSummary.cashedOut}
                   </div>
                 </div>
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3.5">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Total Staked</div>
+                <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-3.5">
+                  <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">Total Staked</div>
                   <div className="font-mono text-lg font-extrabold text-slate-900 dark:text-white mt-0.5 tabular-nums">
-                    KES {accountSummary.totalStaked.toLocaleString()}
+                    KES {(Number(accountSummary.totalStaked) || 0).toLocaleString()}
                   </div>
                 </div>
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3.5">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Total Returned</div>
-                  <div className="font-mono text-lg font-extrabold text-amber-500 mt-0.5 tabular-nums">
-                    KES {accountSummary.totalReturned.toLocaleString()}
+                <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-3.5">
+                  <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">Total Returned</div>
+                  <div className="font-mono text-lg font-extrabold text-[#FFB020] mt-0.5 tabular-nums">
+                    KES {(Number(accountSummary.totalReturned) || 0).toLocaleString()}
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] overflow-hidden">
-                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+              <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 dark:border-[#30445F] bg-slate-50/70 dark:bg-[#14243A] flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800 dark:text-white">
                     Wallet &amp; Transaction Records
                   </span>
-                  <span className="text-[11px] font-mono text-slate-400">
+                  <span className="text-[11px] font-mono text-[#64748B] dark:text-[#AAB6C8]">
                     {transactions.length} entries
                   </span>
                 </div>
                 {transactions.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-400">
+                  <div className="p-8 text-center text-xs text-[#AAB6C8]">
                     Sign in and place bets or transact via M-Pesa to see full wallet records here.
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  <div className="divide-y divide-slate-100 dark:divide-[#30445F]/60">
                     {transactions.slice(0, 40).map((tx) => (
                       <div
                         key={tx.id}
@@ -686,19 +686,19 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                           <div className="font-semibold text-slate-900 dark:text-white truncate">
                             {tx.reference}
                           </div>
-                          <div className="text-[10px] text-slate-400 uppercase font-mono">
+                          <div className="text-[10px] text-[#64748B] uppercase font-mono">
                             {tx.type} · {tx.timestamp} · {tx.status || 'completed'}
                           </div>
                         </div>
                         <span
                           className={`font-mono font-bold tabular-nums shrink-0 ${
                             tx.type === 'deposit' || tx.type === 'win'
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-rose-500'
+                              ? 'text-[#22C55E]'
+                              : 'text-[#EF4444]'
                           }`}
                         >
                           {tx.type === 'deposit' || tx.type === 'win' ? '+' : '-'}KSh{' '}
-                          {tx.amount.toLocaleString()}
+                          {(Number(tx.amount) || 0).toLocaleString()}
                         </span>
                       </div>
                     ))}
@@ -711,17 +711,17 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
       ) : null}
 
       {viewMode === 'tickets' && (filtered.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] py-16 px-6 text-center flex flex-col items-center gap-3">
-          <Receipt className="w-8 h-8 text-slate-400" />
+        <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] py-16 px-6 text-center flex flex-col items-center gap-3">
+          <Receipt className="w-8 h-8 text-[#64748B]" />
           <div>
-            <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+            <p className="text-sm font-semibold text-slate-800 dark:text-white">
               {filter === 'placed'
                 ? 'No active placed bets right now'
                 : filter === 'complete'
                 ? 'No completed winning tickets yet'
                 : 'No lost tickets'}
             </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            <p className="text-xs text-slate-500 dark:text-[#AAB6C8] mt-1">
               {filter === 'placed'
                 ? 'Place a sports multi-bet, virtual ticket, or jackpot slip to follow it here.'
                 : filter === 'complete'
@@ -732,7 +732,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
           <button
             type="button"
             onClick={onBrowseSports}
-            className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer min-h-[40px]"
+            className="sb-btn-lime px-4 py-2.5 rounded-lg text-xs cursor-pointer min-h-[40px]"
           >
             Browse Matches
           </button>
@@ -761,29 +761,29 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
             return (
               <div
                 key={bet.id}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-4 flex flex-col justify-between gap-3"
+                className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-4 flex flex-col justify-between gap-3"
               >
                 {/* Ticket Header */}
-                <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-[#30445F]/70 pb-3">
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono font-bold text-sm text-slate-900 dark:text-white">
                         #{bet.ticketCode}
                       </span>
-                      <span className="text-slate-400">·</span>
-                      <span className="capitalize text-xs text-slate-500 dark:text-slate-400">
+                      <span className="text-[#64748B]">·</span>
+                      <span className="capitalize text-xs text-slate-500 dark:text-[#AAB6C8]">
                         {bet.type} · {bet.placedAt}
                       </span>
                     </div>
                     <div
                       className={`text-xs font-semibold mt-0.5 tabular-nums ${
                         bet.status === 'won'
-                          ? 'text-emerald-600 dark:text-emerald-400'
+                          ? 'text-[#22C55E]'
                           : bet.status === 'lost'
-                          ? 'text-rose-500'
+                          ? 'text-[#EF4444]'
                           : bet.status === 'cashed_out'
-                          ? 'text-amber-500'
-                          : 'text-sky-500'
+                          ? 'text-[#FFB020]'
+                          : 'text-[#00B8FF]'
                       }`}
                     >
                       {bet.status === 'open'
@@ -799,7 +799,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => toggleExpand(bet.id)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] text-xs font-semibold text-slate-700 dark:text-[#00B8FF] hover:border-[#00B8FF] cursor-pointer shrink-0"
                   >
                     <span>
                       {isExpanded ? 'Collapse' : bet.status === 'open' ? 'Follow Up' : 'Details'}
@@ -812,30 +812,30 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                   </button>
                 </div>
 
-                {/* Betika-style 3 Summary Boxes */}
+                {/* Summary Boxes */}
                 <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-lg bg-slate-50 dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-800 px-3 py-2">
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">Amount</div>
+                  <div className="rounded-lg bg-slate-50 dark:bg-[#14243A] border border-slate-200/70 dark:border-[#30445F] px-3 py-2">
+                    <div className="text-[10px] text-slate-500 dark:text-[#AAB6C8]">Amount</div>
                     <div className="font-mono text-xs sm:text-sm font-bold tabular-nums text-slate-900 dark:text-white mt-0.5">
-                      KES {bet.stake.toLocaleString()}
+                      KES {(Number(bet.stake) || 0).toLocaleString()}
                     </div>
                   </div>
-                  <div className="rounded-lg bg-slate-50 dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-800 px-3 py-2">
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  <div className="rounded-lg bg-slate-50 dark:bg-[#14243A] border border-slate-200/70 dark:border-[#30445F] px-3 py-2">
+                    <div className="text-[10px] text-slate-500 dark:text-[#AAB6C8]">
                       {bet.status === 'lost' ? 'Payout' : bet.status === 'won' ? 'Won' : 'Possible Payout'}
                     </div>
                     <div
                       className={`font-mono text-xs sm:text-sm font-bold tabular-nums mt-0.5 ${
                         bet.status === 'lost'
-                          ? 'text-slate-400 dark:text-slate-500'
-                          : 'text-emerald-600 dark:text-emerald-400'
+                          ? 'text-slate-400 dark:text-[#64748B]'
+                          : 'text-[#22C55E]'
                       }`}
                     >
-                      KES {bet.status === 'lost' ? '0' : bet.potentialWin.toLocaleString()}
+                      KES {bet.status === 'lost' ? '0' : (Number(bet.potentialWin) || 0).toLocaleString()}
                     </div>
                   </div>
-                  <div className="rounded-lg bg-slate-50 dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-800 px-3 py-2">
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">Won/Lost/Total</div>
+                  <div className="rounded-lg bg-slate-50 dark:bg-[#14243A] border border-slate-200/70 dark:border-[#30445F] px-3 py-2">
+                    <div className="text-[10px] text-slate-500 dark:text-[#AAB6C8]">Won/Lost/Total</div>
                     <div className="font-mono text-xs sm:text-sm font-bold tabular-nums text-slate-900 dark:text-white mt-0.5">
                       {wonCount}/{lostCount}/{totalCount}
                     </div>
@@ -844,7 +844,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
 
                 {/* Real Jackpot Finish Countdown Notice */}
                 {bet.type === 'jackpot' && bet.status === 'open' && jpFinishMs && (
-                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 flex items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300">
+                  <div className="rounded-lg border border-[#FFB020]/30 bg-[#FFB020]/10 px-3 py-2 flex items-center justify-between gap-2 text-xs text-amber-700 dark:text-[#FFB020]">
                     <div className="flex items-center gap-2 min-w-0">
                       <Trophy className="w-4 h-4 shrink-0" />
                       <span className="truncate">
@@ -859,7 +859,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
 
                 {/* Rule Hint */}
                 {bet.type !== 'jackpot' && bet.selections.length > 1 && (
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">
                     Accumulator rule: Pass all {totalCount} legs to win · 1 failed leg loses ticket.
                   </div>
                 )}
@@ -867,9 +867,9 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                 {/* Per-Match Follow-Up Events */}
                 {isExpanded && (
                   <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    <div className="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-[#AAB6C8]">
                       <span>Events (Odds {bet.totalOdds.toFixed(2)})</span>
-                      <span className="text-[11px] font-normal text-slate-400">
+                      <span className="text-[11px] font-normal text-[#64748B]">
                         Start &amp; End Times (EAT)
                       </span>
                     </div>
@@ -888,7 +888,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                       return (
                         <div
                           key={idx}
-                          className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 p-3 flex flex-col gap-1.5 text-xs"
+                          className="rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50/70 dark:bg-[#071426] p-3 flex flex-col gap-1.5 text-xs"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-semibold text-slate-900 dark:text-white truncate">
@@ -897,12 +897,12 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                             <span
                               className={`inline-flex items-center gap-1 font-semibold uppercase text-[11px] shrink-0 ${
                                 legStatus === 'won'
-                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  ? 'text-[#22C55E]'
                                   : legStatus === 'lost'
-                                  ? 'text-rose-500'
+                                  ? 'text-[#EF4444]'
                                   : legStatus === 'live' || legStatus === 'awaiting_result'
-                                  ? 'text-amber-500'
-                                  : 'text-slate-500 dark:text-slate-400'
+                                  ? 'text-[#FFB020]'
+                                  : 'text-slate-500 dark:text-[#AAB6C8]'
                               }`}
                             >
                               {legStatus === 'won' && <CheckCircle2 className="w-3.5 h-3.5" />}
@@ -919,21 +919,21 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
 
                           <div className="grid grid-cols-2 gap-2 text-[11px]">
                             <div>
-                              <span className="text-slate-400">Type: </span>
-                              <span className="text-slate-700 dark:text-slate-200 font-medium">
+                              <span className="text-[#64748B]">Type: </span>
+                              <span className="text-slate-700 dark:text-white font-medium">
                                 {s.marketLabel}
                               </span>
                             </div>
-                            <div className="text-right font-mono tabular-nums text-slate-400">
+                            <div className="text-right font-mono tabular-nums text-[#64748B]">
                               {startLabel ? `Starts ${startLabel}` : 'Scheduled'}
                             </div>
                             <div>
-                              <span className="text-slate-400">Pick: </span>
-                              <span className="text-sky-600 dark:text-sky-400 font-semibold">
+                              <span className="text-[#64748B]">Pick: </span>
+                              <span className="text-[#00B8FF] font-semibold">
                                 {s.pickLabel} ({s.odds.toFixed(2)})
                               </span>
                             </div>
-                            <div className="text-right font-mono tabular-nums text-slate-700 dark:text-slate-200">
+                            <div className="text-right font-mono tabular-nums text-slate-700 dark:text-white">
                               {hasScore
                                 ? `Score ${evLeg?.homeScore} - ${evLeg?.awayScore}`
                                 : legStatus === 'awaiting_result'
@@ -945,7 +945,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                           </div>
 
                           {hasScore && endLabel && (
-                            <div className="flex items-center gap-1 text-[10px] font-mono text-slate-400 tabular-nums">
+                            <div className="flex items-center gap-1 text-[10px] font-mono text-[#64748B] tabular-nums">
                               <Clock className="w-3 h-3" />
                               <span>Ended at {endLabel}</span>
                             </div>
@@ -963,7 +963,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                         type="button"
                         disabled={evaluatingBets}
                         onClick={onRefreshResults}
-                        className="flex-1 py-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold cursor-pointer min-h-[40px]"
+                        className="flex-1 py-2.5 rounded-lg bg-slate-100 dark:bg-[#14243A] border border-slate-200 dark:border-[#30445F] hover:border-[#00B8FF] text-slate-800 dark:text-[#00B8FF] text-xs font-semibold cursor-pointer min-h-[40px]"
                       >
                         {evaluatingBets ? 'Checking Results...' : 'Check Live Status'}
                       </button>
@@ -972,9 +972,9 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onCashOutBet(bet.id)}
-                        className="flex-1 py-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 text-xs font-semibold font-mono tabular-nums cursor-pointer min-h-[40px]"
+                        className="flex-1 py-2.5 rounded-lg bg-[#FFB020]/15 border border-[#FFB020]/40 hover:bg-[#FFB020]/25 text-[#FFB020] text-xs font-bold font-mono tabular-nums cursor-pointer min-h-[40px]"
                       >
-                        Cash Out KSh {Math.round(bet.stake * 0.92).toLocaleString()}
+                        Cash Out KSh {Math.round((Number(bet.stake) || 0) * 0.92).toLocaleString()}
                       </button>
                     )}
                   </div>

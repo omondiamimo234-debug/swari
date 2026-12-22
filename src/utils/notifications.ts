@@ -113,6 +113,7 @@ export async function showLockscreenNotification(opts: {
   tag?: string;
   variant?: 'default' | 'deposit' | 'alert';
   playSound?: boolean;
+  textOnly?: boolean;
 }): Promise<boolean> {
   const {
     title,
@@ -122,6 +123,7 @@ export async function showLockscreenNotification(opts: {
     tag = `swaribet-${Date.now()}`,
     variant = 'default',
     playSound = true,
+    textOnly = false,
   } = opts;
 
   if (playSound) {
@@ -177,16 +179,18 @@ export async function showLockscreenNotification(opts: {
     requireInteraction: true,
     silent: false,
     vibrate: [300, 120, 300, 120, 450],
-    icon: resolvedIcon,
-    badge: resolvedBadge,
-    data: { url },
+    ...(textOnly ? {} : { icon: resolvedIcon, badge: resolvedBadge }),
+    data: { url, textOnly },
   };
 
   try {
     if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, notifOptions);
+      const regs = await navigator.serviceWorker.getRegistrations();
+      const activeReg =
+        regs.find((r) => r.active && typeof r.showNotification === 'function') ||
+        (await navigator.serviceWorker.getRegistration());
+      if (activeReg && typeof activeReg.showNotification === 'function') {
+        await activeReg.showNotification(title, notifOptions);
         return true;
       }
     }

@@ -369,8 +369,8 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
   return (
     <div className="flex flex-col gap-5 pb-36 xl:pb-6">
       {/* Virtual League Header & Animated Pitch */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[#0B111B] overflow-hidden">
-        <div className="relative p-5 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 overflow-hidden">
+      <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-[#071426] overflow-hidden">
+        <div className="relative p-5 border-b border-[#30445F] flex flex-col sm:flex-row sm:items-center justify-between gap-4 overflow-hidden">
           {heroBgUrl ? (
             isBgVideo ? (
               <video
@@ -399,10 +399,10 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
           )}
           <div
             aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-r from-[#0B111B]/90 via-[#0B111B]/55 to-[#0B111B]/35 pointer-events-none"
+            className="absolute inset-0 bg-gradient-to-r from-[#071426]/92 via-[#071426]/60 to-[#071426]/35 pointer-events-none"
           />
           <div className="relative z-10">
-            <div className="text-xs font-semibold text-emerald-400">
+            <div className="text-xs font-bold text-[#A3F500]">
               SwariBet Virtual Sports · Kiron &amp; Pascal
             </div>
             <h1 className="text-2xl font-bold text-white tracking-tight mt-0.5">
@@ -415,10 +415,10 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
                 key={lg.id}
                 type="button"
                 onClick={() => setLeagueId(lg.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
                   leagueId === lg.id
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-900/90 text-slate-300 border border-slate-700 hover:border-slate-500'
+                    ? 'bg-[#A3F500] text-[#071426] font-extrabold'
+                    : 'bg-[#101F33]/90 text-[#AAB6C8] border border-[#30445F] hover:text-white'
                 }`}
               >
                 {lg.label}
@@ -430,25 +430,25 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
         {/* Live 3D Broadcast Stadium Simulation with Real Animated Players */}
         <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
           <div className="lg:col-span-4 flex flex-col gap-3">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span className="inline-flex items-center gap-1.5 text-rose-400 font-mono font-semibold">
+            <div className="flex items-center justify-between text-xs text-[#AAB6C8]">
+              <span className="inline-flex items-center gap-1.5 text-[#EF4444] font-mono font-semibold">
                 <Play className="w-3.5 h-3.5 fill-current" />
                 LIVE 3D · {matchMinute}&apos;
               </span>
               <span className="inline-flex items-center gap-1 font-mono tabular-nums">
-                <Timer className="w-3.5 h-3.5" />
+                <Timer className="w-3.5 h-3.5 text-[#00B8FF]" />
                 {activeLeague.label}
               </span>
             </div>
 
-            <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 flex items-center justify-between gap-2">
+            <div className="rounded-xl border border-[#30445F] bg-[#101F33]/90 p-4 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <TeamCrest name={activeLeague.homeTeam} size="md" />
                 <span className="text-sm font-bold text-white truncate">
                   {activeLeague.homeTeam}
                 </span>
               </div>
-              <div className="px-3 py-1 rounded-lg bg-[#0B111B] border border-slate-700 font-mono text-lg font-extrabold text-emerald-400 tabular-nums shrink-0">
+              <div className="px-3 py-1 rounded-lg bg-[#071426] border border-[#30445F] font-mono text-lg font-extrabold text-[#A3F500] tabular-nums shrink-0">
                 {score.home} - {score.away}
               </div>
               <div className="flex items-center gap-2 min-w-0 justify-end">
@@ -459,12 +459,12 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
               </div>
             </div>
 
-            <div className="rounded-lg border border-slate-800 bg-[#0D1524] px-3 py-2.5 flex flex-col gap-1">
-              <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+            <div className="rounded-lg border border-[#30445F] bg-[#14243A] px-3 py-2.5 flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[10px] font-mono text-[#AAB6C8]">
                 <span>ON THE BALL</span>
-                <span className="text-emerald-400 font-bold">{ball.player}</span>
+                <span className="text-[#A3F500] font-bold">{ball.player}</span>
               </div>
-              <div className="text-xs text-emerald-200 font-medium leading-snug">
+              <div className="text-xs text-white font-medium leading-snug">
                 {ball.eventText}
               </div>
             </div>
@@ -483,8 +483,8 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
                     }}
                     className={`min-h-[44px] rounded-lg border text-xs flex flex-col items-center justify-center transition-colors cursor-pointer ${
                       active
-                        ? 'bg-emerald-500 border-emerald-400 text-slate-950 font-extrabold shadow-md shadow-emerald-500/25'
-                        : 'bg-slate-900 border-slate-700 text-slate-100 hover:border-emerald-500/60'
+                        ? 'bg-[#A3F500] border-[#A3F500] text-[#071426] font-extrabold shadow-md shadow-[#A3F500]/25'
+                        : 'bg-[#101F33] border-[#30445F] text-white hover:border-[#A3F500]/60'
                     }`}
                   >
                     <span className="text-[10px] opacity-85">{opt.shortLabel}</span>
@@ -517,10 +517,10 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
       </div>
 
       {/* Inline Mobile / Quick Virtual Place Bet Panel */}
-      <div className="rounded-xl border border-emerald-500/30 bg-white dark:bg-[#121A27] p-4 flex flex-col gap-3 shadow-sm">
+      <div className="sb-card rounded-xl border border-[#A3F500]/35 bg-white dark:bg-[#101F33] p-4 flex flex-col gap-3 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">
-            <Receipt className="w-4 h-4 text-emerald-500" />
+            <Receipt className="w-4 h-4 text-[#A3F500]" />
             <span>
               {selections.length > 0
                 ? `Virtual Bet Ticket (${selections.length} pick${selections.length > 1 ? 's' : ''} · ${totalOdds.toFixed(2)}x)`
@@ -534,7 +534,7 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
                 setBetFeedback(null);
                 onClearSlip();
               }}
-              className="text-[11px] font-bold text-slate-500 hover:text-rose-500 cursor-pointer"
+              className="text-[11px] font-bold text-slate-500 dark:text-[#AAB6C8] hover:text-[#EF4444] cursor-pointer"
             >
               Clear
             </button>
@@ -552,15 +552,15 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
               }}
               className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
                 stake === v
-                  ? 'bg-emerald-600 border-emerald-500 text-white'
-                  : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100'
+                  ? 'bg-[#A3F500] border-[#A3F500] text-[#071426] font-extrabold'
+                  : 'bg-slate-50 dark:bg-[#071426] border-slate-200 dark:border-[#30445F] text-slate-800 dark:text-white'
               }`}
             >
               KSh {v}
             </button>
           ))}
           <div className="flex items-center gap-1.5 ml-auto">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Stake</span>
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-[#AAB6C8]">Stake</span>
             <input
               type="number"
               min={10}
@@ -571,7 +571,7 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
                 setStake(Math.max(10, Number(e.target.value) || 10));
               }}
               aria-label="Virtual bet stake in KSh"
-              className="w-24 min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-xs font-bold text-slate-900 dark:text-white text-right"
+              className="sb-input w-24 min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] font-mono text-xs font-bold text-slate-900 dark:text-white text-right"
             />
           </div>
         </div>
@@ -580,7 +580,7 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
           <button
             type="button"
             onClick={handleQuickPlaceBet}
-            className="flex-1 min-h-[46px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-md shadow-emerald-600/20 cursor-pointer"
+            className="sb-btn-lime flex-1 min-h-[46px] px-5 rounded-xl text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>
@@ -593,9 +593,9 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
             <button
               type="button"
               onClick={onOpenBetSlip}
-              className="min-h-[46px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-emerald-500 text-slate-800 dark:text-slate-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="min-h-[46px] px-4 rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#172A42] hover:border-[#00B8FF] text-slate-800 dark:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Receipt className="w-4 h-4 text-amber-500" />
+              <Receipt className="w-4 h-4 text-[#FFB020]" />
               <span>Bet Slip ({selections.length})</span>
             </button>
           )}
@@ -605,8 +605,8 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
           <div
             className={`px-3 py-2 rounded-lg text-xs font-semibold flex flex-wrap items-center justify-between gap-2 ${
               betFeedback.type === 'ok'
-                ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-                : 'bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-rose-300'
+                ? 'bg-[#22C55E]/15 border border-[#22C55E]/35 text-emerald-700 dark:text-[#22C55E]'
+                : 'bg-[#EF4444]/15 border border-[#EF4444]/35 text-rose-700 dark:text-[#EF4444]'
             }`}
           >
             <span>{betFeedback.text}</span>
@@ -614,7 +614,7 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenWallet}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                className="sb-btn-lime inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-extrabold cursor-pointer"
               >
                 <Wallet className="w-3 h-3" />
                 Deposit M-Pesa
@@ -625,23 +625,23 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
       </div>
 
       {/* Virtual Fixtures Odds Table */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-            <Trophy className="w-4 h-4 text-emerald-500" />
+      <div className="sb-card rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-[#30445F] flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-white">
+            <Trophy className="w-4 h-4 text-[#A3F500]" />
             <span>Virtual Matchday Coupons (Tap odds then Place Bet)</span>
           </div>
-          <span className="text-xs font-mono text-slate-500">Instant Results</span>
+          <span className="text-xs font-mono text-slate-500 dark:text-[#AAB6C8]">Instant Results</span>
         </div>
 
-        <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+        <div className="divide-y divide-slate-100 dark:divide-[#30445F]/70">
           {VIRTUAL_FIXTURES.map((match) => (
             <div
               key={match.id}
-              className="grid grid-cols-1 sm:grid-cols-12 items-center gap-3 px-4 py-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/25"
+              className="grid grid-cols-1 sm:grid-cols-12 items-center gap-3 px-4 py-3 hover:bg-slate-50/70 dark:hover:bg-[#172A42]/45"
             >
               <div className="sm:col-span-6 min-w-0">
-                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mb-1">
+                <div className="text-[11px] font-mono text-slate-500 dark:text-[#AAB6C8] mb-1">
                   {match.isLive ? `LIVE ${match.liveMinute}` : match.kickoff} · {match.league}
                 </div>
                 <div className="flex flex-col gap-1 text-sm font-semibold text-slate-900 dark:text-white">
@@ -669,8 +669,8 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
                       }}
                       className={`h-11 rounded-lg border text-xs flex flex-col items-center justify-center transition-colors cursor-pointer ${
                         active
-                          ? 'bg-emerald-600 border-emerald-500 text-white font-semibold'
-                          : 'bg-slate-50 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:border-emerald-500/60'
+                          ? 'bg-[#A3F500] border-[#A3F500] text-[#071426] font-extrabold shadow-sm shadow-[#A3F500]/20'
+                          : 'bg-slate-50 dark:bg-[#071426] border-slate-200 dark:border-[#30445F] text-slate-800 dark:text-white hover:border-[#A3F500]/60'
                       }`}
                     >
                       <span className="text-[10px] opacity-80">{opt.shortLabel}</span>
@@ -688,9 +688,9 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
 
       {/* Always-Visible Mobile Sticky Place Bet Bar (above bottom nav) */}
       <div className="xl:hidden fixed left-3 right-3 bottom-[72px] z-30">
-        <div className="rounded-2xl border border-emerald-500/40 bg-[#0B111B]/95 backdrop-blur-md px-3 py-2.5 shadow-2xl flex items-center gap-2.5">
+        <div className="rounded-2xl border border-[#A3F500]/45 bg-[#071426]/95 backdrop-blur-md px-3 py-2.5 shadow-2xl flex items-center gap-2.5">
           <div className="min-w-0 flex-1">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 truncate">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#A3F500] truncate">
               {selections.length > 0
                 ? `${selections.length} Pick${selections.length > 1 ? 's' : ''} · ${totalOdds.toFixed(2)}x Odds`
                 : 'Virtual Football'}
@@ -705,7 +705,7 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
             <button
               type="button"
               onClick={onOpenBetSlip}
-              className="min-h-[42px] px-3 rounded-xl border border-slate-700 bg-slate-900 text-slate-100 text-xs font-bold cursor-pointer shrink-0"
+              className="min-h-[42px] px-3 rounded-xl border border-[#30445F] bg-[#172A42] text-white text-xs font-bold cursor-pointer shrink-0"
             >
               Slip
             </button>
@@ -713,7 +713,7 @@ export const VirtualsView: React.FC<VirtualsViewProps> = ({
           <button
             type="button"
             onClick={handleQuickPlaceBet}
-            className="min-h-[42px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 shadow-lg shadow-emerald-500/25 cursor-pointer shrink-0"
+            className="sb-btn-lime min-h-[42px] px-4 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             <CheckCircle2 className="w-4 h-4" />
             <span>Place Bet · KSh {stake}</span>

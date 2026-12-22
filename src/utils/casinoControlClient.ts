@@ -144,6 +144,48 @@ export async function requestCasinoOutcome(
   };
 }
 
+export interface ServerCrashLiveBetRow {
+  id: string;
+  label: string;
+  avatarIdx: number;
+  panel: 1 | 2;
+  stake: number;
+  cashedOutAt: number | null;
+  winAmount: number | null;
+  isFreeBet: boolean;
+  isYou: boolean;
+}
+
+export interface ServerCrashPrevRoundSummary {
+  roundKey: string;
+  crashPoint: number | null;
+  totalBets: number;
+  cashedOutCount: number;
+  totalWinKes: number;
+  bets: Omit<ServerCrashLiveBetRow, 'isYou'>[];
+}
+
+export interface ServerCrashTopWinRow {
+  id: string;
+  gameId: string;
+  label: string;
+  avatarIdx: number;
+  stake: number;
+  mult: number;
+  winAmount: number;
+  recordedAtMs: number;
+}
+
+export interface ServerCrashLiveRoom {
+  onlineCount: number;
+  totalBets: number;
+  cashedOutCount: number;
+  totalWinKes: number;
+  bets: ServerCrashLiveBetRow[];
+  previousRound: ServerCrashPrevRoundSummary | null;
+  topWins: ServerCrashTopWinRow[];
+}
+
 export interface ServerPublicCrashState {
   ok: boolean;
   serverTime: number;
@@ -160,6 +202,162 @@ export interface ServerPublicCrashState {
   paused: boolean;
   maxMultiplierCap: number;
   globalMode: string;
+  liveRoom?: ServerCrashLiveRoom;
+}
+
+const CRASH_VIEWER_STORAGE_KEY = 'swaribet_crash_viewer_id_v1';
+let cachedCrashViewerId = '';
+
+export function getCrashViewerId(): string {
+  if (cachedCrashViewerId) return cachedCrashViewerId;
+  if (typeof window === 'undefined') return '';
+  try {
+    const existing = window.sessionStorage.getItem(CRASH_VIEWER_STORAGE_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
+      cachedCrashViewerId = existing;
+      return existing;
+    }
+    const rnd =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '')
+        : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+    const nextId = `vw_${rnd}`.slice(0, 48);
+    window.sessionStorage.setItem(CRASH_VIEWER_STORAGE_KEY, nextId);
+    cachedCrashViewerId = nextId;
+    return nextId;
+  } catch {
+    cachedCrashViewerId = `vw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    return cachedCrashViewerId;
+  }
+}
+
+async function getOptionalAuthHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  try {
+    if (auth.currentUser) {
+      const token = await auth.currentUser.getIdToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+  } catch {
+    // Optional auth
+  }
+  return headers;
+}
+
+function getLocalCrashDisplayName(): string | undefined {
+  const user = auth.currentUser;
+  if (!user) return undefined;
+  const dn = String(user.displayName || '').trim();
+  if (dn && !dn.includes('@')) return dn;
+  const phone = String(user.phoneNumber || '').trim();
+  if (phone && phone.length >= 6) {
+    return `${phone.slice(0, 6)}***${phone.slice(-2)}`;
+  }
+  return undefined;
+}
+
+function getLocalCrashAvatarIdx(): number {
+  if (typeof window === 'undefined') return 3;
+  try {
+    const n = Number(window.localStorage.getItem('swaribet_crash_avatar'));
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) % 12 : 3;
+  } catch {
+    return 3;
+  }
+}
+
+export function sendCrashPresence(gameId: string, leave = false): void {
+  if (!gameId || typeof window === 'undefined') return;
+  const viewerId = getCrashViewerId();
+  if (!viewerId) return;
+  const bodyStr = JSON.stringify({ gameId, viewerId, leave });
+  if (leave && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+    try {
+      const blob = new Blob([bodyStr], { type: 'text/plain' });
+      navigator.sendBeacon('/api/crash/presence', blob);
+      return;
+    } catch {
+      // Fallback to fetch keepalive below
+    }
+  }
+  void fetch('/api/crash/presence', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: bodyStr,
+    keepalive: leave,
+  }).catch(() => {});
+}
+
+export async function publishCrashLiveBet(params: {
+  gameId: string;
+  roundKey: string;
+  panel: 1 | 2;
+  stake: number;
+  isFreeBet?: boolean;
+}): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const headers = await getOptionalAuthHeaders();
+    await fetch('/api/crash/live-bet', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        ...params,
+        viewerId: getCrashViewerId(),
+        avatarIdx: getLocalCrashAvatarIdx(),
+        displayName: getLocalCrashDisplayName(),
+      }),
+    });
+  } catch {
+    // Non-fatal real-room sync
+  }
+}
+
+export async function publishCrashLiveBetCancel(params: {
+  gameId: string;
+  roundKey: string;
+  panel: 1 | 2;
+}): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const headers = await getOptionalAuthHeaders();
+    await fetch('/api/crash/live-bet/cancel', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        ...params,
+        viewerId: getCrashViewerId(),
+      }),
+    });
+  } catch {
+    // Non-fatal real-room sync
+  }
+}
+
+export async function publishCrashLiveCashout(params: {
+  gameId: string;
+  roundKey: string;
+  panel: 1 | 2;
+  mult: number;
+  stake: number;
+  winAmount: number;
+}): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const headers = await getOptionalAuthHeaders();
+    await fetch('/api/crash/live-cashout', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        ...params,
+        viewerId: getCrashViewerId(),
+        avatarIdx: getLocalCrashAvatarIdx(),
+        displayName: getLocalCrashDisplayName(),
+      }),
+    });
+  } catch {
+    // Non-fatal real-room sync
+  }
 }
 
 let crashRateLimitUntilMs = 0;
@@ -172,8 +370,10 @@ export async function fetchPublicCrashState(
   gameId: string
 ): Promise<ServerPublicCrashState | null> {
   if (Date.now() < crashRateLimitUntilMs) return null;
+  const viewerId = getCrashViewerId();
+  const qs = viewerId ? `?viewerId=${encodeURIComponent(viewerId)}` : '';
   const { ok, status, data } = await safeFetchJson<ServerPublicCrashState>(
-    `/api/crash/public-state/${encodeURIComponent(gameId)}`,
+    `/api/crash/public-state/${encodeURIComponent(gameId)}${qs}`,
     { cache: 'no-store' }
   );
   if (status === 429) {

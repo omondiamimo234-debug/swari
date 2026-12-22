@@ -12,8 +12,8 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export const PUSH_PROJECT_ID = 'swaribet';
-export const PUSH_SENDER_ID = '628983004230';
+export const PUSH_PROJECT_ID = 'gen-lang-client-0944318272';
+export const PUSH_SENDER_ID = '1007381340996';
 export const PUSH_DOMAIN = 'https://swaribet.shop';
 
 export type PushCategory = 'welcome' | 'deposits' | 'bets' | 'account' | 'announcements';
@@ -814,6 +814,7 @@ export async function sendPushNotification(params: {
   createdBy: string;
   skipPreferenceCheckForTest?: boolean;
   skipIdempotency?: boolean;
+  textOnly?: boolean;
 }): Promise<PushHistoryRecord> {
   const settings = await getPushConfig();
   const category = normalizeCategory(params.category);
@@ -981,7 +982,8 @@ export async function sendPushNotification(params: {
 
   const { getMessaging } = await import('firebase-admin/messaging');
   const messaging = getMessaging(adminApp);
-  const iconUrl = resolveNotificationIcon();
+  const isTextOnly = Boolean(params.textOnly);
+  const iconUrl = isTextOnly ? '' : resolveNotificationIcon();
   const absLink = resolveAbsoluteClickUrl(safeUrl);
   const requireInteraction = true;
 
@@ -995,13 +997,15 @@ export async function sendPushNotification(params: {
     const tokens = chunk.map((d) => d.token);
 
     try {
-      const badgeUrl = (() => {
-        try {
-          return `${new URL(iconUrl).origin}/api/app-badge.png?size=96`;
-        } catch {
-          return 'https://swaribet.shop/api/app-badge.png?size=96';
-        }
-      })();
+      const badgeUrl = isTextOnly
+        ? ''
+        : (() => {
+            try {
+              return `${new URL(iconUrl).origin}/api/app-badge.png?size=96`;
+            } catch {
+              return 'https://swaribet.shop/api/app-badge.png?size=96';
+            }
+          })();
       const response = await messaging.sendEachForMulticast({
         tokens,
         notification: {
@@ -1014,8 +1018,7 @@ export async function sendPushNotification(params: {
           title,
           body,
           url: safeUrl,
-          icon: iconUrl,
-          badge: badgeUrl,
+          ...(isTextOnly ? { textOnly: 'true' } : { icon: iconUrl, badge: badgeUrl }),
           tag: eventId,
           requireInteraction: 'true',
           urgency: 'high',
@@ -1026,7 +1029,7 @@ export async function sendPushNotification(params: {
           notification: {
             title,
             body,
-            icon: iconUrl,
+            ...(isTextOnly ? {} : { icon: iconUrl }),
             sound: 'default',
             priority: 'max',
             visibility: 'public',
@@ -1042,8 +1045,7 @@ export async function sendPushNotification(params: {
           notification: {
             title,
             body,
-            icon: iconUrl,
-            badge: badgeUrl,
+            ...(isTextOnly ? {} : { icon: iconUrl, badge: badgeUrl }),
             tag: eventId,
             renotify: true,
             requireInteraction,
@@ -1053,6 +1055,7 @@ export async function sendPushNotification(params: {
               url: safeUrl,
               eventId,
               category,
+              ...(isTextOnly ? { textOnly: true } : {}),
             },
           },
           fcmOptions: {

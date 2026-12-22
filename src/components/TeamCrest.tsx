@@ -38,7 +38,7 @@ export const TeamCrest: React.FC<TeamCrestProps> = ({ name, logo, size = 'sm' })
   return (
     <span
       aria-hidden="true"
-      className={`${dims} rounded-full bg-slate-200 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold font-mono inline-flex items-center justify-center shrink-0`}
+      className={`${dims} rounded-full bg-slate-200 dark:bg-[#14243A] border border-slate-300 dark:border-[#30445F] text-slate-700 dark:text-white font-bold font-mono inline-flex items-center justify-center shrink-0`}
     >
       {initials || 'SB'}
     </span>

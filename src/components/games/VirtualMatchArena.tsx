@@ -492,7 +492,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
   const currentFixture = MATCHUPS[fixtureIdx];
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#0B2A1E] via-[#0B111B] to-[#0F172A] p-4 sm:p-6 shadow-2xl">
+    <div className="relative overflow-hidden rounded-2xl border border-[#30445F] bg-gradient-to-br from-[#14243A] via-[#071426] to-[#101F33] p-4 sm:p-6 shadow-2xl">
       {/* Living Animated Stadium / Vault Studio Backdrop */}
       {stageBg && (
         <img
@@ -506,27 +506,27 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
       )}
       <div
         aria-hidden="true"
-        className="absolute inset-0 pointer-events-none bg-gradient-to-br from-[#071A12]/88 via-[#0A111D]/80 to-[#08101C]/92"
+        className="absolute inset-0 pointer-events-none bg-gradient-to-br from-[#071426]/90 via-[#071426]/80 to-[#071426]/94"
       />
 
       <div className="relative z-10 flex flex-col gap-5">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
           {isPickABox ? (
-            <Gift className="w-5 h-5 text-amber-400" />
+            <Gift className="w-5 h-5 text-[#FFB020]" />
           ) : (
-            <Trophy className="w-5 h-5 text-emerald-400" />
+            <Trophy className="w-5 h-5 text-[#A3F500]" />
           )}
           <div>
             <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
-            <div className="text-[11px] text-slate-300 mt-1">{game.tagline}</div>
+            <div className="text-[11px] text-[#AAB6C8] mt-1">{game.tagline}</div>
           </div>
         </div>
         <button
           type="button"
           onClick={toggleMute}
           aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
-          className="p-2 rounded-lg bg-slate-900 border border-slate-700 text-white cursor-pointer"
+          className="p-2 rounded-lg bg-[#101F33] border border-[#30445F] text-white cursor-pointer"
         >
           {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
         </button>
@@ -546,28 +546,28 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
                   disabled={!boxPlaying}
                   onClick={() => openBox(i)}
                   className={`relative overflow-hidden aspect-square rounded-2xl border-2 flex flex-col items-center justify-center gap-1 transition-all duration-200 cursor-pointer shadow-[inset_0_2px_0_rgba(255,255,255,0.22),0_10px_22px_rgba(0,0,0,0.5)] ${
-                    isMine
+                      isMine
                       ? mult > 0
-                        ? 'bg-gradient-to-b from-emerald-500/40 to-emerald-950/90 border-emerald-400 text-emerald-200 scale-105 shadow-emerald-500/35 animate-win-pop'
-                        : 'bg-gradient-to-b from-rose-500/30 to-rose-950/90 border-rose-400 text-rose-200'
+                        ? 'bg-gradient-to-b from-[#22C55E]/35 to-[#071426] border-[#22C55E] text-[#A3F500] scale-105 animate-win-pop'
+                        : 'bg-gradient-to-b from-[#EF4444]/30 to-[#071426] border-[#EF4444] text-[#EF4444]'
                       : revealed
-                      ? 'bg-slate-900/75 border-slate-700 text-slate-400 opacity-75'
+                      ? 'bg-[#101F33]/80 border-[#30445F] text-[#AAB6C8] opacity-75'
                       : boxPlaying
-                      ? 'bg-gradient-to-b from-amber-400/25 via-amber-700/30 to-slate-950 hover:from-amber-400/40 border-amber-400 text-amber-200 hover:-translate-y-1 shadow-amber-500/25'
-                      : 'bg-gradient-to-b from-slate-800/90 to-slate-950 border-slate-700 text-slate-400'
+                      ? 'bg-gradient-to-b from-[#FFB020]/25 via-[#172A42] to-[#071426] hover:from-[#FFB020]/40 border-[#FFB020] text-[#FFB020] hover:-translate-y-1'
+                      : 'bg-gradient-to-b from-[#14243A] to-[#071426] border-[#30445F] text-[#AAB6C8]'
                   }`}
                 >
                   {boxPlaying && !revealed && (
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-amber-200/30 to-transparent animate-cinema-sheen"
+                      className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-[#FFB020]/30 to-transparent animate-cinema-sheen"
                     />
                   )}
                   {revealed ? (
                     <span className="font-mono text-lg sm:text-xl font-black drop-shadow">{mult}×</span>
                   ) : (
                     <>
-                      <Gift className="w-7 h-7 sm:w-9 sm:h-9 drop-shadow-[0_4px_10px_rgba(245,158,11,0.5)]" />
+                      <Gift className="w-7 h-7 sm:w-9 sm:h-9 drop-shadow-[0_4px_10px_rgba(255,176,32,0.5)]" />
                       <span className="text-[10px] font-bold tracking-wide">Vault {i + 1}</span>
                     </>
                   )}
@@ -576,7 +576,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#30445F]">
             <div className="flex items-center gap-1.5 flex-wrap">
               {[20, 50, 100, 500].map((v) => (
                 <button
@@ -586,8 +586,8 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
                   onClick={() => setStake(v)}
                   className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
                     stake === v
-                      ? 'bg-amber-400 border-amber-300 text-slate-950'
-                      : 'bg-slate-900 border-slate-700 text-white'
+                      ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
+                      : 'bg-[#071426] border-[#30445F] text-white'
                   }`}
                 >
                   KSh {v}
@@ -598,7 +598,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
               type="button"
               disabled={boxPlaying || isPaused}
               onClick={() => void startPickABox()}
-              className="px-7 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 text-sm font-black cursor-pointer"
+              className="px-7 py-2.5 rounded-xl sb-btn-amber disabled:opacity-60 text-sm font-black cursor-pointer"
             >
               {boxPlaying ? 'Pick a Vault Above' : `Play Round · KSh ${stake}`}
             </button>
@@ -607,7 +607,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
       ) : (
         <div className="flex flex-col gap-5">
           {/* Real 3D Broadcast Stadium with 15 Articulated Human Players */}
-          <div className="rounded-xl bg-[#071A12] border border-emerald-500/30 p-3 sm:p-4 flex flex-col gap-4">
+          <div className="rounded-xl bg-[#071426] border border-[#30445F] p-3 sm:p-4 flex flex-col gap-4">
             <VirtualStadium3D
               ballX={ballPos.x}
               ballY={ballPos.y}
@@ -640,8 +640,8 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
                   onClick={() => setPick(opt.id)}
                   className={`py-2.5 px-2 rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-60 ${
                     pick === opt.id
-                      ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                      : 'bg-slate-900 border-slate-700 text-slate-200'
+                      ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
+                      : 'bg-[#101F33] border-[#30445F] text-[#AAB6C8] hover:border-[#A3F500]/50'
                   }`}
                 >
                   {opt.label}
@@ -660,8 +660,8 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
                   onClick={() => setStake(v)}
                   className={`px-3 py-2 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
                     stake === v
-                      ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                      : 'bg-slate-900 border-slate-700 text-white'
+                      ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
+                      : 'bg-[#071426] border-[#30445F] text-white'
                   }`}
                 >
                   KSh {v}
@@ -675,14 +675,14 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
                 value={stake}
                 onChange={(e) => setStake(Math.max(game.minBet, Number(e.target.value) || game.minBet))}
                 aria-label="Stake amount in KSh"
-                className="w-24 min-h-[36px] px-2.5 rounded-lg bg-slate-900 border border-slate-700 font-mono text-xs font-bold text-white text-right"
+                className="w-24 min-h-[36px] px-2.5 rounded-lg bg-[#071426] border border-[#30445F] font-mono text-xs font-bold text-white text-right"
               />
             </div>
             <button
               type="button"
               disabled={matchRunning || isPaused}
               onClick={() => void kickoffMatch()}
-              className="w-full sm:w-auto min-h-[48px] px-7 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-sm font-black inline-flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 cursor-pointer"
+              className="w-full sm:w-auto min-h-[48px] px-7 py-3 rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current" />
               {matchRunning
@@ -697,10 +697,10 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
         <div
           className={`px-3.5 py-2.5 rounded-lg text-xs font-bold flex flex-wrap items-center gap-2 ${
             statusMsg.type === 'err'
-              ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
+              ? 'bg-[#EF4444]/20 border border-[#EF4444]/40 text-white'
               : statusMsg.type === 'ok'
-              ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
-              : 'bg-slate-800 border border-slate-700 text-slate-200'
+              ? 'bg-[#22C55E]/20 border border-[#22C55E]/45 text-white'
+              : 'bg-[#14243A] border border-[#30445F] text-[#AAB6C8]'
           }`}
         >
           <span>{statusMsg.text}</span>
@@ -708,7 +708,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
             <button
               type="button"
               onClick={onOpenWallet}
-              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+              className="px-2.5 py-1 rounded bg-[#A3F500] hover:bg-[#B7FF2E] text-[#071426] text-[11px] font-extrabold cursor-pointer"
             >
               Deposit M-Pesa
             </button>

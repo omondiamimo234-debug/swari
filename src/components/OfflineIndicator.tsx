@@ -20,8 +20,8 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-16 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 shadow-lg">
-      <span className="h-2 w-2 rounded-full bg-slate-950 animate-pulse" />
+    <div className="fixed bottom-16 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-[#FFB020] px-3 py-1.5 text-xs font-bold text-[#071426] shadow-lg">
+      <span className="h-2 w-2 rounded-full bg-[#071426] animate-pulse" />
       Offline Mode — Cached shell &amp; slips available.
     </div>
   );

@@ -49,20 +49,20 @@ function showFatalRecovery(message: string) {
   rootEl.innerHTML = '';
   const wrap = document.createElement('div');
   wrap.style.cssText =
-    'min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0B111B;color:#F8FAFC;font-family:system-ui,sans-serif;padding:24px;';
+    'min-height:100vh;display:flex;align-items:center;justify-content:center;background:#071426;color:#FFFFFF;font-family:system-ui,sans-serif;padding:24px;';
   const card = document.createElement('div');
   card.style.cssText =
-    'max-width:380px;width:100%;background:#121A27;border:1px solid #1E293B;border-radius:16px;padding:24px;text-align:center;';
+    'max-width:380px;width:100%;background:#101F33;border:1px solid #30445F;border-radius:16px;padding:24px;text-align:center;';
   const title = document.createElement('h1');
-  title.style.cssText = 'font-size:18px;font-weight:700;margin:0 0 8px;';
+  title.style.cssText = 'font-size:18px;font-weight:700;margin:0 0 8px;color:#FFFFFF;';
   title.textContent = 'Connection interrupted';
   const msg = document.createElement('p');
-  msg.style.cssText = 'font-size:13px;color:#94A3B8;margin:0 0 18px;line-height:1.5;';
+  msg.style.cssText = 'font-size:13px;color:#AAB6C8;margin:0 0 18px;line-height:1.5;';
   msg.textContent = message;
   const btn = document.createElement('button');
   btn.textContent = 'Reload App';
   btn.style.cssText =
-    'background:#10B981;color:#052E16;border:none;border-radius:10px;padding:10px 18px;font-weight:700;font-size:13px;cursor:pointer;';
+    'background:#A3F500;color:#071426;border:none;border-radius:10px;padding:10px 18px;font-weight:800;font-size:13px;cursor:pointer;';
   btn.onclick = () => window.location.reload();
   card.append(title, msg, btn);
   wrap.appendChild(card);

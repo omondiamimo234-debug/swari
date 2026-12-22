@@ -340,16 +340,16 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
   };
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] flex flex-col overflow-hidden">
+    <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] flex flex-col overflow-hidden shadow-lg">
       {/* Tabs */}
-      <div className="grid grid-cols-2 border-b border-slate-200 dark:border-slate-800">
+      <div className="grid grid-cols-2 border-b border-slate-200 dark:border-[#30445F]">
         <button
           type="button"
           onClick={() => onTabChange('slip')}
           className={`py-3 text-xs font-semibold transition-colors cursor-pointer ${
             activeTab === 'slip'
-              ? 'bg-slate-50 dark:bg-slate-900/70 text-slate-950 dark:text-white border-b-2 border-emerald-600'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              ? 'bg-slate-50 dark:bg-[#14243A] text-slate-950 dark:text-[#A3F500] border-b-2 border-[#A3F500] font-bold'
+              : 'text-slate-500 dark:text-[#AAB6C8] hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           Bet Slip ({selections.length})
@@ -359,8 +359,8 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
           onClick={() => onTabChange('bets')}
           className={`py-3 text-xs font-semibold transition-colors cursor-pointer ${
             activeTab === 'bets'
-              ? 'bg-slate-50 dark:bg-slate-900/70 text-slate-950 dark:text-white border-b-2 border-emerald-600'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              ? 'bg-slate-50 dark:bg-[#14243A] text-slate-950 dark:text-[#A3F500] border-b-2 border-[#A3F500] font-bold'
+              : 'text-slate-500 dark:text-[#AAB6C8] hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           My Bets ({placedBets.length})
@@ -373,8 +373,8 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
             <div
               className={`px-3 py-2 rounded-lg text-xs font-medium ${
                 message.type === 'ok'
-                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                  : 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                  ? 'bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/30'
+                  : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
               }`}
             >
               {message.text}
@@ -389,12 +389,12 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
               onChange={(e) => setShareCodeInput(e.target.value)}
               placeholder="Paste slip code (e.g. SW4K9P)"
               aria-label="Load shared bet slip code"
-              className="flex-1 min-w-0 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono uppercase placeholder:normal-case text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 min-h-[40px]"
+              className="flex-1 min-w-0 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs font-mono uppercase placeholder:normal-case text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#A3F500] min-h-[40px]"
             />
             <button
               type="submit"
               disabled={loadingCode}
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-60 min-h-[40px]"
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg sb-btn-blue text-xs whitespace-nowrap cursor-pointer disabled:opacity-60 min-h-[40px]"
             >
               <Download className="w-3.5 h-3.5" />
               <span>{loadingCode ? '...' : 'Load'}</span>
@@ -422,15 +422,15 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                     type="button"
                     disabled={sharingSlip}
                     onClick={() => void handleShareSelections(selections, stake, 'slip')}
-                    className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 hover:underline font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[#00B8FF] hover:underline font-semibold cursor-pointer"
                   >
-                    {copiedId === 'slip' ? <Check className="w-3 h-3" /> : <Share2 className="w-3 h-3" />}
+                    {copiedId === 'slip' ? <Check className="w-3 h-3 text-[#22C55E]" /> : <Share2 className="w-3 h-3" />}
                     <span>{copiedId === 'slip' ? 'Copied' : 'Share'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={onClearSlip}
-                    className="inline-flex items-center gap-1 text-rose-500 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[#EF4444] hover:underline cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
                     <span>Clear</span>
@@ -439,14 +439,14 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
               </div>
 
               {sharedCode && (
-                <div className="px-3 py-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 flex items-center justify-between gap-2 text-xs">
-                  <span className="text-slate-700 dark:text-slate-200">
-                    Code: <strong className="font-mono text-emerald-600 dark:text-emerald-400">{sharedCode}</strong>
+                <div className="px-3 py-2 rounded-lg border border-[#A3F500]/30 bg-[#A3F500]/10 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-700 dark:text-white">
+                    Code: <strong className="font-mono text-[#A3F500]">{sharedCode}</strong>
                   </span>
                   <button
                     type="button"
                     onClick={() => void handleShareSelections(selections, stake, 'slip')}
-                    className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[#00B8FF] font-semibold cursor-pointer"
                   >
                     <Copy className="w-3 h-3" />
                     Copy Link
@@ -454,7 +454,7 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                 </div>
               )}
 
-              <div className="flex flex-col divide-y divide-slate-100 dark:divide-slate-800 max-h-60 overflow-y-auto pr-1">
+              <div className="flex flex-col divide-y divide-slate-100 dark:divide-[#30445F]/70 max-h-60 overflow-y-auto pr-1">
                 {selections.map((sel) => {
                   const lockMsg = lockedLegReasons[sel.id];
                   const matchRef = matches.find((m) => m.id === sel.matchId);
@@ -466,30 +466,30 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                         <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
                           {sel.pickLabel}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8] truncate">
                           {sel.matchLabel}
                         </div>
-                        <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                        <div className="text-[11px] text-slate-400 dark:text-[#64748B]">
                           {sel.marketLabel}
                           {startLbl ? ` · Starts ${startLbl}` : ''}
                           {endLbl ? ` · Ends ${endLbl}` : ''}
                         </div>
                         {lockMsg && (
-                          <div className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-500 mt-0.5">
+                          <div className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#EF4444] mt-0.5">
                             <Lock className="w-3 h-3" />
                             <span>{lockMsg}</span>
                           </div>
                         )}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="font-mono text-xs font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                        <span className="font-mono text-xs font-bold tabular-nums text-[#A3F500]">
                           {sel.odds.toFixed(2)}
                         </span>
                         <button
                           type="button"
                           onClick={() => onRemoveSelection(sel.id)}
                           aria-label={`Remove ${sel.pickLabel}`}
-                          className="p-1.5 rounded text-slate-400 hover:text-rose-500 cursor-pointer"
+                          className="p-1.5 rounded text-[#64748B] hover:text-[#EF4444] cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -500,19 +500,19 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
               </div>
 
               {selections.length > 1 && (
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">
                   Accumulator rule: All {selections.length} legs must win · 1 failed leg settles ticket as lost.
                 </div>
               )}
 
               {/* Stake Input */}
-              <div className="flex flex-col gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex flex-col gap-2 pt-2 border-t border-slate-100 dark:border-[#30445F]">
                 <div className="flex items-center justify-between text-xs">
-                  <label htmlFor="slip-stake" className="text-slate-500 dark:text-slate-400">
+                  <label htmlFor="slip-stake" className="text-slate-500 dark:text-[#AAB6C8]">
                     Stake (KSh)
                   </label>
                   {isLoggedIn && (
-                    <span className="font-mono text-xs text-slate-500 tabular-nums">
+                    <span className="font-mono text-xs text-[#AAB6C8] tabular-nums">
                       Bal: KSh {balance.toLocaleString()}
                     </span>
                   )}
@@ -524,7 +524,7 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                   step={10}
                   value={stake}
                   onChange={(e) => setStake(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 min-h-[42px]"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#A3F500] min-h-[42px]"
                 />
                 <div className="grid grid-cols-4 gap-1.5">
                   {[20, 50, 100, 500].map((amt) => (
@@ -532,7 +532,7 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                       key={amt}
                       type="button"
                       onClick={() => setStake(amt)}
-                      className="py-2 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200 cursor-pointer min-h-[38px]"
+                      className="py-2 rounded-md bg-slate-100 dark:bg-[#172A42] border border-transparent dark:border-[#30445F] hover:border-[#A3F500]/60 font-mono text-xs tabular-nums text-slate-700 dark:text-white cursor-pointer min-h-[38px]"
                     >
                       {amt}
                     </button>
@@ -541,15 +541,15 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
               </div>
 
               {/* Payout Summary */}
-              <div className="flex flex-col gap-1.5 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex flex-col gap-1.5 text-xs pt-2 border-t border-slate-100 dark:border-[#30445F]">
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Total Odds</span>
+                  <span className="text-slate-500 dark:text-[#AAB6C8]">Total Odds</span>
                   <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
                     {totalOdds.toFixed(2)}
                   </span>
                 </div>
                 {bonusPct > 0 && (
-                  <div className="flex items-center justify-between text-amber-600 dark:text-amber-400">
+                  <div className="flex items-center justify-between text-[#FFB020]">
                     <span>Multi-Bet Boost ({Math.round(bonusPct * 100)}%)</span>
                     <span className="font-mono font-semibold tabular-nums">
                       +KSh {bonusAmount.toLocaleString()}
@@ -557,8 +557,8 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                   </div>
                 )}
                 <div className="flex items-center justify-between text-sm font-bold pt-1">
-                  <span className="text-slate-700 dark:text-slate-200">Potential Win</span>
-                  <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                  <span className="text-slate-700 dark:text-white">Potential Win</span>
+                  <span className="font-mono tabular-nums text-[#22C55E]">
                     KSh {potentialWin.toLocaleString()}
                   </span>
                 </div>
@@ -568,7 +568,7 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                 type="button"
                 disabled={hasLockedLeg}
                 onClick={handleSubmit}
-                className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-400 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors cursor-pointer min-h-[44px]"
+                className="w-full py-3 rounded-xl sb-btn-lime disabled:opacity-50 disabled:cursor-not-allowed text-sm min-h-[44px]"
               >
                 {hasLockedLeg
                   ? 'Locked Match in Slip'
@@ -580,13 +580,13 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
       ) : (
         <div className="p-4 flex flex-col gap-3 max-h-[540px] overflow-y-auto">
           {placedBets.length > 0 && onRefreshResults && (
-            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pb-1 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-[#AAB6C8] pb-1 border-b border-slate-100 dark:border-[#30445F]">
               <span>Live Bet Follow-Up</span>
               <button
                 type="button"
                 disabled={evaluatingBets}
                 onClick={onRefreshResults}
-                className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer disabled:opacity-60"
+                className="inline-flex items-center gap-1 font-semibold text-[#00B8FF] hover:underline cursor-pointer disabled:opacity-60"
               >
                 <RefreshCw className={`w-3 h-3 ${evaluatingBets ? 'animate-spin' : ''}`} />
                 <span>{evaluatingBets ? 'Checking...' : 'Refresh Results'}</span>
@@ -595,7 +595,7 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
           )}
 
           {placedBets.length === 0 ? (
-            <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+            <div className="py-10 text-center text-xs text-slate-500 dark:text-[#AAB6C8]">
               No bets placed yet. Your sports &amp; jackpot tickets will appear here.
             </div>
           ) : (() => {
@@ -613,7 +613,7 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
 
             return (
               <>
-                <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#071426] border border-slate-200 dark:border-[#30445F]">
                   {(
                     [
                       { id: 'placed' as const, label: `Placed (${placedList.length})` },
@@ -628,9 +628,9 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                       className={`py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                         betsSubTab === t.id
                           ? t.id === 'lost'
-                            ? 'bg-rose-600 text-white shadow-sm'
-                            : 'bg-emerald-600 text-white shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                            ? 'bg-[#EF4444] text-white shadow-sm'
+                            : 'bg-[#A3F500] text-[#071426] font-extrabold shadow-sm'
+                          : 'text-slate-600 dark:text-[#AAB6C8] hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       {t.label}
@@ -639,7 +639,7 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                 </div>
 
                 {visibleBets.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                  <div className="py-8 text-center text-xs text-slate-500 dark:text-[#AAB6C8]">
                     {betsSubTab === 'placed'
                       ? 'No active placed bets right now.'
                       : betsSubTab === 'complete'
@@ -678,19 +678,19 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
               return (
                 <div
                   key={bet.id}
-                  className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-3 flex flex-col gap-2"
+                  className="rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50/70 dark:bg-[#172A42]/60 p-3 flex flex-col gap-2"
                 >
                   <div className="flex items-center justify-between text-xs">
                     <button
                       type="button"
                       onClick={() => setExpandedBetId(isExpanded ? null : bet.id)}
-                      className="inline-flex items-center gap-1.5 font-mono font-semibold text-slate-700 dark:text-slate-200 hover:text-emerald-500 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 font-mono font-semibold text-slate-700 dark:text-white hover:text-[#A3F500] cursor-pointer"
                     >
                       <span>{bet.ticketCode}</span>
                       {isExpanded ? (
-                        <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                        <ChevronUp className="w-3.5 h-3.5 text-[#AAB6C8]" />
                       ) : (
-                        <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                        <ChevronDown className="w-3.5 h-3.5 text-[#AAB6C8]" />
                       )}
                     </button>
                     <div className="flex items-center gap-2">
@@ -700,10 +700,10 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                           onClick={() =>
                             void handleShareSelections(ticketLegs, bet.stake, bet.id)
                           }
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#00B8FF] hover:underline cursor-pointer"
                         >
                           {copiedId === bet.id ? (
-                            <Check className="w-3 h-3" />
+                            <Check className="w-3 h-3 text-[#22C55E]" />
                           ) : (
                             <Share2 className="w-3 h-3" />
                           )}
@@ -713,12 +713,12 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                       <span
                         className={`font-semibold tabular-nums ${
                           bet.status === 'won'
-                            ? 'text-emerald-600 dark:text-emerald-400'
+                            ? 'text-[#22C55E]'
                             : bet.status === 'lost'
-                            ? 'text-rose-500'
+                            ? 'text-[#EF4444]'
                             : bet.status === 'cashed_out'
-                            ? 'text-amber-500'
-                            : 'text-sky-500'
+                            ? 'text-[#FFB020]'
+                            : 'text-[#00B8FF]'
                         }`}
                       >
                         {bet.status === 'open'
@@ -733,14 +733,14 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                   </div>
 
                   {/* Won / Lost / Total mini-bar */}
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-[#AAB6C8]">
                     <span>Placed {bet.placedAt}</span>
                     <span className="font-mono tabular-nums">
                       W:{wonLegs} · L:{lostLegs} · T:{totalLegs}
                     </span>
                   </div>
 
-                  <div className="flex flex-col gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                  <div className="flex flex-col gap-1.5 text-[11px] text-slate-600 dark:text-[#AAB6C8]">
                     {(isExpanded ? bet.selections : bet.selections.slice(0, 2)).map((s, idx) => {
                       const evLeg = ev?.legs[idx];
                       const metaLeg = localMeta?.legs[idx];
@@ -753,21 +753,21 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                       return (
                         <div
                           key={idx}
-                          className="rounded-md bg-white/70 dark:bg-slate-950/50 border border-slate-200/60 dark:border-slate-800/80 px-2.5 py-2 flex flex-col gap-1"
+                          className="rounded-md bg-white/70 dark:bg-[#071426]/60 border border-slate-200/60 dark:border-[#30445F]/80 px-2.5 py-2 flex flex-col gap-1"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                            <span className="font-semibold text-slate-800 dark:text-white truncate">
                               {s.matchLabel}
                             </span>
                             <span
                               className={`text-[10px] font-bold uppercase shrink-0 ${
                                 legStatus === 'won'
-                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  ? 'text-[#22C55E]'
                                   : legStatus === 'lost'
-                                  ? 'text-rose-500'
+                                  ? 'text-[#EF4444]'
                                   : legStatus === 'live'
-                                  ? 'text-amber-500'
-                                  : 'text-slate-400'
+                                  ? 'text-[#FFB020]'
+                                  : 'text-[#64748B]'
                               }`}
                             >
                               {legStatus === 'live'
@@ -778,16 +778,16 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="text-slate-600 dark:text-slate-300 truncate">
-                              {s.marketLabel} · <strong>{s.pickLabel}</strong>
+                            <span className="text-slate-600 dark:text-[#AAB6C8] truncate">
+                              {s.marketLabel} · <strong className="text-slate-900 dark:text-white">{s.pickLabel}</strong>
                             </span>
-                            <span className="font-mono font-bold tabular-nums shrink-0">
+                            <span className="font-mono font-bold tabular-nums shrink-0 text-[#A3F500]">
                               {hasScore ? `${evLeg?.homeScore}-${evLeg?.awayScore} · ` : ''}
                               {s.odds.toFixed(2)}
                             </span>
                           </div>
                           {(startLabel || endLabel) && (
-                            <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400 tabular-nums">
+                            <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#64748B] tabular-nums">
                               <Clock className="w-2.5 h-2.5 shrink-0" />
                               <span>
                                 {startLabel ? `Start ${startLabel}` : ''}
@@ -803,31 +803,31 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setExpandedBetId(bet.id)}
-                        className="text-left text-emerald-600 dark:text-emerald-400 font-semibold hover:underline cursor-pointer"
+                        className="text-left text-[#00B8FF] font-semibold hover:underline cursor-pointer"
                       >
                         Follow up all {bet.selections.length} selections
                       </button>
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200/70 dark:border-slate-800">
-                    <span className="text-slate-500 font-mono tabular-nums">
-                      Stake: KSh {bet.stake.toLocaleString()}
+                  <div className="flex items-center justify-between text-xs pt-1.5 border-t border-slate-200/70 dark:border-[#30445F]">
+                    <span className="text-[#AAB6C8] font-mono tabular-nums">
+                      Stake: KSh {(Number(bet.stake) || 0).toLocaleString()}
                     </span>
                     <span
                       className={`font-mono font-bold tabular-nums ${
                         bet.status === 'lost'
-                          ? 'text-slate-400 dark:text-slate-500'
-                          : 'text-emerald-600 dark:text-emerald-400'
+                          ? 'text-[#64748B]'
+                          : 'text-[#22C55E]'
                       }`}
                     >
                       {bet.status === 'lost'
                         ? 'Payout: KSh 0'
                         : bet.status === 'won'
-                        ? `Won: KSh ${bet.potentialWin.toLocaleString()}`
+                        ? `Won: KSh ${(Number(bet.potentialWin) || 0).toLocaleString()}`
                         : bet.status === 'cashed_out'
-                        ? `Cashed: KSh ${(bet.cashoutValue ?? Math.round(bet.stake * 0.92)).toLocaleString()}`
-                        : `Win: KSh ${bet.potentialWin.toLocaleString()}`}
+                        ? `Cashed: KSh ${(Number(bet.cashoutValue ?? Math.round((Number(bet.stake) || 0) * 0.92)) || 0).toLocaleString()}`
+                        : `Win: KSh ${(Number(bet.potentialWin) || 0).toLocaleString()}`}
                     </span>
                   </div>
 
@@ -836,7 +836,7 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setExpandedBetId(isExpanded ? null : bet.id)}
-                        className="flex-1 py-2 rounded-md bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-300/70 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer min-h-[36px]"
+                        className="flex-1 py-2 rounded-md bg-slate-200/70 dark:bg-[#14243A] border border-transparent dark:border-[#30445F] hover:border-[#00B8FF]/60 text-slate-700 dark:text-white text-[11px] font-semibold cursor-pointer min-h-[36px]"
                       >
                         {isExpanded ? 'Hide Details' : 'Follow Up'}
                       </button>
@@ -844,9 +844,9 @@ export const BetSlipPanel: React.FC<BetSlipPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => onCashOutBet(bet.id)}
-                          className="flex-1 py-2 rounded-md bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-400 text-[11px] font-semibold font-mono tabular-nums cursor-pointer min-h-[36px]"
+                          className="flex-1 py-2 rounded-md bg-[#FFB020]/15 hover:bg-[#FFB020]/25 border border-[#FFB020]/30 text-[#FFB020] text-[11px] font-semibold font-mono tabular-nums cursor-pointer min-h-[36px]"
                         >
-                          Cash Out KSh {Math.round(bet.stake * 0.92).toLocaleString()}
+                          Cash Out KSh {Math.round((Number(bet.stake) || 0) * 0.92).toLocaleString()}
                         </button>
                       )}
                     </div>

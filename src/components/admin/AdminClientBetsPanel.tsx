@@ -53,10 +53,10 @@ interface AdminClientBetsPanelProps {
 }
 
 const STATUS_BADGE_MAP: Record<AdminBetStatus, string> = {
-  open: 'bg-sky-500/15 text-sky-600 dark:text-sky-300 border-sky-500/30',
-  won: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/30',
-  lost: 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/30',
-  cashed_out: 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/30',
+  open: 'bg-[#00B8FF]/15 text-[#00B8FF] border-[#00B8FF]/30',
+  won: 'bg-[#22C55E]/15 text-[#22C55E] border-[#22C55E]/30',
+  lost: 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/30',
+  cashed_out: 'bg-[#FFB020]/15 text-[#FFB020] border-[#FFB020]/30',
 };
 
 export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
@@ -316,13 +316,13 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
   }, [bets, search, statusFilter]);
 
   return (
-    <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-4 sm:p-5 flex flex-col gap-4">
+    <div className="rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-4 sm:p-5 flex flex-col gap-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
             Client Bets &amp; Manual Settlement ({bets.length})
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-xs text-slate-500 dark:text-[#AAB6C8] mt-0.5">
             Games stay Open until their official full-time score is verified. You can edit any bet status or delete client tickets here.
           </p>
         </div>
@@ -330,7 +330,7 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
           type="button"
           disabled={loading}
           onClick={() => void loadBets()}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] hover:border-[#00B8FF] text-xs font-semibold text-slate-700 dark:text-white cursor-pointer disabled:opacity-50 transition-colors"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Refresh Bets</span>
@@ -340,21 +340,21 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
       {/* Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
         <div className="relative flex-1">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search ticket code, player name, phone, or match..."
-            className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+            className="w-full pl-8 pr-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
           />
         </div>
-        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
+        <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-[#AAB6C8] cursor-pointer select-none px-2.5 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A]">
           <input
             type="checkbox"
             checked={adjustWalletOnEdit}
             onChange={(e) => setAdjustWalletOnEdit(e.target.checked)}
-            className="accent-emerald-500 w-3.5 h-3.5"
+            className="accent-[#A3F500] w-3.5 h-3.5"
           />
           <span>Adjust wallet when marking Won / reversing</span>
         </label>
@@ -375,10 +375,10 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
             key={id}
             type="button"
             onClick={() => setStatusFilter(id)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer border transition-colors ${
               statusFilter === id
-                ? 'bg-emerald-600 text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                ? 'bg-[#A3F500] text-[#071426] border-[#A3F500]'
+                : 'bg-slate-100 dark:bg-[#14243A] border-slate-200 dark:border-[#30445F] text-slate-700 dark:text-[#AAB6C8] hover:text-white'
             }`}
           >
             {label}
@@ -390,8 +390,8 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
         <div
           className={`px-3 py-2 rounded-xl border text-xs font-semibold ${
             feedback.ok
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
-              : 'border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+              ? 'border-[#22C55E]/30 bg-[#22C55E]/10 text-[#22C55E]'
+              : 'border-[#EF4444]/30 bg-[#EF4444]/10 text-[#EF4444]'
           }`}
         >
           {feedback.text}
@@ -399,12 +399,12 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
       )}
 
       {loading && bets.length === 0 ? (
-        <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
-          <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
+        <div className="py-10 flex items-center justify-center gap-2 text-xs text-[#AAB6C8]">
+          <Loader2 className="w-4 h-4 animate-spin text-[#A3F500]" />
           Loading client bets...
         </div>
       ) : filtered.length === 0 ? (
-        <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+        <div className="py-10 text-center text-xs text-slate-500 dark:text-[#AAB6C8]">
           No client bets match this filter yet.
         </div>
       ) : (
@@ -417,7 +417,7 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
             return (
               <div
                 key={key}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3.5 flex flex-col gap-2.5"
+                className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50/70 dark:bg-[#14243A] p-3.5 flex flex-col gap-2.5"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -431,45 +431,45 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
                         {row.status.replace('_', ' ')}
                       </span>
                       {row.manualOverride && (
-                        <span className="text-[10px] font-semibold text-amber-500">
+                        <span className="text-[10px] font-semibold text-[#FFB020]">
                           Admin Edited
                         </span>
                       )}
-                      <span className="text-[11px] uppercase text-slate-400 font-semibold">
+                      <span className="text-[11px] uppercase text-[#64748B] font-semibold">
                         {row.type}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                      <span className="font-semibold">{row.playerName}</span>
+                    <div className="text-[11px] text-slate-600 dark:text-[#AAB6C8] mt-0.5">
+                      <span className="font-semibold text-slate-900 dark:text-white">{row.playerName}</span>
                       {row.playerPhone ? ` · ${row.playerPhone}` : ''}
                       {row.playerEmail ? ` · ${row.playerEmail}` : ''}
                       {row.placedAt ? ` · ${row.placedAt}` : ''}
                     </div>
                   </div>
-                  <div className="text-right font-mono text-[11px] shrink-0">
-                    <div className="text-slate-500 dark:text-slate-400">
-                      Stake: <span className="font-bold text-slate-900 dark:text-white">KES {row.stake.toLocaleString()}</span>
+                  <div className="text-right font-mono tabular-nums text-[11px] shrink-0">
+                    <div className="text-slate-500 dark:text-[#AAB6C8]">
+                      Stake: <span className="font-bold text-slate-900 dark:text-white">KES {(Number(row.stake) || 0).toLocaleString()}</span>
                     </div>
-                    <div className="text-emerald-600 dark:text-emerald-400">
-                      Pot. Win: <span className="font-bold">KES {row.potentialWin.toLocaleString()}</span> ({row.totalOdds.toFixed(2)}x)
+                    <div className="text-[#22C55E]">
+                      Pot. Win: <span className="font-bold">KES {(Number(row.potentialWin) || 0).toLocaleString()}</span> ({(Number(row.totalOdds) || 0).toFixed(2)}x)
                     </div>
                   </div>
                 </div>
 
                 {row.selections.length > 0 && (
-                  <div className="flex flex-col gap-1 border-t border-slate-200/70 dark:border-slate-800 pt-2">
+                  <div className="flex flex-col gap-1 border-t border-slate-200/70 dark:border-[#30445F] pt-2">
                     {row.selections.slice(0, 4).map((sel, i) => (
                       <div key={i} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <span className="text-slate-700 dark:text-slate-200 truncate">
+                        <span className="text-slate-700 dark:text-white truncate">
                           {sel.matchLabel}
                         </span>
-                        <span className="font-mono text-sky-600 dark:text-sky-400 shrink-0">
+                        <span className="font-mono tabular-nums text-[#00B8FF] shrink-0">
                           {sel.marketLabel}: {sel.pickLabel} ({Number(sel.odds || 0).toFixed(2)})
                         </span>
                       </div>
                     ))}
                     {row.selections.length > 4 && (
-                      <div className="text-[10px] text-slate-400">
+                      <div className="text-[10px] text-[#64748B]">
                         + {row.selections.length - 4} more selection(s)
                       </div>
                     )}
@@ -477,13 +477,13 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
                 )}
 
                 {/* Edit Status & Delete Actions */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-[#30445F]">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       disabled={isBusy || row.status === 'won'}
                       onClick={() => void handleSetStatus(row, 'won')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#22C55E] hover:opacity-90 disabled:opacity-40 text-[#071426] text-[11px] font-extrabold cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       Mark Won
@@ -492,7 +492,7 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
                       type="button"
                       disabled={isBusy || row.status === 'lost'}
                       onClick={() => void handleSetStatus(row, 'lost')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#EF4444] hover:opacity-90 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
                     >
                       <XCircle className="w-3.5 h-3.5" />
                       Mark Lost
@@ -501,7 +501,7 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
                       type="button"
                       disabled={isBusy || row.status === 'open'}
                       onClick={() => void handleSetStatus(row, 'open')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#00B8FF] hover:bg-[#2cc6ff] disabled:opacity-40 text-[#071426] text-[11px] font-extrabold cursor-pointer"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       Set Open
@@ -510,7 +510,7 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
                       type="button"
                       disabled={isBusy || row.status === 'cashed_out'}
                       onClick={() => void handleSetStatus(row, 'cashed_out')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 text-amber-600 dark:text-amber-300 text-[11px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#FFB020]/40 bg-[#FFB020]/15 hover:bg-[#FFB020]/25 disabled:opacity-40 text-[#FFB020] text-[11px] font-bold cursor-pointer"
                     >
                       Cashed Out
                     </button>
@@ -519,21 +519,21 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
                   {isConfirmingDel ? (
                     <div className="flex flex-wrap items-center gap-2">
                       {row.stake > 0 && (
-                        <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                        <label className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-[#AAB6C8] cursor-pointer">
                           <input
                             type="checkbox"
                             checked={refundOnDelete}
                             onChange={(e) => setRefundOnDelete(e.target.checked)}
-                            className="accent-emerald-500"
+                            className="accent-[#A3F500]"
                           />
-                          <span>Refund KES {row.stake.toLocaleString()}</span>
+                          <span>Refund KES {(Number(row.stake) || 0).toLocaleString()}</span>
                         </label>
                       )}
                       <button
                         type="button"
                         disabled={isBusy}
                         onClick={() => void handleDeleteBet(row)}
-                        className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#EF4444] hover:opacity-90 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
                       >
                         {isBusy ? 'Deleting...' : 'Confirm Delete'}
                       </button>
@@ -543,7 +543,7 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
                           setConfirmDeleteKey(null);
                           setRefundOnDelete(false);
                         }}
-                        className="px-2 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-semibold cursor-pointer"
+                        className="px-2 py-1.5 rounded-lg bg-slate-200 dark:bg-[#071426] border border-transparent dark:border-[#30445F] text-slate-700 dark:text-[#AAB6C8] text-[11px] font-semibold cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -556,7 +556,7 @@ export const AdminClientBetsPanel: React.FC<AdminClientBetsPanelProps> = ({
                         setConfirmDeleteKey(key);
                         setRefundOnDelete(row.status === 'open');
                       }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-[11px] font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#EF4444]/30 bg-[#EF4444]/10 hover:bg-[#EF4444]/20 text-[#EF4444] text-[11px] font-bold cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       Delete

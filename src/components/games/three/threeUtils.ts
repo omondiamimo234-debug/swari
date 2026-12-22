@@ -63,9 +63,8 @@ export function createStudioWebGL(
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = options?.exposure ?? 1.15;
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-  renderer.shadowMap.enabled = !isSoftwareGl;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.shadowMap.enabled = false;
   if (options?.alpha ?? true) {
     renderer.setClearColor(0x000000, 0);
   }
@@ -92,12 +91,6 @@ export function createStudioWebGL(
 
   const keyLight = new THREE.DirectionalLight(0xfff4e0, 2.35);
   keyLight.position.set(5, 8, 7);
-  if (!isSoftwareGl) {
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.02;
-  }
   scene.add(keyLight);
 
   const rimLight = new THREE.DirectionalLight(options?.accentRimColor ?? 0x60a5fa, 1.35);
@@ -141,18 +134,19 @@ export function createStudioWebGL(
 }
 
 /**
- * Software-WebGL safe frame loop pacer (uses WebGL2 fence sync on software GL, rAF on GPU).
+ * Unified vsync rAF loop pacer (full 60fps on GPU, smooth 30fps cadence on software WebGL, skips work when hidden).
  */
 export function createLoopScheduler(
-  renderer: THREE.WebGLRenderer,
+  _renderer: THREE.WebGLRenderer,
   isSoftwareGl: boolean
 ): {
   schedule: (cb: () => void) => void;
   cancel: () => void;
 } {
   let rafId = 0;
-  let timerId = 0;
   let cancelled = false;
+  let lastRunMs = 0;
+  const minIntervalMs = isSoftwareGl ? 32 : 0;
 
   const cancel = () => {
     cancelled = true;
@@ -160,40 +154,23 @@ export function createLoopScheduler(
       window.cancelAnimationFrame(rafId);
       rafId = 0;
     }
-    if (timerId) {
-      window.clearTimeout(timerId);
-      timerId = 0;
-    }
   };
 
   const schedule = (cb: () => void) => {
     if (cancelled) return;
-    if (!isSoftwareGl) {
-      rafId = window.requestAnimationFrame(cb);
-      return;
-    }
-
-    const gl = renderer.getContext() as WebGL2RenderingContext | null;
-    if (gl && typeof gl.fenceSync === 'function') {
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (cancelled) {
-          if (sync) gl.deleteSync(sync);
-          return;
-        }
-        const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
-        if (state === gl.UNSIGNALED) {
-          timerId = window.setTimeout(poll, 6);
-        } else {
-          if (sync) gl.deleteSync(sync);
-          timerId = window.setTimeout(cb, 80);
-        }
-      };
-      timerId = window.setTimeout(poll, 6);
-    } else {
-      timerId = window.setTimeout(cb, 85);
-    }
+    rafId = window.requestAnimationFrame((nowMs) => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        schedule(cb);
+        return;
+      }
+      if (minIntervalMs > 0 && nowMs - lastRunMs < minIntervalMs) {
+        schedule(cb);
+        return;
+      }
+      lastRunMs = nowMs;
+      cb();
+    });
   };
 
   return { schedule, cancel };

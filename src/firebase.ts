@@ -8,23 +8,9 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-// Existing swaribet project handles all Sign-In / Sign-Up (and authenticated Firestore
-// rules require db and auth to share the same Firebase project so request.auth is valid).
-const AUTH_FIREBASE_CONFIG = {
-  projectId: 'swaribet',
-  appId: '1:628983004230:web:5a6af58d454404eeb19e47',
-  apiKey: 'AIzaSyBhOXenoboPgr6TlEAadTVDh_uAdeI_AVA',
-  authDomain: 'swaribet.firebaseapp.com',
-  firestoreDatabaseId: 'ai-studio-swaribet-58365b92-b48a-4b2a-b5fd-24f12cf8c6fd',
-  storageBucket: 'swaribet.firebasestorage.app',
-  messagingSenderId: '628983004230',
-  measurementId: '',
-  oAuthClientId: '628983004230-cd6kqi4hipk9u1qvr8latgbfb0uvp581.apps.googleusercontent.com',
-  recaptchaSiteKey: '',
-};
-
-export const authApp = initializeApp(AUTH_FIREBASE_CONFIG, 'swaribet-auth');
-const dataApp = initializeApp(firebaseConfig);
+// Single unified Firebase project from firebase-applet-config.json
+// (Auth and Firestore share the exact same project so request.auth always matches rules.)
+const primaryApp = initializeApp(firebaseConfig);
 
 function createFirestoreDb(targetApp: FirebaseApp, databaseId?: string) {
   const dbId = databaseId && databaseId !== '(default)' ? databaseId : undefined;
@@ -37,18 +23,18 @@ function createFirestoreDb(targetApp: FirebaseApp, databaseId?: string) {
   }
 }
 
-// Authenticated Firestore DB (same project as `auth` so request.auth works in rules)
-export const db = createFirestoreDb(authApp, AUTH_FIREBASE_CONFIG.firestoreDatabaseId);
-// New project Firestore DB (from firebase-applet-config.json) for public data & dual-DB setup
-export const dataDb = createFirestoreDb(dataApp, firebaseConfig.firestoreDatabaseId);
+export const authApp = primaryApp;
+export const db = createFirestoreDb(primaryApp, firebaseConfig.firestoreDatabaseId);
+// Kept as an alias to the single authoritative Firestore database for backwards compatibility.
+export const dataDb = db;
 
-export const auth = getAuth(authApp);
+export const auth = getAuth(primaryApp);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const FIREBASE_PROJECTS = {
-  authProjectId: AUTH_FIREBASE_CONFIG.projectId,
-  authDatabaseId: AUTH_FIREBASE_CONFIG.firestoreDatabaseId,
+  authProjectId: firebaseConfig.projectId,
+  authDatabaseId: firebaseConfig.firestoreDatabaseId,
   dataProjectId: firebaseConfig.projectId,
   dataDatabaseId: firebaseConfig.firestoreDatabaseId,
 };
@@ -106,8 +92,23 @@ export function isFirestoreOfflineError(error: unknown): boolean {
   );
 }
 
+export function isFirestoreQuotaError(error: unknown): boolean {
+  const code = String((error as { code?: string })?.code || '').toLowerCase();
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    code === 'resource-exhausted' ||
+    code.endsWith('/resource-exhausted') ||
+    msg.includes('quota exceeded') ||
+    msg.includes('too many requests')
+  );
+}
+
 export function isDegradableFirestoreError(error: unknown): boolean {
-  return isPermissionDeniedError(error) || isFirestoreOfflineError(error);
+  return (
+    isPermissionDeniedError(error) ||
+    isFirestoreOfflineError(error) ||
+    isFirestoreQuotaError(error)
+  );
 }
 
 export function handleFirestoreError(

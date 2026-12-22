@@ -7,7 +7,8 @@ import http from 'http';
 import path from 'path';
 import sharp from 'sharp';
 import { fileURLToPath } from 'url';
-import { CASINO_GAMES } from './src/data/sportsbookData';
+import { CASINO_GAMES, POPULAR_LEAGUES, SPORTS_CATEGORIES } from './src/data/sportsbookData';
+import { COUNTRY_OPTIONS } from './src/utils/phone';
 import { ServerCasinoControlEngine } from './serverCasinoEngine';
 import {
   SasaPayChannelId,
@@ -38,6 +39,7 @@ import {
   getPrimaryAdminApp,
   getPrimaryAdminDb,
   getPrimaryCredentialSource,
+  getPrimaryProjectInfo,
   getSecondaryServiceAccountStatus,
   getServiceAccountStatus,
   getStoredFirebaseEnvStatus,
@@ -67,11 +69,22 @@ import {
   updateDevicePreferences,
 } from './serverPushService';
 import {
+  clearGmailCredentials,
   getGmailConfigStatus,
+  getGmailCredentials,
   isDeliverablePlayerEmail,
+  saveGmailCredentials,
   sendBulkSwariBetEmails,
   sendSwariBetEmail,
 } from './serverEmailService';
+import {
+  clearFreeAiProvider,
+  generateFreeAiText,
+  getFreeAiStatus,
+  saveFreeAiConfig,
+  type ConfigurableFreeAiProvider,
+  type FreeAiProviderId,
+} from './serverFreeAiRouter';
 import {
   fetchAllFreeForeverWorldwideFeeds,
   type FreeFeedNormalizedMatch,
@@ -85,6 +98,26 @@ import {
   resolveAstroPayBaseUrl,
   verifyAstroPayWebhookSignature,
 } from './serverAstroPay';
+import {
+  WalletLedgerEngine,
+  fromMinorUnits,
+  toMinorUnits,
+} from './serverWalletLedger';
+import {
+  DurableWalletService,
+  type DurableLedgerRecord,
+  centsToMajor,
+  majorToCentsSafe,
+  wrapFirestoreAdmin,
+} from './serverDurableWallet';
+import {
+  clearFreeDbProvider,
+  getFreeDbPublicStatus,
+  mirrorRecordToFreeDbs,
+  saveFreeDbConfig,
+  testFreeDbProvider,
+  type FreeExternalDbProvider,
+} from './serverFreeExternalDb';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -124,27 +157,28 @@ function loadFirebaseConfig(): { projectId: string; firestoreDatabaseId: string;
   };
 }
 
-const AUTH_FIREBASE_CONFIG = {
-  projectId: 'swaribet',
-  firestoreDatabaseId: 'ai-studio-swaribet-58365b92-b48a-4b2a-b5fd-24f12cf8c6fd',
-  apiKey: 'AIzaSyBhOXenoboPgr6TlEAadTVDh_uAdeI_AVA',
-};
-
 const {
   projectId: FIREBASE_PROJECT_ID,
   firestoreDatabaseId: FIREBASE_DATABASE_ID,
   apiKey: FIREBASE_API_KEY,
 } = loadFirebaseConfig();
 
+// Single unified Firebase project from firebase-applet-config.json (no split swaribet project).
+const AUTH_FIREBASE_CONFIG = {
+  projectId: FIREBASE_PROJECT_ID,
+  firestoreDatabaseId: FIREBASE_DATABASE_ID,
+  apiKey: FIREBASE_API_KEY,
+};
+
 const ALLOWED_FIREBASE_PROJECT_IDS = new Set<string>(
-  [FIREBASE_PROJECT_ID, AUTH_FIREBASE_CONFIG.projectId].filter(Boolean)
+  [FIREBASE_PROJECT_ID].filter(Boolean)
 );
 
 initDualFirebaseAdmin({
-  projectId: AUTH_FIREBASE_CONFIG.projectId,
-  primaryDatabaseId: AUTH_FIREBASE_CONFIG.firestoreDatabaseId,
-  secondaryProjectId: process.env.FIREBASE_SECONDARY_PROJECT_ID || FIREBASE_PROJECT_ID,
-  secondaryDatabaseId: process.env.FIREBASE_SECONDARY_DATABASE_ID || FIREBASE_DATABASE_ID,
+  projectId: FIREBASE_PROJECT_ID,
+  primaryDatabaseId: FIREBASE_DATABASE_ID,
+  secondaryProjectId: process.env.FIREBASE_SECONDARY_PROJECT_ID || '',
+  secondaryDatabaseId: process.env.FIREBASE_SECONDARY_DATABASE_ID || '',
 });
 
 function buildFirestoreRestBaseUrl(projectId: string, databaseId: string): string {
@@ -389,7 +423,7 @@ async function verifyFirebaseIdToken(
   };
 }
 
-const DEFAULT_ADMIN_EMAILS = ['amivoncompanyltd@gmail.com', 'amishnetke@gmail.com'];
+const DEFAULT_ADMIN_EMAILS = ['omondiamimo234@gmail.com', 'amivoncompanyltd@gmail.com', 'amishnetke@gmail.com'];
 const ENV_ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '')
   .split(',')
   .map((e) => e.trim().toLowerCase())
@@ -1024,6 +1058,7 @@ interface PaymentLedgerEntry {
   lastCallbackAtIso?: string;
   lastCheckedAtIso?: string;
   updatedAt: number;
+  bonusAwarded?: number;
   creditedOnServer?: boolean;
   appliedToFirestore?: boolean;
 }
@@ -1038,6 +1073,7 @@ function recordFinancialAudit(entry: Omit<FinancialAuditLogEntry, 'id' | 'create
   return row;
 }
 let onPaymentEntryFinalized: ((entry: PaymentLedgerEntry) => void) | null = null;
+let onPaymentEntryStatusSeen: ((entry: PaymentLedgerEntry) => void) | null = null;
 
 interface PaymentCallbackLogEntry {
   id: string;
@@ -1159,6 +1195,9 @@ function savePaymentLedgerEntry(
     paymentLedger.set(entry.receiptNumber, entry);
   }
   entry.providerAliases = Array.from(aliasSet);
+  if (entry.type === 'deposit' && (entry.status === 'pending' || entry.status === 'failed')) {
+    onPaymentEntryStatusSeen?.(entry);
+  }
   if (entry.status === 'completed' && entry.type === 'deposit') {
     if (entry.receiptNumber && !usedProviderReceipts.has(entry.receiptNumber)) {
       usedProviderReceipts.set(entry.receiptNumber, entry.reference);
@@ -1169,6 +1208,7 @@ function savePaymentLedgerEntry(
     }
   }
   persistPaymentLedgerSync();
+  void mirrorRecordToFreeDbs('paymentLedger', entry.reference, entry).catch(() => {});
 }
 
 function finalizePaymentLedgerEntry(entry: PaymentLedgerEntry) {
@@ -1358,6 +1398,7 @@ interface ServerManualDepositRequest {
   senderPhoneOrName: string;
   status: 'pending' | 'approved' | 'rejected';
   adminNote?: string;
+  bonusAwarded?: number;
   creditedToWallet?: boolean;
   createdAtIso: string;
   updatedAtIso: string;
@@ -1618,6 +1659,9 @@ type ServerSportId =
   | 'rugby'
   | 'cricket'
   | 'hockey'
+  | 'handball'
+  | 'table_tennis'
+  | 'esoccer'
   | 'baseball'
   | 'american_football'
   | 'volleyball'
@@ -1630,6 +1674,9 @@ const SPORTSCORE_SPORTS: ServerSportId[] = [
   'rugby',
   'cricket',
   'hockey',
+  'handball',
+  'table_tennis',
+  'esoccer',
   'baseball',
   'american_football',
   'volleyball',
@@ -1650,6 +1697,12 @@ function getSportDurationMs(sport: string): number {
       return 210 * 60_000;
     case 'hockey':
       return 150 * 60_000;
+    case 'handball':
+      return 95 * 60_000;
+    case 'table_tennis':
+      return 45 * 60_000;
+    case 'esoccer':
+      return 18 * 60_000;
     case 'baseball':
       return 190 * 60_000;
     case 'american_football':
@@ -2999,8 +3052,100 @@ async function startServer() {
     next(err);
   });
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'swaribet-api', timestamp: new Date().toISOString() });
+  // Sliding-window rate limiter for sensitive financial endpoints
+  const createFinancialRateLimiter = (opts: { windowMs: number; max: number; name: string }) => {
+    const buckets = new Map<string, number[]>();
+    return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const authUser = (req as express.Request & { authUser?: { uid?: string } }).authUser;
+      const rawKey = authUser?.uid || String(req.headers['x-forwarded-for'] || req.ip || 'anon').split(',')[0].trim();
+      const key = `${opts.name}:${rawKey}`;
+      const now = Date.now();
+      const cutoff = now - opts.windowMs;
+      const list = (buckets.get(key) || []).filter((ts) => ts > cutoff);
+      if (list.length >= opts.max) {
+        res.status(429).json({
+          ok: false,
+          code: 'rate_limited',
+          error: 'Too many financial requests. Please wait a moment and try again.',
+        });
+        return;
+      }
+      list.push(now);
+      buckets.set(key, list);
+      if (buckets.size > 5000) {
+        for (const [k, v] of buckets.entries()) {
+          if (v.length === 0 || v[v.length - 1] <= cutoff) buckets.delete(k);
+        }
+      }
+      next();
+    };
+  };
+
+  const walletWriteRateLimit = createFinancialRateLimiter({ windowMs: 10_000, max: 30, name: 'wallet_write' });
+  const withdrawRateLimit = createFinancialRateLimiter({ windowMs: 60_000, max: 6, name: 'withdraw' });
+  const adminWalletRateLimit = createFinancialRateLimiter({ windowMs: 60_000, max: 30, name: 'admin_wallet' });
+
+  // Authoritative Durable Firestore Wallet Service — PRIMARY DB ONLY (never reads secondary mirror as money!)
+  const durableWallet = new DurableWalletService({
+    getPrimaryAdapter: async () => {
+      const db = await getPrimaryAdminDb();
+      return db ? wrapFirestoreAdmin(db) : null;
+    },
+    onCommittedMirror: async (account) => {
+      const availMajor = centsToMajor(account.availableBalance);
+      const fakeMajor = centsToMajor(account.fakeBalance);
+      const totalMajor = centsToMajor(account.availableBalance + account.fakeBalance);
+      await Promise.allSettled([
+        mirrorAdminDocSet('users', account.uid, {
+          balance: totalMajor,
+          realBalance: availMajor,
+          fakeBalance: fakeMajor,
+          reservedBalance: centsToMajor(account.reservedBalance),
+          accountVersion: account.accountVersion,
+        }),
+        mirrorAdminDocSet('playerSummaries', account.uid, {
+          uid: account.uid,
+          balance: totalMajor,
+          realBalance: availMajor,
+          fakeBalance: fakeMajor,
+          reservedBalance: centsToMajor(account.reservedBalance),
+          totalDeposited: centsToMajor(account.totalDeposits),
+          totalWithdrawn: centsToMajor(account.totalWithdrawals),
+          updatedAtIso: account.updatedAt,
+        }),
+        mirrorRecordToFreeDbs('wallets', account.uid, {
+          uid: account.uid,
+          balance: totalMajor,
+          realBalance: availMajor,
+          fakeBalance: fakeMajor,
+          reservedBalance: centsToMajor(account.reservedBalance),
+          totalDeposits: centsToMajor(account.totalDeposits),
+          totalWithdrawals: centsToMajor(account.totalWithdrawals),
+          accountVersion: account.accountVersion,
+          updatedAt: account.updatedAt,
+        }),
+      ]);
+    },
+    logMirrorFailure: (uid, err) => {
+      console.error(
+        `[durable-wallet] post-commit mirror failed uid=${uid} (primary transaction remains committed):`,
+        err instanceof Error ? err.message : String(err)
+      );
+    },
+  });
+
+  app.get('/api/health', async (_req, res) => {
+    const info = getPrimaryProjectInfo();
+    const primaryDbReady = Boolean(await durableWallet.isAvailable());
+    res.json({
+      ok: true,
+      service: 'swaribet-api',
+      timestamp: new Date().toISOString(),
+      primaryDbConfigured: primaryDbReady,
+      durableWalletMode: primaryDbReady ? 'firestore-primary-transactions' : 'awaiting-primary-service-account',
+      primaryProjectId: info.projectId,
+      freeBackupDbsActive: getFreeDbPublicStatus().activeCount,
+    });
   });
 
   app.get('/api/crash/sync', (_req, res) => {
@@ -4277,14 +4422,21 @@ async function startServer() {
     raw: unknown,
     fallbackUrls: Array<{ url: string; label: string; uploadedAtIso?: string }> = []
   ): LogoHistoryRecord[] {
-    const seen = new Set<string>();
+    const seenUrls = new Set<string>();
+    const seenIds = new Set<string>();
     const out: LogoHistoryRecord[] = [];
     const pushItem = (urlRaw: unknown, idRaw?: unknown, labelRaw?: unknown, isoRaw?: unknown) => {
       const url = sanitizeMediaUrl(urlRaw);
-      if (!url || seen.has(url)) return;
-      seen.add(url);
+      if (!url || seenUrls.has(url)) return;
+      seenUrls.add(url);
       const idHash = crypto.createHash('sha1').update(url).digest('hex').slice(0, 10);
-      const id = String(idRaw || `logo_${idHash}`).trim().slice(0, 64) || `logo_${idHash}`;
+      const rawStr = typeof idRaw === 'string' ? idRaw.trim().slice(0, 64) : '';
+      let id = !rawStr || rawStr === 'logo_w1000x1000' || seenIds.has(rawStr) ? `logo_${idHash}` : rawStr;
+      let suffix = 2;
+      while (seenIds.has(id)) {
+        id = `logo_${idHash}_${suffix++}`;
+      }
+      seenIds.add(id);
       const label = String(labelRaw || '').trim().slice(0, 60);
       const uploadedAtIso =
         typeof isoRaw === 'string' && !Number.isNaN(Date.parse(isoRaw))
@@ -4321,12 +4473,15 @@ async function startServer() {
     return sanitizeLogoHistory(baseList, additions);
   }
 
+  const DEFAULT_SERVER_LOGO_URL = '/swaribet-logo.png';
+  const DEFAULT_SERVER_FAVICON_URL = '/favicon-192x192.png';
+
   function defaultSiteConfig(): SiteConfigStore {
     return {
       siteName: 'SwariBet',
-      logoUrl: '',
-      faviconUrl: '',
-      appLogoUrl: '',
+      logoUrl: DEFAULT_SERVER_LOGO_URL,
+      faviconUrl: DEFAULT_SERVER_FAVICON_URL,
+      appLogoUrl: DEFAULT_SERVER_LOGO_URL,
       logoHistory: [],
       openingAnimation: 'kinetic',
       openingAnimationUrl: '',
@@ -4359,9 +4514,9 @@ async function startServer() {
         const dailyUrl = sanitizeMediaUrl(parsed.dailyJackpotBgUrl);
         const casinoUrl = sanitizeMediaUrl(parsed.casinoBgUrl);
         const virtualsUrl = sanitizeMediaUrl(parsed.virtualsBgUrl);
-        const parsedLogoUrl = sanitizeMediaUrl(parsed.logoUrl);
-        const parsedFaviconUrl = sanitizeMediaUrl(parsed.faviconUrl);
-        const parsedAppLogoUrl = sanitizeMediaUrl(parsed.appLogoUrl);
+        const parsedLogoUrl = sanitizeMediaUrl(parsed.logoUrl) || DEFAULT_SERVER_LOGO_URL;
+        const parsedFaviconUrl = sanitizeMediaUrl(parsed.faviconUrl) || DEFAULT_SERVER_FAVICON_URL;
+        const parsedAppLogoUrl = sanitizeMediaUrl(parsed.appLogoUrl) || DEFAULT_SERVER_LOGO_URL;
         const parsedUpdatedIso = String(parsed.updatedAtIso || '');
         siteConfig = {
           siteName: String(parsed.siteName || 'SwariBet').slice(0, 40) || 'SwariBet',
@@ -4410,7 +4565,13 @@ async function startServer() {
       | 'walletUpdate'
       | 'casinoControl'
       | 'notification'
-      | 'betUpdated',
+      | 'betUpdated'
+      | 'crashChat'
+      | 'crashRain'
+      | 'crashFreeBets'
+      | 'crashLiveRoom'
+      | 'sessionConflict'
+      | 'gameConflict',
     payload?: unknown
   ) {
     if (realtimeSseClients.size === 0) return;
@@ -4431,6 +4592,8 @@ async function startServer() {
     url: string;
     playSound: boolean;
     variant: 'default' | 'deposit' | 'alert';
+    textOnly?: boolean;
+    category?: 'sports' | 'casino' | 'general';
     createdAtIso: string;
   }
   const NOTIFICATIONS_INBOX_FILE = path.join(dataDir, 'notifications_inbox.json');
@@ -4446,13 +4609,19 @@ async function startServer() {
     // Start fresh if unreadable
   }
   const persistNotificationsInboxSync = () => {
+    const snapshot = recentBroadcastNotifications.slice(0, 50);
     try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
       const tmp = `${NOTIFICATIONS_INBOX_FILE}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(recentBroadcastNotifications.slice(0, 50), null, 2));
+      fs.writeFileSync(tmp, JSON.stringify(snapshot, null, 2));
       fs.renameSync(tmp, NOTIFICATIONS_INBOX_FILE);
     } catch {
       // Non-fatal
     }
+    void mirrorAdminDocSet('adminSettings', 'notificationsInbox', {
+      items: snapshot,
+      updatedAtIso: new Date().toISOString(),
+    }).catch(() => {});
   };
 
   // Ensure live notifications inbox always includes fresh clickable links to top games & 24/7 support
@@ -4562,6 +4731,7 @@ async function startServer() {
         'public',
         siteConfig as unknown as Record<string, unknown>
       ).catch(() => {});
+      void mirrorRecordToFreeDbs('siteConfig', 'public', siteConfig).catch(() => {});
     }
   }
 
@@ -4581,9 +4751,9 @@ async function startServer() {
         const dailyUrl = sanitizeMediaUrl(remote.dailyJackpotBgUrl);
         const casinoUrl = sanitizeMediaUrl(remote.casinoBgUrl);
         const virtualsUrl = sanitizeMediaUrl(remote.virtualsBgUrl);
-        const remoteLogoUrl = sanitizeMediaUrl(remote.logoUrl);
-        const remoteFaviconUrl = sanitizeMediaUrl(remote.faviconUrl);
-        const remoteAppLogoUrl = sanitizeMediaUrl(remote.appLogoUrl);
+        const remoteLogoUrl = sanitizeMediaUrl(remote.logoUrl) || DEFAULT_SERVER_LOGO_URL;
+        const remoteFaviconUrl = sanitizeMediaUrl(remote.faviconUrl) || DEFAULT_SERVER_FAVICON_URL;
+        const remoteAppLogoUrl = sanitizeMediaUrl(remote.appLogoUrl) || DEFAULT_SERVER_LOGO_URL;
         const nextRemoteConfig: SiteConfigStore = {
           siteName: String(remote.siteName || 'SwariBet').slice(0, 40) || 'SwariBet',
           logoUrl: remoteLogoUrl,
@@ -5010,7 +5180,7 @@ async function startServer() {
     });
   });
 
-  // Admin AI Notification Composer (Gemini gemini-helium using server-side key)
+  // Admin AI Notification Composer (Gemini 3.5 Flash-Lite primary + free AI fallback chain)
   app.post('/api/admin/notifications/ai-generate', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     const prompt = String(req.body?.prompt || '').trim().slice(0, 500);
     const tone = String(req.body?.tone || 'exciting').trim().slice(0, 40);
@@ -5019,42 +5189,31 @@ async function startServer() {
       return;
     }
     const { key: apiKey } = await resolveGeminiApiKey();
-    if (!apiKey) {
-      res.status(503).json({
-        ok: false,
-        error: 'Gemini API key is not configured. Add it in Admin Studio first.',
-      });
-      return;
-    }
     const gamesList = CASINO_GAMES.map((g) => g.title).slice(0, 20).join(', ');
     const limits = sasaPayStore.getSettings().limits;
     try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: `Write a crisp Kenyan betting notification message for SwariBet.\nTopic: ${prompt}\nTone: ${tone}`,
-        system_instruction: `You write short, high-converting push notifications for SwariBet (Kenya, licensed BCLB 42098). Current deposit min is KES ${limits.minDeposit}, withdraw min is KES ${limits.minWithdraw}. Popular games on SwariBet include: ${gamesList}. Never promise guaranteed wins. Return valid JSON matching the schema with title (max 70 chars), body (max 210 chars), url (one of "/", "/live", "/jackpot", "/casino", "/mybets"), and variant ("alert", "deposit", or "default").`,
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              title: { type: 'string' },
-              body: { type: 'string' },
-              url: { type: 'string' },
-              variant: { type: 'string' },
-            },
-            required: ['title', 'body', 'url', 'variant'],
+      const aiRes = await generateFreeAiText({
+        geminiApiKey: apiKey,
+        prompt: `Write a crisp Kenyan betting notification message for SwariBet.\nTopic: ${prompt}\nTone: ${tone}`,
+        systemInstruction: `You write short, high-converting push notifications for SwariBet (Kenya, licensed BCLB 42098). Current deposit min is KES ${limits.minDeposit}, withdraw min is KES ${limits.minWithdraw}. Popular games on SwariBet include: ${gamesList}. Never promise guaranteed wins. Return valid JSON with keys: title (max 70 chars), body (max 210 chars), url (one of "/", "/live", "/jackpot", "/casino", "/mybets"), and variant ("alert", "deposit", or "default").`,
+        requireJson: true,
+        jsonSchema: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            body: { type: 'string' },
+            url: { type: 'string' },
+            variant: { type: 'string' },
           },
+          required: ['title', 'body', 'url', 'variant'],
         },
+        maxTokens: 420,
       });
-      const raw = interaction.output_text?.trim() || '{}';
-      const parsed = JSON.parse(raw) as { title?: string; body?: string; url?: string; variant?: string };
+      if (!aiRes.ok) {
+        res.status(502).json({ ok: false, error: aiRes.error || 'AI generation failed.' });
+        return;
+      }
+      const parsed = JSON.parse(aiRes.text || '{}') as { title?: string; body?: string; url?: string; variant?: string };
       const title = String(parsed.title || 'SwariBet Update').trim().slice(0, 80);
       const body = String(parsed.body || '').trim().slice(0, 240);
       const allowedUrls = new Set(['/', '/live', '/jackpot', '/casino', '/mybets']);
@@ -5065,11 +5224,11 @@ async function startServer() {
         res.status(502).json({ ok: false, error: 'AI returned an empty message. Try a clearer prompt.' });
         return;
       }
-      res.json({ ok: true, title, body, url, variant });
+      res.json({ ok: true, title, body, url, variant, provider: aiRes.provider, model: aiRes.model });
     } catch (err) {
       res.status(502).json({
         ok: false,
-        error: err instanceof Error ? `AI generator error: ${err.message}` : 'Could not generate message.',
+        error: `AI generator error: ${formatGeminiApiError(err)}`,
       });
     }
   });
@@ -5118,7 +5277,7 @@ async function startServer() {
 
   interface AiAutoPostLogEntry {
     id: string;
-    mode: 'daily' | 'new_clients' | 'manual' | 'new_device' | 'welcome_client';
+    mode: 'daily' | 'new_clients' | 'manual' | 'new_device' | 'welcome_client' | 'text_popups';
     status: 'ok' | 'partial' | 'error';
     postTitle: string;
     pushTitle: string;
@@ -5139,6 +5298,11 @@ async function startServer() {
     dailyNewClientsPushEnabled: boolean;
     newDevicePushEnabled: boolean;
     gmailEnabled: boolean;
+    autoTextPopupsEnabled: boolean;
+    sportsTextAlertsEnabled: boolean;
+    casinoTextAlertsEnabled: boolean;
+    autoPopupIntervalMinutes: number;
+    lastAutoPopupAtMs: number;
     dailyScheduleHourEat: number;
     lastDailyRunEatDate: string;
     lastNewClientRunEatDate: string;
@@ -5155,6 +5319,11 @@ async function startServer() {
     dailyNewClientsPushEnabled: true,
     newDevicePushEnabled: true,
     gmailEnabled: true,
+    autoTextPopupsEnabled: true,
+    sportsTextAlertsEnabled: true,
+    casinoTextAlertsEnabled: true,
+    autoPopupIntervalMinutes: 180,
+    lastAutoPopupAtMs: 0,
     dailyScheduleHourEat: 9,
     lastDailyRunEatDate: '',
     lastNewClientRunEatDate: '',
@@ -5172,6 +5341,15 @@ async function startServer() {
       if (typeof parsed.dailyNewClientsPushEnabled === 'boolean') aiAutomationState.dailyNewClientsPushEnabled = parsed.dailyNewClientsPushEnabled;
       if (typeof parsed.newDevicePushEnabled === 'boolean') aiAutomationState.newDevicePushEnabled = parsed.newDevicePushEnabled;
       if (typeof parsed.gmailEnabled === 'boolean') aiAutomationState.gmailEnabled = parsed.gmailEnabled;
+      if (typeof parsed.autoTextPopupsEnabled === 'boolean') aiAutomationState.autoTextPopupsEnabled = parsed.autoTextPopupsEnabled;
+      if (typeof parsed.sportsTextAlertsEnabled === 'boolean') aiAutomationState.sportsTextAlertsEnabled = parsed.sportsTextAlertsEnabled;
+      if (typeof parsed.casinoTextAlertsEnabled === 'boolean') aiAutomationState.casinoTextAlertsEnabled = parsed.casinoTextAlertsEnabled;
+      if (typeof parsed.autoPopupIntervalMinutes === 'number' && Number.isFinite(parsed.autoPopupIntervalMinutes)) {
+        aiAutomationState.autoPopupIntervalMinutes = Math.max(15, Math.min(1440, Math.round(parsed.autoPopupIntervalMinutes)));
+      }
+      if (typeof parsed.lastAutoPopupAtMs === 'number' && Number.isFinite(parsed.lastAutoPopupAtMs)) {
+        aiAutomationState.lastAutoPopupAtMs = Math.max(0, Math.round(parsed.lastAutoPopupAtMs));
+      }
       if (typeof parsed.dailyScheduleHourEat === 'number' && Number.isFinite(parsed.dailyScheduleHourEat)) {
         aiAutomationState.dailyScheduleHourEat = Math.max(0, Math.min(23, Math.round(parsed.dailyScheduleHourEat)));
       }
@@ -5192,13 +5370,418 @@ async function startServer() {
   }
 
   function persistAiAutomationSync() {
+    const payload = {
+      ...aiAutomationState,
+      logs: aiAutomationState.logs.slice(0, 40),
+      updatedAtIso: new Date().toISOString(),
+    };
     try {
       fs.mkdirSync(DATA_DIR, { recursive: true });
       const tmp = `${AI_AUTOMATION_FILE}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ ...aiAutomationState, logs: aiAutomationState.logs.slice(0, 40) }, null, 2));
+      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
       fs.renameSync(tmp, AI_AUTOMATION_FILE);
     } catch {
       // Ignore write error
+    }
+    void mirrorAdminDocSet('adminSettings', 'aiAutomation', {
+      enabled: payload.enabled,
+      dailyAutoPostEnabled: payload.dailyAutoPostEnabled,
+      dailyPushEnabled: payload.dailyPushEnabled,
+      dailyNewClientsPushEnabled: payload.dailyNewClientsPushEnabled,
+      newDevicePushEnabled: payload.newDevicePushEnabled,
+      gmailEnabled: payload.gmailEnabled,
+      autoTextPopupsEnabled: payload.autoTextPopupsEnabled,
+      sportsTextAlertsEnabled: payload.sportsTextAlertsEnabled,
+      casinoTextAlertsEnabled: payload.casinoTextAlertsEnabled,
+      autoPopupIntervalMinutes: payload.autoPopupIntervalMinutes,
+      lastAutoPopupAtMs: payload.lastAutoPopupAtMs,
+      dailyScheduleHourEat: payload.dailyScheduleHourEat,
+      lastDailyRunEatDate: payload.lastDailyRunEatDate,
+      lastNewClientRunEatDate: payload.lastNewClientRunEatDate,
+      logs: payload.logs.slice(0, 25),
+      updatedAtIso: payload.updatedAtIso,
+    }).catch(() => {});
+  }
+
+  // ---------------------------------------------------------------------------
+  // Permanent Server-Side Auto SMS Config & Sender (Admin-only Firestore doc)
+  // ---------------------------------------------------------------------------
+  interface SmsSettingsStore {
+    provider: 'africastalking' | 'twilio' | 'none';
+    atUsername: string;
+    atApiKey: string;
+    atSenderId: string;
+    twilioAccountSid: string;
+    twilioAuthToken: string;
+    twilioFromNumber: string;
+    autoSmsEnabled: boolean;
+    smsOnDeposit: boolean;
+    smsOnWithdraw: boolean;
+    smsOnAdminWithdraw: boolean;
+    smsOnWelcome: boolean;
+    alertPhone: string;
+    updatedAtIso: string;
+  }
+
+  const SMS_CONFIG_FILE = path.join(DATA_DIR, 'sms_config.json');
+  const defaultSmsConfig = (): SmsSettingsStore => ({
+    provider: process.env.AFRICASTALKING_API_KEY
+      ? 'africastalking'
+      : process.env.TWILIO_ACCOUNT_SID
+      ? 'twilio'
+      : 'none',
+    atUsername: String(process.env.AFRICASTALKING_USERNAME || '').trim(),
+    atApiKey: String(process.env.AFRICASTALKING_API_KEY || '').trim(),
+    atSenderId: String(process.env.AFRICASTALKING_SENDER_ID || 'SWARI').trim(),
+    twilioAccountSid: String(process.env.TWILIO_ACCOUNT_SID || '').trim(),
+    twilioAuthToken: String(process.env.TWILIO_AUTH_TOKEN || '').trim(),
+    twilioFromNumber: String(process.env.TWILIO_FROM_NUMBER || '').trim(),
+    autoSmsEnabled: false,
+    smsOnDeposit: true,
+    smsOnWithdraw: true,
+    smsOnAdminWithdraw: true,
+    smsOnWelcome: false,
+    alertPhone: '',
+    updatedAtIso: new Date().toISOString(),
+  });
+  let smsConfigStore: SmsSettingsStore = defaultSmsConfig();
+  try {
+    if (fs.existsSync(SMS_CONFIG_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(SMS_CONFIG_FILE, 'utf8')) as Partial<SmsSettingsStore>;
+      smsConfigStore = { ...smsConfigStore, ...parsed };
+    }
+  } catch {
+    // Keep defaults
+  }
+
+  function persistSmsConfigSync(skipMirror = false) {
+    smsConfigStore.updatedAtIso = new Date().toISOString();
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const tmp = `${SMS_CONFIG_FILE}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(smsConfigStore, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, SMS_CONFIG_FILE);
+    } catch {
+      // Non-fatal
+    }
+    if (!skipMirror) {
+      void mirrorAdminDocSet(
+        'adminSettings',
+        'sms',
+        smsConfigStore as unknown as Record<string, unknown>
+      ).catch(() => {});
+    }
+  }
+
+  function getPublicSmsConfig() {
+    const mask = (s: string) => (s && s.length > 6 ? `${s.slice(0, 3)}••••${s.slice(-3)}` : s ? '••••' : '');
+    const atKey = smsConfigStore.atApiKey || String(process.env.AFRICASTALKING_API_KEY || '').trim();
+    const atUser = smsConfigStore.atUsername || String(process.env.AFRICASTALKING_USERNAME || '').trim();
+    const twSid = smsConfigStore.twilioAccountSid || String(process.env.TWILIO_ACCOUNT_SID || '').trim();
+    const twTok = smsConfigStore.twilioAuthToken || String(process.env.TWILIO_AUTH_TOKEN || '').trim();
+    const twFrom = smsConfigStore.twilioFromNumber || String(process.env.TWILIO_FROM_NUMBER || '').trim();
+    return {
+      provider: smsConfigStore.provider,
+      atUsername: atUser,
+      atApiKeyConfigured: Boolean(atKey),
+      atApiKeyMasked: mask(atKey),
+      atSenderId: smsConfigStore.atSenderId || String(process.env.AFRICASTALKING_SENDER_ID || 'SWARI').trim(),
+      twilioAccountSid: twSid,
+      twilioAuthTokenConfigured: Boolean(twTok),
+      twilioAuthTokenMasked: mask(twTok),
+      twilioFromNumber: twFrom,
+      autoSmsEnabled: Boolean(smsConfigStore.autoSmsEnabled),
+      smsOnDeposit: Boolean(smsConfigStore.smsOnDeposit),
+      smsOnWithdraw: Boolean(smsConfigStore.smsOnWithdraw),
+      smsOnAdminWithdraw: Boolean(smsConfigStore.smsOnAdminWithdraw),
+      smsOnWelcome: Boolean(smsConfigStore.smsOnWelcome),
+      alertPhone: smsConfigStore.alertPhone || '',
+      smsConfigured: Boolean((atKey && atUser) || (twSid && twTok && twFrom)),
+      updatedAtIso: smsConfigStore.updatedAtIso,
+    };
+  }
+
+  async function sendConfiguredSms(
+    toRaw: string,
+    messageRaw: string
+  ): Promise<{ ok: boolean; provider?: string; sent?: number; failed?: number; error?: string; raw?: unknown }> {
+    const message = String(messageRaw || '').trim().slice(0, 480);
+    const recipients = String(toRaw || '')
+      .split(',')
+      .map((s) => s.trim())
+      .map((s) => (/^0[17][0-9]{8}$/.test(s) ? `+254${s.slice(1)}` : s))
+      .filter((s) => /^\+?[0-9]{9,15}$/.test(s))
+      .map((s) => (s.startsWith('+') ? s : `+${s}`))
+      .slice(0, 100);
+    if (!message || recipients.length === 0) {
+      return { ok: false, error: 'Provide valid phone numbers (e.g. +2547XXXXXXXX or 07XXXXXXXX) and a message.' };
+    }
+
+    const atKey = (smsConfigStore.atApiKey || String(process.env.AFRICASTALKING_API_KEY || '')).trim();
+    const atUser = (smsConfigStore.atUsername || String(process.env.AFRICASTALKING_USERNAME || '')).trim();
+    const atFrom = (smsConfigStore.atSenderId || String(process.env.AFRICASTALKING_SENDER_ID || 'SWARI')).trim();
+    const twSid = (smsConfigStore.twilioAccountSid || String(process.env.TWILIO_ACCOUNT_SID || '')).trim();
+    const twToken = (smsConfigStore.twilioAuthToken || String(process.env.TWILIO_AUTH_TOKEN || '')).trim();
+    const twFrom = (smsConfigStore.twilioFromNumber || String(process.env.TWILIO_FROM_NUMBER || '')).trim();
+
+    const preferTwilio = smsConfigStore.provider === 'twilio';
+
+    const tryAt = async () => {
+      if (!atKey || !atUser) return null;
+      const endpoint =
+        atUser.toLowerCase() === 'sandbox'
+          ? 'https://api.sandbox.africastalking.com/version1/messaging'
+          : 'https://api.africastalking.com/version1/messaging';
+      const form = new URLSearchParams({
+        username: atUser,
+        to: recipients.join(','),
+        message,
+        ...(atFrom && atUser.toLowerCase() !== 'sandbox' ? { from: atFrom } : {}),
+      });
+      const smsRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          apiKey: atKey,
+        },
+        body: form.toString(),
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = (await smsRes.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!smsRes.ok) {
+        return { ok: false, provider: 'africastalking', error: `SMS failed (HTTP ${smsRes.status}).`, raw: data };
+      }
+      return { ok: true, provider: 'africastalking', sent: recipients.length, raw: data };
+    };
+
+    const tryTwilio = async () => {
+      if (!twSid || !twToken || !twFrom) return null;
+      let sent = 0;
+      let failed = 0;
+      let lastError = '';
+      const authHeader = `Basic ${Buffer.from(`${twSid}:${twToken}`).toString('base64')}`;
+      for (const phone of recipients) {
+        try {
+          const form = new URLSearchParams({ To: phone, From: twFrom, Body: message });
+          const r = await fetch(
+            `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twSid)}/Messages.json`,
+            {
+              method: 'POST',
+              headers: { Authorization: authHeader, 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: form.toString(),
+              signal: AbortSignal.timeout(15000),
+            }
+          );
+          if (r.ok) sent += 1;
+          else {
+            failed += 1;
+            lastError = `HTTP ${r.status}`;
+          }
+        } catch (err) {
+          failed += 1;
+          lastError = err instanceof Error ? err.message : 'Network error';
+        }
+      }
+      return { ok: sent > 0, provider: 'twilio', sent, failed, ...(lastError ? { error: lastError } : {}) };
+    };
+
+    try {
+      const first = preferTwilio ? await tryTwilio() : await tryAt();
+      if (first) return first;
+      const second = preferTwilio ? await tryAt() : await tryTwilio();
+      if (second) return second;
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'SMS request failed.' };
+    }
+    return {
+      ok: false,
+      error:
+        'SMS provider is not configured. Save Africa\'s Talking or Twilio credentials in Admin → Auto SMS Settings.',
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Permanent Admin Direct SasaPay Withdrawal Records (Admin-only Firestore)
+  // ---------------------------------------------------------------------------
+  interface AdminDirectWithdrawalRecord {
+    reference: string;
+    b2cRequestId?: string;
+    conversationId?: string;
+    amount: number;
+    currency: string;
+    channel: 'mpesa' | 'airtel' | 'sasapay_wallet';
+    networkCode: string;
+    recipientPhone: string;
+    reason: string;
+    status: 'submitted' | 'completed' | 'failed';
+    resultDesc: string;
+    environment: 'sandbox' | 'production';
+    actorEmail: string;
+    createdAtIso: string;
+  }
+
+  const ADMIN_DIRECT_WITHDRAWALS_FILE = path.join(DATA_DIR, 'admin_direct_withdrawals.json');
+  let adminDirectWithdrawals: AdminDirectWithdrawalRecord[] = [];
+  try {
+    if (fs.existsSync(ADMIN_DIRECT_WITHDRAWALS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(ADMIN_DIRECT_WITHDRAWALS_FILE, 'utf8'));
+      if (Array.isArray(parsed)) adminDirectWithdrawals = parsed.slice(0, 200);
+    }
+  } catch {
+    adminDirectWithdrawals = [];
+  }
+
+  function persistAdminDirectWithdrawalsSync(latest?: AdminDirectWithdrawalRecord) {
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const tmp = `${ADMIN_DIRECT_WITHDRAWALS_FILE}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(adminDirectWithdrawals.slice(0, 200), null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, ADMIN_DIRECT_WITHDRAWALS_FILE);
+    } catch {
+      // Non-fatal
+    }
+    if (latest) {
+      void mirrorAdminDocSet(
+        'adminDirectWithdrawals',
+        latest.reference,
+        latest as unknown as Record<string, unknown>
+      ).catch(() => {});
+    }
+    void mirrorAdminDocSet('adminSettings', 'directWithdrawalsHistory', {
+      items: adminDirectWithdrawals.slice(0, 80),
+      updatedAtIso: new Date().toISOString(),
+    }).catch(() => {});
+  }
+
+  // Boot-time hydration: restore ALL permanent admin settings & credentials from Firestore
+  async function hydratePermanentAdminConfigsFromFirestore(): Promise<void> {
+    try {
+      const [remoteInt, remoteSasa, remoteAi, remoteInbox, remoteSms, remoteDirectWdr] = await Promise.all([
+        readAdminDoc<Partial<AdminIntegrationsStore>>('adminIntegrations', 'config').catch(() => null),
+        readAdminDoc<{
+          environment?: 'sandbox' | 'production';
+          channels?: Record<string, boolean>;
+          limits?: Record<string, number>;
+          updatedAtIso?: string;
+        }>('sasapayConfig', 'public').catch(() => null),
+        readAdminDoc<Partial<AiAutomationState> & { updatedAtIso?: string }>('adminSettings', 'aiAutomation').catch(() => null),
+        readAdminDoc<{ items?: BroadcastNotificationRecord[] }>('adminSettings', 'notificationsInbox').catch(() => null),
+        readAdminDoc<Partial<SmsSettingsStore>>('adminSettings', 'sms').catch(() => null),
+        readAdminDoc<{ items?: AdminDirectWithdrawalRecord[] }>('adminSettings', 'directWithdrawalsHistory').catch(() => null),
+      ]);
+
+      if (remoteInt?.payment?.gateways) {
+        const defs = defaultAdminIntegrations();
+        const remoteMs = Date.parse(String(remoteInt.updatedAtIso || '')) || 0;
+        const localMs = Date.parse(String(adminIntegrationsStore.updatedAtIso || '')) || 0;
+        const hasLocalKeys =
+          Boolean(adminIntegrationsStore.sports.apiKey) ||
+          Object.values(adminIntegrationsStore.payment.gateways).some((g) => Boolean(g.apiKey || g.secretKey));
+        if (!hasLocalKeys || remoteMs >= localMs) {
+          adminIntegrationsStore = {
+            payment: {
+              primaryProvider: remoteInt.payment.primaryProvider || defs.payment.primaryProvider,
+              gateways: {
+                sasapay: sanitizeGatewayConfig('sasapay', remoteInt.payment.gateways.sasapay || {}, defs.payment.gateways.sasapay),
+                astropay: sanitizeGatewayConfig('astropay', remoteInt.payment.gateways.astropay || {}, defs.payment.gateways.astropay),
+                paystack: sanitizeGatewayConfig('paystack', remoteInt.payment.gateways.paystack || {}, defs.payment.gateways.paystack),
+                daraja: sanitizeGatewayConfig('daraja', remoteInt.payment.gateways.daraja || {}, defs.payment.gateways.daraja),
+                custom: sanitizeGatewayConfig('custom', remoteInt.payment.gateways.custom || {}, defs.payment.gateways.custom),
+              },
+            },
+            sports: remoteInt.sports
+              ? {
+                  provider: remoteInt.sports.provider === 'custom' ? 'custom' : 'sportscore',
+                  baseUrl: String(remoteInt.sports.baseUrl || defs.sports.baseUrl),
+                  apiKey: String(remoteInt.sports.apiKey || ''),
+                  apiKeyHeader: sanitizeHeaderName(remoteInt.sports.apiKeyHeader, 'X-Api-Key'),
+                  liveEndpoint: sanitizeApiPath(remoteInt.sports.liveEndpoint, defs.sports.liveEndpoint),
+                  fixturesEndpoint: sanitizeApiPath(remoteInt.sports.fixturesEndpoint, defs.sports.fixturesEndpoint),
+                }
+              : adminIntegrationsStore.sports,
+            updatedAtIso: String(remoteInt.updatedAtIso || new Date().toISOString()),
+          };
+          try {
+            if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+            fs.writeFileSync(API_INTEGRATIONS_FILE, JSON.stringify(adminIntegrationsStore, null, 2), { mode: 0o600 });
+          } catch {
+            // Non-fatal
+          }
+          clearSasaPayTokenCache();
+        }
+      }
+
+      if (remoteSasa?.environment || remoteSasa?.channels || remoteSasa?.limits) {
+        sasaPayStore.updateSettings({
+          ...(remoteSasa.environment ? { environment: remoteSasa.environment } : {}),
+          ...(remoteSasa.channels ? { channels: remoteSasa.channels as never } : {}),
+          ...(remoteSasa.limits ? { limits: remoteSasa.limits as never } : {}),
+        });
+      }
+
+      if (remoteAi) {
+        if (typeof remoteAi.enabled === 'boolean') aiAutomationState.enabled = remoteAi.enabled;
+        if (typeof remoteAi.dailyAutoPostEnabled === 'boolean') aiAutomationState.dailyAutoPostEnabled = remoteAi.dailyAutoPostEnabled;
+        if (typeof remoteAi.dailyPushEnabled === 'boolean') aiAutomationState.dailyPushEnabled = remoteAi.dailyPushEnabled;
+        if (typeof remoteAi.dailyNewClientsPushEnabled === 'boolean') aiAutomationState.dailyNewClientsPushEnabled = remoteAi.dailyNewClientsPushEnabled;
+        if (typeof remoteAi.newDevicePushEnabled === 'boolean') aiAutomationState.newDevicePushEnabled = remoteAi.newDevicePushEnabled;
+        if (typeof remoteAi.gmailEnabled === 'boolean') aiAutomationState.gmailEnabled = remoteAi.gmailEnabled;
+        if (typeof remoteAi.autoTextPopupsEnabled === 'boolean') aiAutomationState.autoTextPopupsEnabled = remoteAi.autoTextPopupsEnabled;
+        if (typeof remoteAi.sportsTextAlertsEnabled === 'boolean') aiAutomationState.sportsTextAlertsEnabled = remoteAi.sportsTextAlertsEnabled;
+        if (typeof remoteAi.casinoTextAlertsEnabled === 'boolean') aiAutomationState.casinoTextAlertsEnabled = remoteAi.casinoTextAlertsEnabled;
+        if (typeof remoteAi.autoPopupIntervalMinutes === 'number' && Number.isFinite(remoteAi.autoPopupIntervalMinutes)) {
+          aiAutomationState.autoPopupIntervalMinutes = Math.max(15, Math.min(1440, Math.round(remoteAi.autoPopupIntervalMinutes)));
+        }
+        if (typeof remoteAi.lastAutoPopupAtMs === 'number' && Number.isFinite(remoteAi.lastAutoPopupAtMs)) {
+          aiAutomationState.lastAutoPopupAtMs = Math.max(0, Math.round(remoteAi.lastAutoPopupAtMs));
+        }
+        if (typeof remoteAi.dailyScheduleHourEat === 'number' && Number.isFinite(remoteAi.dailyScheduleHourEat)) {
+          aiAutomationState.dailyScheduleHourEat = Math.max(0, Math.min(23, Math.round(remoteAi.dailyScheduleHourEat)));
+        }
+        if (typeof remoteAi.lastDailyRunEatDate === 'string' && remoteAi.lastDailyRunEatDate) {
+          aiAutomationState.lastDailyRunEatDate = remoteAi.lastDailyRunEatDate;
+        }
+        if (typeof remoteAi.lastNewClientRunEatDate === 'string' && remoteAi.lastNewClientRunEatDate) {
+          aiAutomationState.lastNewClientRunEatDate = remoteAi.lastNewClientRunEatDate;
+        }
+        if (Array.isArray(remoteAi.logs) && remoteAi.logs.length > 0 && aiAutomationState.logs.length === 0) {
+          aiAutomationState.logs = remoteAi.logs.slice(0, 40);
+        }
+      }
+
+      if (Array.isArray(remoteInbox?.items) && remoteInbox.items.length > 0) {
+        const merged = new Map<string, BroadcastNotificationRecord>();
+        for (const item of [...remoteInbox.items, ...recentBroadcastNotifications]) {
+          if (item?.id && !merged.has(item.id)) merged.set(item.id, item);
+        }
+        recentBroadcastNotifications.length = 0;
+        recentBroadcastNotifications.push(
+          ...Array.from(merged.values())
+            .sort((a, b) => (Date.parse(b.createdAtIso) || 0) - (Date.parse(a.createdAtIso) || 0))
+            .slice(0, 50)
+        );
+      }
+
+      if (remoteSms && typeof remoteSms === 'object') {
+        smsConfigStore = { ...smsConfigStore, ...remoteSms };
+        persistSmsConfigSync(true);
+      }
+
+      if (Array.isArray(remoteDirectWdr?.items) && remoteDirectWdr.items.length > 0) {
+        const merged = new Map<string, AdminDirectWithdrawalRecord>();
+        for (const item of [...remoteDirectWdr.items, ...adminDirectWithdrawals]) {
+          if (item?.reference && !merged.has(item.reference)) merged.set(item.reference, item);
+        }
+        adminDirectWithdrawals = Array.from(merged.values())
+          .sort((a, b) => (Date.parse(b.createdAtIso) || 0) - (Date.parse(a.createdAtIso) || 0))
+          .slice(0, 200);
+      }
+
+      // Warm push settings from Firestore so VAPID keys & category flags survive restarts
+      await getPushConfig().catch(() => {});
+    } catch {
+      // Non-fatal hydration warning; local cache remains active
     }
   }
 
@@ -5339,8 +5922,9 @@ async function startServer() {
 
     try {
       const { key: apiKey } = await resolveGeminiApiKey();
-      if (!apiKey) {
-        const errText = 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Admin Studio or environment settings.';
+      const freeAiStatus = getFreeAiStatus(Boolean(apiKey));
+      if (!freeAiStatus.anyConfigured) {
+        const errText = 'No AI provider is configured on the server. Add Groq, OpenRouter, Cloudflare Workers AI, or Ollama in Admin AI Providers, or set GEMINI_API_KEY.';
         recordAiAutomationLog({
           mode: params.mode,
           status: 'error',
@@ -5381,52 +5965,48 @@ async function startServer() {
           ? `Create a warm, energetic daily welcome & first-bet post for NEW SwariBet clients who joined in the last 3 days (${dateKey} EAT). Highlight tonight's real fixtures: ${topMatchesSummary || 'Premier League, EFL & top European football'}, instant M-Pesa deposits from KES ${limits.minDeposit}, and Aviator/Crash games (${gamesList}).${params.customTopic ? `\nAdmin focus: ${params.customTopic}` : ''}`
           : `Create today's autonomous SwariBet highlight post, push notification, and player Gmail digest for ${dateKey} (East Africa Time). Ground it in today's REAL upcoming highlights: ${topMatchesSummary || 'Premier League, EFL & European football'}, jackpots, and top games (${gamesList}). Min deposit KES ${limits.minDeposit}, instant M-Pesa payouts.${params.customTopic ? `\nAdmin focus: ${params.customTopic}` : ''}`;
 
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: promptContext,
-        system_instruction:
-          'You are the autonomous growth editor for SwariBet Kenya (licensed BCLB 42098, 18+ play responsibly, never promise guaranteed wins). Write crisp, modern editorial copy designed to pair with a clean full-bleed 3D widescreen hero photograph — never ask for cluttered poster borders or heavy overlays. Return valid JSON matching the exact schema. Keep postTitle <= 72 chars, postSubtitle <= 160 chars, postBadge <= 22 chars, ctaLabel <= 24 chars, target one of ["sports","live","jackpots","casino","aviator"], coverTheme one of ["sports","live","jackpot","aviator","casino"], pushTitle <= 68 chars, pushBody <= 190 chars, emailSubject <= 90 chars, emailBody <= 520 chars.',
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              postTitle: { type: 'string' },
-              postSubtitle: { type: 'string' },
-              postBadge: { type: 'string' },
-              ctaLabel: { type: 'string' },
-              target: { type: 'string' },
-              coverTheme: { type: 'string' },
-              pushTitle: { type: 'string' },
-              pushBody: { type: 'string' },
-              emailSubject: { type: 'string' },
-              emailBody: { type: 'string' },
-            },
-            required: [
-              'postTitle',
-              'postSubtitle',
-              'postBadge',
-              'ctaLabel',
-              'target',
-              'coverTheme',
-              'pushTitle',
-              'pushBody',
-              'emailSubject',
-              'emailBody',
-            ],
+      const aiRes = await generateFreeAiText({
+        geminiApiKey: apiKey,
+        prompt: promptContext,
+        systemInstruction:
+          'You are the autonomous growth editor for SwariBet Kenya (licensed BCLB 42098, 18+ play responsibly, never promise guaranteed wins). Write crisp, modern editorial copy designed to pair with a clean full-bleed 3D widescreen hero photograph — never ask for cluttered poster borders or heavy overlays. Return valid JSON matching the exact keys: postTitle (<= 72 chars), postSubtitle (<= 160 chars), postBadge (<= 22 chars), ctaLabel (<= 24 chars), target (one of ["sports","live","jackpots","casino","aviator"]), coverTheme (one of ["sports","live","jackpot","aviator","casino"]), pushTitle (<= 68 chars), pushBody (<= 190 chars), emailSubject (<= 90 chars), emailBody (<= 520 chars).',
+        requireJson: true,
+        jsonSchema: {
+          type: 'object',
+          properties: {
+            postTitle: { type: 'string' },
+            postSubtitle: { type: 'string' },
+            postBadge: { type: 'string' },
+            ctaLabel: { type: 'string' },
+            target: { type: 'string' },
+            coverTheme: { type: 'string' },
+            pushTitle: { type: 'string' },
+            pushBody: { type: 'string' },
+            emailSubject: { type: 'string' },
+            emailBody: { type: 'string' },
           },
+          required: [
+            'postTitle',
+            'postSubtitle',
+            'postBadge',
+            'ctaLabel',
+            'target',
+            'coverTheme',
+            'pushTitle',
+            'pushBody',
+            'emailSubject',
+            'emailBody',
+          ],
         },
+        maxTokens: 700,
       });
 
-      const rawJson = interaction.output_text?.trim() || '{}';
-      const parsed = JSON.parse(rawJson) as Record<string, string>;
+      if (!aiRes.ok) {
+        throw new Error(aiRes.error || 'All configured AI providers failed.');
+      }
+
+      const aiProviderNote = aiRes.provider ? ` · AI: ${aiRes.provider}` : '';
+      const parsed = JSON.parse(aiRes.text || '{}') as Record<string, string>;
 
       const postTitle = String(parsed.postTitle || "Tonight's Top Football Highlights").trim().slice(0, 96);
       const postSubtitle = String(parsed.postSubtitle || 'Check live EAT odds on SwariBet and build your multibet.').trim().slice(0, 195);
@@ -5561,7 +6141,7 @@ async function startServer() {
         pushFailed,
         emailSent,
         emailFailed,
-        note: `${publishedAdvert ? 'Published to homepage adverts · ' : ''}Push ${pushSent} sent / ${pushFailed} failed · Gmail ${emailSent} sent / ${emailFailed} failed${emailNote}`,
+        note: `${publishedAdvert ? 'Published to homepage adverts · ' : ''}Push ${pushSent} sent / ${pushFailed} failed · Gmail ${emailSent} sent / ${emailFailed} failed${emailNote}${aiProviderNote}`,
         actor: params.actorEmail || 'system:ai-autonomous',
       });
 
@@ -5605,6 +6185,224 @@ async function startServer() {
     }
   }
 
+  let aiTextPopupsInFlight = false;
+
+  async function runAiTextOnlyPopups(params: {
+    scope?: 'both' | 'sports' | 'casino';
+    customTopic?: string;
+    actorEmail?: string;
+    sendWebPush?: boolean;
+  }): Promise<{
+    ok: boolean;
+    error?: string;
+    notifications: BroadcastNotificationRecord[];
+    sportsNotification?: BroadcastNotificationRecord;
+    casinoNotification?: BroadcastNotificationRecord;
+    pushSent: number;
+    pushFailed: number;
+    log?: AiAutoPostLogEntry;
+  }> {
+    if (aiTextPopupsInFlight) {
+      return {
+        ok: false,
+        error: 'An AI text popup dispatch is already running. Please wait a few seconds.',
+        notifications: [],
+        pushSent: 0,
+        pushFailed: 0,
+      };
+    }
+    const scope = params.scope || 'both';
+    const wantSports = scope === 'sports' || (scope === 'both' && aiAutomationState.sportsTextAlertsEnabled);
+    const wantCasino = scope === 'casino' || (scope === 'both' && aiAutomationState.casinoTextAlertsEnabled);
+    if (!wantSports && !wantCasino) {
+      return {
+        ok: false,
+        error: 'Both Sports and Casino text popup alerts are disabled in AI Automation settings.',
+        notifications: [],
+        pushSent: 0,
+        pushFailed: 0,
+      };
+    }
+
+    aiTextPopupsInFlight = true;
+    try {
+      const { key: apiKey } = await resolveGeminiApiKey();
+      const freeAiStatus = getFreeAiStatus(Boolean(apiKey));
+      if (!freeAiStatus.anyConfigured) {
+        return {
+          ok: false,
+          error: 'No AI provider is configured on the server. Add Gemini, Groq, or OpenRouter first.',
+          notifications: [],
+          pushSent: 0,
+          pushFailed: 0,
+        };
+      }
+
+      const feed = await getLiveSportsbookMatches().catch(() => null);
+      const now = Date.now();
+      const topMatchesSummary = (feed?.matches || [])
+        .filter((m) => isFreshSportsbookMatch(m, now))
+        .slice(0, 6)
+        .map((m) => `${m.homeTeam} vs ${m.awayTeam} (${m.league}, ${m.startTimeLabel || m.kickoff})`)
+        .join('; ');
+      const limits = sasaPayStore.getSettings().limits;
+      const gamesList = CASINO_GAMES.slice(0, 10).map((g) => g.title).join(', ');
+      const { dateKey } = getNairobiDateAndHour(now);
+
+      const promptContext = `Generate crisp, text-only SwariBet popup notifications for ${dateKey} EAT. NO images, NO image links, NO hashtags, NO emojis required — just pure urgent betting/casino alert copy.
+Live Sports highlights: ${topMatchesSummary || 'Premier League, Champions League, EFL & top football matches + Midweek/Mega Jackpots'}.
+Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instant M-Pesa payouts.${params.customTopic ? `\nAdmin focus topic: ${params.customTopic}` : ''}`;
+
+      const aiRes = await generateFreeAiText({
+        geminiApiKey: apiKey,
+        prompt: promptContext,
+        systemInstruction:
+          'You write crisp TEXT-ONLY popup alerts for SwariBet Kenya (18+ play responsibly, never promise guaranteed wins, never include image URLs or HTML). Return valid JSON with exact keys: sportsTitle (<= 58 chars), sportsBody (<= 165 chars), sportsUrl (one of ["/","/live","/jackpot"]), casinoTitle (<= 58 chars), casinoBody (<= 165 chars), casinoUrl (one of ["/aviator","/casino","/casino/play/spribe/aviator"]).',
+        requireJson: true,
+        jsonSchema: {
+          type: 'object',
+          properties: {
+            sportsTitle: { type: 'string' },
+            sportsBody: { type: 'string' },
+            sportsUrl: { type: 'string' },
+            casinoTitle: { type: 'string' },
+            casinoBody: { type: 'string' },
+            casinoUrl: { type: 'string' },
+          },
+          required: ['sportsTitle', 'sportsBody', 'sportsUrl', 'casinoTitle', 'casinoBody', 'casinoUrl'],
+        },
+        maxTokens: 420,
+      });
+
+      if (!aiRes.ok) {
+        throw new Error(aiRes.error || 'AI text popup generation failed.');
+      }
+
+      const parsed = JSON.parse(aiRes.text || '{}') as Record<string, string>;
+      const allowedSportsUrls = new Set(['/', '/live', '/jackpot']);
+      const allowedCasinoUrls = new Set(['/aviator', '/casino', '/casino/play/spribe/aviator']);
+
+      const created: BroadcastNotificationRecord[] = [];
+      let sportsNotif: BroadcastNotificationRecord | undefined;
+      let casinoNotif: BroadcastNotificationRecord | undefined;
+
+      if (wantSports) {
+        const rawUrl = String(parsed.sportsUrl || '/').trim();
+        sportsNotif = {
+          id: `notif_ai_sports_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+          title: String(parsed.sportsTitle || 'Live Sportsbook Odds & Tonight Picks').trim().slice(0, 72),
+          body: String(parsed.sportsBody || 'Check fresh EAT match odds and multibet markets on SwariBet now.').trim().slice(0, 195),
+          url: allowedSportsUrls.has(rawUrl) ? rawUrl : '/',
+          playSound: true,
+          variant: 'alert',
+          textOnly: true,
+          category: 'sports',
+          createdAtIso: new Date().toISOString(),
+        };
+        created.push(sportsNotif);
+      }
+
+      if (wantCasino) {
+        const rawUrl = String(parsed.casinoUrl || '/aviator').trim();
+        casinoNotif = {
+          id: `notif_ai_casino_${Date.now() + 1}_${crypto.randomBytes(2).toString('hex')}`,
+          title: String(parsed.casinoTitle || 'Aviator & Casino Crash Rounds Live').trim().slice(0, 72),
+          body: String(parsed.casinoBody || 'Jump into Aviator, Crash & high-payout slots with instant M-Pesa payouts.').trim().slice(0, 195),
+          url: allowedCasinoUrls.has(rawUrl) ? rawUrl : '/aviator',
+          playSound: true,
+          variant: 'alert',
+          textOnly: true,
+          category: 'casino',
+          createdAtIso: new Date(Date.now() + 1).toISOString(),
+        };
+        created.push(casinoNotif);
+      }
+
+      for (const item of [...created].reverse()) {
+        recentBroadcastNotifications.unshift(item);
+      }
+      if (recentBroadcastNotifications.length > 50) {
+        recentBroadcastNotifications.length = 50;
+      }
+      persistNotificationsInboxSync();
+
+      for (const item of created) {
+        broadcastRealtimeEvent('notification', item);
+      }
+
+      let pushSent = 0;
+      let pushFailed = 0;
+      if (params.sendWebPush !== false) {
+        for (const item of created) {
+          const pushRes = await sendPushNotification({
+            eventId: item.id,
+            category: 'announcements',
+            title: item.title,
+            body: item.body,
+            url: item.url,
+            targetType: 'all',
+            textOnly: true,
+            createdBy: params.actorEmail || 'system:ai-text-popups',
+          }).catch(() => ({ sentCount: 0, failureCount: 0 }));
+          pushSent += pushRes.sentCount || 0;
+          pushFailed += pushRes.failureCount || 0;
+        }
+      }
+
+      aiAutomationState.lastAutoPopupAtMs = Date.now();
+      const summaryTitle =
+        sportsNotif && casinoNotif
+          ? `Sports + Casino Text Popups (${sportsNotif.title.slice(0, 26)}...)`
+          : (sportsNotif || casinoNotif)?.title || 'Text Popup Alert';
+      const log = recordAiAutomationLog({
+        mode: 'text_popups',
+        status: pushFailed > 0 ? 'partial' : 'ok',
+        postTitle: summaryTitle,
+        pushTitle: summaryTitle,
+        pushSent,
+        pushFailed,
+        emailSent: 0,
+        emailFailed: 0,
+        note: `Text-only popups sent (${created.map((c) => c.category).join(' + ')}) · Push ${pushSent} sent / ${pushFailed} failed${aiRes.provider ? ` · AI: ${aiRes.provider}` : ''}`,
+        actor: params.actorEmail || 'system:ai-text-popups',
+      });
+
+      return {
+        ok: true,
+        notifications: created,
+        sportsNotification: sportsNotif,
+        casinoNotification: casinoNotif,
+        pushSent,
+        pushFailed,
+        log,
+      };
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'AI text popup generation failed.';
+      const log = recordAiAutomationLog({
+        mode: 'text_popups',
+        status: 'error',
+        postTitle: 'AI Text Popups Failed',
+        pushTitle: '',
+        pushSent: 0,
+        pushFailed: 0,
+        emailSent: 0,
+        emailFailed: 0,
+        note: errMsg.slice(0, 220),
+        actor: params.actorEmail || 'system:ai-text-popups',
+      });
+      return {
+        ok: false,
+        error: errMsg,
+        notifications: [],
+        pushSent: 0,
+        pushFailed: 0,
+        log,
+      };
+    } finally {
+      aiTextPopupsInFlight = false;
+    }
+  }
+
   app.get('/api/admin/ai-automation/status', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const gmail = getGmailConfigStatus();
@@ -5621,17 +6419,23 @@ async function startServer() {
         dailyNewClientsPushEnabled: aiAutomationState.dailyNewClientsPushEnabled,
         newDevicePushEnabled: aiAutomationState.newDevicePushEnabled,
         gmailEnabled: aiAutomationState.gmailEnabled,
+        autoTextPopupsEnabled: aiAutomationState.autoTextPopupsEnabled,
+        sportsTextAlertsEnabled: aiAutomationState.sportsTextAlertsEnabled,
+        casinoTextAlertsEnabled: aiAutomationState.casinoTextAlertsEnabled,
+        autoPopupIntervalMinutes: aiAutomationState.autoPopupIntervalMinutes,
+        lastAutoPopupAtMs: aiAutomationState.lastAutoPopupAtMs,
         dailyScheduleHourEat: aiAutomationState.dailyScheduleHourEat,
         lastDailyRunEatDate: aiAutomationState.lastDailyRunEatDate,
         lastNewClientRunEatDate: aiAutomationState.lastNewClientRunEatDate,
       },
       gmail,
       geminiConfigured: Boolean(geminiKey),
+      freeAi: getFreeAiStatus(Boolean(geminiKey)),
       envStatus: {
-        gmailUser: Boolean(String(process.env.GMAIL_USER || '').trim()),
-        gmailAppPassword: Boolean(String(process.env.GMAIL_APP_PASSWORD || '').trim()),
+        gmailUser: Boolean(getGmailCredentials().user),
+        gmailAppPassword: Boolean(getGmailCredentials().pass),
         vapidPublicKey: Boolean(pushCfg.vapidPublicKey),
-        firebaseServiceAccount: Boolean(String(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim()),
+        firebaseServiceAccount: Boolean(getServiceAccountStatus().configured),
       },
       audience: {
         totalPlayers: audience.uids.length,
@@ -5643,6 +6447,74 @@ async function startServer() {
     });
   });
 
+  // Free AI Fallback Providers (Gemini 3.5 Flash-Lite primary + Groq & OpenRouter Free)
+  app.get('/api/admin/ai-providers/status', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { key: geminiKey } = await resolveGeminiApiKey();
+    res.json({ ok: true, freeAi: getFreeAiStatus(Boolean(geminiKey)) });
+  });
+
+  app.post('/api/admin/ai-providers/save', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as Record<string, unknown>;
+    const pick = (k: string) => (typeof body[k] === 'string' ? (body[k] as string) : undefined);
+    const saved = saveFreeAiConfig({
+      groqApiKey: pick('groqApiKey'),
+      groqModel: pick('groqModel'),
+      openrouterApiKey: pick('openrouterApiKey'),
+      openrouterModel: pick('openrouterModel'),
+    });
+    if (!saved.ok) {
+      res.status(400).json({ ok: false, error: saved.error });
+      return;
+    }
+    const { key: geminiKey } = await resolveGeminiApiKey();
+    res.json({ ok: true, updated: saved.updated, freeAi: getFreeAiStatus(Boolean(geminiKey)) });
+  });
+
+  app.delete('/api/admin/ai-providers/:provider', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const p = String(req.params.provider || '').toLowerCase();
+    if (p !== 'groq' && p !== 'openrouter') {
+      res.status(400).json({ ok: false, error: 'Unknown AI provider.' });
+      return;
+    }
+    clearFreeAiProvider(p as ConfigurableFreeAiProvider);
+    const { key: geminiKey } = await resolveGeminiApiKey();
+    res.json({ ok: true, cleared: p, freeAi: getFreeAiStatus(Boolean(geminiKey)) });
+  });
+
+  app.post('/api/admin/ai-providers/test', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const requested = typeof req.body?.provider === 'string' ? req.body.provider.trim() : '';
+    const allowed = new Set<FreeAiProviderId>([
+      'gemini-3.5-flash-lite',
+      'groq',
+      'openrouter',
+    ]);
+    const onlyProvider = allowed.has(requested as FreeAiProviderId)
+      ? (requested as FreeAiProviderId)
+      : undefined;
+    const { key: geminiKey } = await resolveGeminiApiKey();
+    const result = await generateFreeAiText({
+      geminiApiKey: geminiKey,
+      prompt: 'Reply with OK',
+      maxTokens: 32,
+      onlyProvider,
+    });
+    if (!result.ok) {
+      res.status(502).json({ ok: false, error: result.error, attempts: result.attempts });
+      return;
+    }
+    res.json({
+      ok: true,
+      provider: result.provider,
+      model: result.model,
+      reply: result.text.slice(0, 80),
+      attempts: result.attempts,
+    });
+  });
+
   app.put('/api/admin/ai-automation/settings', requireFirebaseAuth, requireAdminAuth, (req, res) => {
     const body = req.body || {};
     if (typeof body.enabled === 'boolean') aiAutomationState.enabled = body.enabled;
@@ -5651,6 +6523,12 @@ async function startServer() {
     if (typeof body.dailyNewClientsPushEnabled === 'boolean') aiAutomationState.dailyNewClientsPushEnabled = body.dailyNewClientsPushEnabled;
     if (typeof body.newDevicePushEnabled === 'boolean') aiAutomationState.newDevicePushEnabled = body.newDevicePushEnabled;
     if (typeof body.gmailEnabled === 'boolean') aiAutomationState.gmailEnabled = body.gmailEnabled;
+    if (typeof body.autoTextPopupsEnabled === 'boolean') aiAutomationState.autoTextPopupsEnabled = body.autoTextPopupsEnabled;
+    if (typeof body.sportsTextAlertsEnabled === 'boolean') aiAutomationState.sportsTextAlertsEnabled = body.sportsTextAlertsEnabled;
+    if (typeof body.casinoTextAlertsEnabled === 'boolean') aiAutomationState.casinoTextAlertsEnabled = body.casinoTextAlertsEnabled;
+    if (body.autoPopupIntervalMinutes !== undefined && Number.isFinite(Number(body.autoPopupIntervalMinutes))) {
+      aiAutomationState.autoPopupIntervalMinutes = Math.max(15, Math.min(1440, Math.round(Number(body.autoPopupIntervalMinutes))));
+    }
     if (body.dailyScheduleHourEat !== undefined && Number.isFinite(Number(body.dailyScheduleHourEat))) {
       aiAutomationState.dailyScheduleHourEat = Math.max(0, Math.min(23, Math.round(Number(body.dailyScheduleHourEat))));
     }
@@ -5664,6 +6542,11 @@ async function startServer() {
         dailyNewClientsPushEnabled: aiAutomationState.dailyNewClientsPushEnabled,
         newDevicePushEnabled: aiAutomationState.newDevicePushEnabled,
         gmailEnabled: aiAutomationState.gmailEnabled,
+        autoTextPopupsEnabled: aiAutomationState.autoTextPopupsEnabled,
+        sportsTextAlertsEnabled: aiAutomationState.sportsTextAlertsEnabled,
+        casinoTextAlertsEnabled: aiAutomationState.casinoTextAlertsEnabled,
+        autoPopupIntervalMinutes: aiAutomationState.autoPopupIntervalMinutes,
+        lastAutoPopupAtMs: aiAutomationState.lastAutoPopupAtMs,
         dailyScheduleHourEat: aiAutomationState.dailyScheduleHourEat,
         lastDailyRunEatDate: aiAutomationState.lastDailyRunEatDate,
         lastNewClientRunEatDate: aiAutomationState.lastNewClientRunEatDate,
@@ -5692,6 +6575,27 @@ async function startServer() {
     res.json(result);
   });
 
+  app.post('/api/admin/ai-automation/run-text-popups', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const rawScope = String(req.body?.scope || 'both').trim().toLowerCase();
+    const scope: 'both' | 'sports' | 'casino' =
+      rawScope === 'sports' ? 'sports' : rawScope === 'casino' ? 'casino' : 'both';
+    const customTopic = typeof req.body?.topic === 'string' ? req.body.topic.trim().slice(0, 260) : undefined;
+    const sendWebPush = req.body?.sendWebPush !== false;
+
+    const result = await runAiTextOnlyPopups({
+      scope,
+      customTopic,
+      actorEmail: authUser.email || authUser.uid,
+      sendWebPush,
+    });
+    if (!result.ok) {
+      res.status(result.error?.includes('already running') ? 409 : 400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
   app.post('/api/admin/ai-automation/test-email', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
     const targetEmail = String(req.body?.to || authUser.email || '').trim();
@@ -5713,6 +6617,97 @@ async function startServer() {
       return;
     }
     res.json({ ok: true, to: targetEmail, messageId: result.messageId });
+  });
+
+  app.post('/api/admin/ai-automation/integrations', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const gmailUser = typeof body.gmailUser === 'string' ? body.gmailUser.trim() : undefined;
+      const gmailAppPassword =
+        typeof body.gmailAppPassword === 'string' ? body.gmailAppPassword.trim() : undefined;
+      const vapidPublicKey =
+        typeof body.vapidPublicKey === 'string' ? body.vapidPublicKey.trim() : undefined;
+      const serviceAccountJson =
+        typeof body.serviceAccountJson === 'string' ? body.serviceAccountJson.trim() : undefined;
+
+      const updated: string[] = [];
+
+      if ((gmailUser && gmailUser.length > 0) || (gmailAppPassword && gmailAppPassword.length > 0)) {
+        const gRes = saveGmailCredentials({
+          user: gmailUser || undefined,
+          pass: gmailAppPassword || undefined,
+        });
+        if (!gRes.ok) {
+          res.status(400).json({ ok: false, error: gRes.error || 'Could not save Gmail credentials.' });
+          return;
+        }
+        updated.push('Gmail');
+      }
+
+      if (vapidPublicKey && vapidPublicKey.length > 0) {
+        const pushSaved = await savePushConfig({ vapidPublicKey });
+        if (!pushSaved.ok) {
+          res.status(400).json({ ok: false, error: `VAPID key error: ${pushSaved.error}` });
+          return;
+        }
+        process.env.FIREBASE_VAPID_KEY = pushSaved.settings.vapidPublicKey;
+        process.env.VITE_FIREBASE_VAPID_KEY = pushSaved.settings.vapidPublicKey;
+        await saveFirebaseEnvSettings({
+          FIREBASE_VAPID_KEY: pushSaved.settings.vapidPublicKey,
+          VITE_FIREBASE_VAPID_KEY: pushSaved.settings.vapidPublicKey,
+        }).catch(() => {});
+        updated.push('VAPID Key');
+      }
+
+      if (serviceAccountJson && serviceAccountJson.length > 0) {
+        const saRes = await saveServiceAccountJson(serviceAccountJson, 'primary');
+        if (!saRes.ok) {
+          res.status(400).json({ ok: false, error: `Service Account JSON: ${saRes.error}` });
+          return;
+        }
+        updated.push('Firebase Service Account');
+      }
+
+      if (updated.length === 0) {
+        res.status(400).json({ ok: false, error: 'Enter at least one credential field to save.' });
+        return;
+      }
+
+      const pushCfg = await getPushConfig();
+      const gmail = getGmailConfigStatus();
+      const creds = getGmailCredentials();
+      res.json({
+        ok: true,
+        updated,
+        gmail,
+        envStatus: {
+          gmailUser: Boolean(creds.user),
+          gmailAppPassword: Boolean(creds.pass),
+          vapidPublicKey: Boolean(pushCfg.vapidPublicKey),
+          firebaseServiceAccount: Boolean(getServiceAccountStatus().configured),
+        },
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message.slice(0, 140) : 'Failed to save integrations.',
+      });
+    }
+  });
+
+  app.delete('/api/admin/ai-automation/gmail', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cleared = clearGmailCredentials();
+    const creds = getGmailCredentials();
+    res.json({
+      ok: true,
+      gmail: cleared.status,
+      envStatusPartial: {
+        gmailUser: Boolean(creds.user),
+        gmailAppPassword: Boolean(creds.pass),
+      },
+    });
   });
 
   // Dynamic PNG app icon endpoint (supports ?maskable=1 safe-zone padding for Android WebAPK)
@@ -5808,18 +6803,23 @@ async function startServer() {
     res.send(fallbackPng);
   });
 
-  // Monochrome transparent silhouette badge PNG required by Android notifications (prevents Chrome globe fallback)
+  // Bold monochrome transparent silhouette badge PNG required by Android notifications (replaces browser fallback mark)
   app.get('/api/app-badge.png', async (req, res) => {
     const rawSize = Number(req.query.size || 96);
     const size = Math.min(256, Math.max(48, Number.isFinite(rawSize) ? Math.round(rawSize) : 96));
     res.setHeader('Content-Type', 'image/png');
     res.setHeader('Cache-Control', 'public, max-age=3600');
-    const pad = Math.round(size * 0.14);
-    const stroke = Math.max(2, Math.round(size * 0.06));
-    const fontSize = Math.round(size * 0.52);
+    const pad = Math.round(size * 0.08);
+    const radius = Math.round(size * 0.24);
+    const fontSize = Math.round(size * 0.62);
     const badgeSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-      <rect x="${pad}" y="${pad}" width="${size - pad * 2}" height="${size - pad * 2}" rx="${Math.round(size * 0.22)}" fill="none" stroke="#FFFFFF" stroke-width="${stroke}"/>
-      <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#FFFFFF" font-family="Arial, sans-serif" font-weight="900" font-size="${fontSize}">S</text>
+      <defs>
+        <mask id="s-cut">
+          <rect width="${size}" height="${size}" fill="#FFFFFF"/>
+          <text x="50%" y="55%" dominant-baseline="middle" text-anchor="middle" fill="#000000" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="${fontSize}">S</text>
+        </mask>
+      </defs>
+      <rect x="${pad}" y="${pad}" width="${size - pad * 2}" height="${size - pad * 2}" rx="${radius}" ry="${radius}" fill="#FFFFFF" mask="url(#s-cut)"/>
     </svg>`;
     const badgePng = await sharp(Buffer.from(badgeSvg)).png().toBuffer();
     res.send(badgePng);
@@ -6257,6 +7257,9 @@ async function startServer() {
     appliedToFirestore: boolean;
   }
 
+  const WELCOME_BONUS_MAX_KES = 10_000;
+  const WELCOME_BONUS_CASINO_WAGER_KES = 10_000;
+
   interface PlayerWalletRecord {
     uid: string;
     balance: number;
@@ -6264,6 +7267,11 @@ async function startServer() {
     realBalance: number;
     totalDepositedReal: number;
     totalWithdrawnReal: number;
+    welcomeBonusClaimed?: boolean;
+    welcomeBonusAmount?: number;
+    welcomeBonusGrantedAtMs?: number;
+    casinoWagerProgress?: number;
+    casinoWagerRequired?: number;
     updatedAtMs: number;
     ledger: PlayerWalletLedgerItem[];
     appliedOpIds: string[];
@@ -6339,6 +7347,13 @@ async function startServer() {
     const balance = Math.max(0, Math.min(50_000_000, Number(Number(raw.balance || 0).toFixed(2))));
     const fakeBalance = Math.max(0, Math.min(balance, Number(Number(raw.fakeBalance || 0).toFixed(2))));
     const realBalance = Math.max(0, Number((balance - fakeBalance).toFixed(2)));
+    const welcomeBonusClaimed = Boolean(raw.welcomeBonusClaimed);
+    const welcomeBonusAmount = Math.max(0, Number(Number(raw.welcomeBonusAmount || 0).toFixed(2)));
+    const welcomeBonusGrantedAtMs = Math.max(0, Number(raw.welcomeBonusGrantedAtMs) || 0);
+    const casinoWagerRequired = welcomeBonusClaimed
+      ? Math.max(0, Number(Number(raw.casinoWagerRequired ?? WELCOME_BONUS_CASINO_WAGER_KES).toFixed(2)))
+      : Math.max(0, Number(Number(raw.casinoWagerRequired || 0).toFixed(2)));
+    const casinoWagerProgress = Math.max(0, Number(Number(raw.casinoWagerProgress || 0).toFixed(2)));
     return {
       uid: raw.uid,
       balance,
@@ -6346,6 +7361,11 @@ async function startServer() {
       realBalance,
       totalDepositedReal: Math.max(0, Number(raw.totalDepositedReal) || 0),
       totalWithdrawnReal: Math.max(0, Number(raw.totalWithdrawnReal) || 0),
+      welcomeBonusClaimed,
+      welcomeBonusAmount,
+      welcomeBonusGrantedAtMs,
+      casinoWagerProgress,
+      casinoWagerRequired,
       updatedAtMs: Number(raw.updatedAtMs) || 0,
       ledger: Array.isArray(raw.ledger) ? raw.ledger.slice(0, 40) : [],
       appliedOpIds: Array.isArray(raw.appliedOpIds) ? raw.appliedOpIds.slice(0, 160) : [],
@@ -6355,6 +7375,27 @@ async function startServer() {
       adminAdjustments: Array.isArray(raw.adminAdjustments)
         ? raw.adminAdjustments.slice(0, 40)
         : [],
+    };
+  }
+
+  function buildWelcomeBonusSummary(wallet: PlayerWalletRecord | null | undefined) {
+    const claimed = Boolean(wallet?.welcomeBonusClaimed);
+    const amount = Math.max(0, Number(wallet?.welcomeBonusAmount) || 0);
+    const wagerRequired = claimed ? Math.max(0, Number(wallet?.casinoWagerRequired) || 0) : 0;
+    const wagerProgress = claimed ? Math.max(0, Number(wallet?.casinoWagerProgress) || 0) : 0;
+    const remainingWager =
+      wagerRequired > 0 ? Math.max(0, Number((wagerRequired - wagerProgress).toFixed(2))) : 0;
+    const withdrawalUnlocked = !claimed || wagerRequired <= 0 || wagerProgress >= wagerRequired;
+    const hasPriorDeposits = (wallet?.totalDepositedReal || 0) > 0;
+    const eligible = !claimed && !hasPriorDeposits;
+    return {
+      eligible,
+      claimed,
+      amount,
+      casinoWagerProgress: wagerProgress,
+      casinoWagerRequired: wagerRequired,
+      remainingWager,
+      withdrawalUnlocked,
     };
   }
 
@@ -6371,13 +7412,36 @@ async function startServer() {
     // Ignore unreadable cache
   }
 
+  // Permanent append-only minor-unit real-money ledger (KES cents)
+  const walletLedger = new WalletLedgerEngine({
+    filePath: path.join(dataDir, 'wallet_ledger_v2.json'),
+  });
+  for (const w of playersWalletStore.values()) {
+    if (w.realBalance > 0 && !walletLedger.hasEntries(w.uid)) {
+      void walletLedger.seedOpeningBalance({
+        uid: w.uid,
+        balance: w.realBalance,
+      });
+    }
+  }
+  const getRealBalancesMap = (): Map<string, number> => {
+    const map = new Map<string, number>();
+    for (const [uid, w] of playersWalletStore.entries()) {
+      map.set(uid, w.realBalance);
+    }
+    return map;
+  };
+
   function persistPlayersWalletSync() {
     try {
       if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      const tmp = `${playersWalletFile}.tmp`;
       fs.writeFileSync(
-        playersWalletFile,
-        JSON.stringify(Array.from(playersWalletStore.values()).slice(-1000), null, 2)
+        tmp,
+        JSON.stringify(Array.from(playersWalletStore.values())),
+        'utf8'
       );
+      fs.renameSync(tmp, playersWalletFile);
     } catch {
       // Non-fatal
     }
@@ -6403,17 +7467,189 @@ async function startServer() {
     }
   }
 
+  function hasRecordedWalletActivity(w: PlayerWalletRecord | undefined | null): boolean {
+    if (!w) return false;
+    return (
+      (w.balance || 0) > 0 ||
+      (w.totalDepositedReal || 0) > 0 ||
+      (w.totalWithdrawnReal || 0) > 0 ||
+      (Array.isArray(w.ledger) && w.ledger.length > 0) ||
+      (Array.isArray(w.appliedOpIds) && w.appliedOpIds.length > 0) ||
+      (Array.isArray(w.creditedPaymentRefs) && w.creditedPaymentRefs.length > 0) ||
+      (Array.isArray(w.adminAdjustments) && w.adminAdjustments.length > 0)
+    );
+  }
+
+  const walletFirestoreMirrorChains = new Map<string, Promise<void>>();
+  function mirrorWalletToFirestoreBestEffort(uid: string, wallet: PlayerWalletRecord) {
+    if (!uid) return;
+    const prevChain = walletFirestoreMirrorChains.get(uid) || Promise.resolve();
+    const nextChain = prevChain
+      .catch(() => {})
+      .then(async () => {
+        const latest = playersWalletStore.get(uid) || wallet;
+        const iso = new Date(latest.updatedAtMs || Date.now()).toISOString();
+        await Promise.allSettled([
+          mirrorAdminDocSet('users', uid, {
+            balance: latest.balance,
+            realBalance: latest.realBalance,
+            fakeBalance: latest.fakeBalance,
+          }),
+          mirrorAdminDocSet('playerSummaries', uid, {
+            uid,
+            balance: latest.balance,
+            realBalance: latest.realBalance,
+            fakeBalance: latest.fakeBalance,
+            totalDeposited: latest.totalDepositedReal,
+            totalWithdrawn: latest.totalWithdrawnReal,
+            updatedAtIso: iso,
+          }),
+        ]);
+      })
+      .catch(() => {});
+    walletFirestoreMirrorChains.set(uid, nextChain);
+  }
+
+  const durableWalletStepChains = new Map<string, Promise<void>>();
+  function enqueueDurableWalletStep(uid: string, task: () => Promise<void>) {
+    if (!uid) return;
+    const prevChain = durableWalletStepChains.get(uid) || Promise.resolve();
+    const nextChain = prevChain
+      .catch(() => {})
+      .then(async () => {
+        const ready = await durableWallet.isAvailable();
+        if (!ready) return;
+        await task();
+      })
+      .catch((err) => {
+        console.error(
+          `[durable-wallet] step write failed uid=${uid}:`,
+          err instanceof Error ? err.message : String(err)
+        );
+      });
+    durableWalletStepChains.set(uid, nextChain);
+  }
+
+  function mapDurableLedgerToUiItems(entries: DurableLedgerRecord[]): PlayerWalletLedgerItem[] {
+    return entries.slice(0, 40).map((e) => {
+      const beforeTotal = centsToMajor(e.balanceBefore);
+      const afterTotal = centsToMajor(e.balanceAfter);
+      const rawDelta =
+        e.direction === 'debit'
+          ? -centsToMajor(e.amount)
+          : e.direction === 'credit'
+          ? centsToMajor(e.amount)
+          : 0;
+      const ms = Date.parse(e.createdAt || '') || Date.now();
+      return {
+        id: e.transactionId,
+        label: String(e.description || e.type).slice(0, 140),
+        before: beforeTotal,
+        delta: rawDelta,
+        after: afterTotal,
+        timestamp: new Date(ms).toTimeString().slice(0, 5),
+        createdAtMs: ms,
+        status: e.status === 'pending' ? 'pending' : 'synced',
+      };
+    });
+  }
+
+  async function hydrateServerWalletFromFirestoreIfUninitialized(uid: string): Promise<PlayerWalletRecord> {
+    const existing = playersWalletStore.get(uid);
+    // CRITICAL: Never overwrite a wallet that already has recorded activity (even if its balance is now KSh 0.00!).
+    if (existing && (hasRecordedWalletActivity(existing) || existing.updatedAtMs > 0)) {
+      return existing;
+    }
+    // 1) PRIMARY authority: durable Firestore walletAccounts/{uid} (integer cents + immutable step-by-step ledger)
+    try {
+      const primaryReady = await durableWallet.isAvailable();
+      if (primaryReady) {
+        const acctRes = await durableWallet.getAccount(uid);
+        if (acctRes.ok && acctRes.account && acctRes.account.accountVersion > 0) {
+          const acct = acctRes.account;
+          const availMajor = centsToMajor(acct.availableBalance);
+          const fakeMajor = centsToMajor(acct.fakeBalance);
+          const totalMajor = Number((availMajor + fakeMajor).toFixed(2));
+          const updatedAtMs = Date.parse(acct.updatedAt || '') || Date.now();
+          let hydratedLedger: PlayerWalletLedgerItem[] = [];
+          try {
+            const ledRes = await durableWallet.listLedger(uid, 40);
+            if (ledRes.ok && Array.isArray(ledRes.entries)) {
+              hydratedLedger = mapDurableLedgerToUiItems(ledRes.entries);
+            }
+          } catch {
+            // Keep wallet balance hydrated even if ledger list read fails
+          }
+          const seeded = normalizeServerWalletRecord({
+            uid,
+            balance: totalMajor,
+            fakeBalance: fakeMajor,
+            totalDepositedReal: centsToMajor(acct.totalDeposits),
+            totalWithdrawnReal: centsToMajor(acct.totalWithdrawals),
+            welcomeBonusClaimed: Boolean(acct.welcomeBonusClaimed),
+            welcomeBonusAmount: centsToMajor(acct.welcomeBonusAmountCents || 0),
+            casinoWagerProgress: centsToMajor(acct.casinoWagerProgressCents || 0),
+            casinoWagerRequired: centsToMajor(acct.casinoWagerRequiredCents || 0),
+            updatedAtMs,
+            ledger: hydratedLedger,
+          });
+          playersWalletStore.set(uid, seeded);
+          persistPlayersWalletSync();
+          return seeded;
+        }
+      }
+    } catch {
+      // Fall through to legacy users doc read only when durable wallet is not initialized
+    }
+    // 2) Legacy fallback: users/{uid} (never overwrites an accountVersion > 0 durable wallet)
+    try {
+      const fsUser = await readAdminDoc<Record<string, unknown>>('users', uid);
+      if (fsUser) {
+        const fsTotal = Math.max(0, Number(fsUser.balance) || 0);
+        const fsFake = Math.max(0, Math.min(fsTotal, Number(fsUser.fakeBalance) || 0));
+        const fsReal =
+          fsUser.realBalance !== undefined && Number.isFinite(Number(fsUser.realBalance))
+            ? Math.max(0, Math.min(fsTotal, Number(fsUser.realBalance)))
+            : Math.max(0, Number((fsTotal - fsFake).toFixed(2)));
+        const seeded = normalizeServerWalletRecord({
+          uid,
+          balance: Number((fsReal + fsFake).toFixed(2)),
+          fakeBalance: Number(fsFake.toFixed(2)),
+          totalDepositedReal: existing?.totalDepositedReal ?? 0,
+          totalWithdrawnReal: existing?.totalWithdrawnReal ?? 0,
+          updatedAtMs: Date.now(),
+        });
+        playersWalletStore.set(uid, seeded);
+        persistPlayersWalletSync();
+        if (seeded.realBalance > 0) {
+          void walletLedger.seedOpeningBalance({
+            uid,
+            balance: seeded.realBalance,
+            actor: 'system:firestore_hydration',
+            reference: `opening_${uid}`,
+          });
+        }
+        return seeded;
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+    return getOrInitServerWallet(uid);
+  }
+
   function getOrInitServerWallet(uid: string): PlayerWalletRecord {
     const existing = playersWalletStore.get(uid);
     if (existing) return existing;
     const mon = playersMonitorStore.get(uid);
+    const hasSeedBalance =
+      (mon?.balance || 0) > 0 || (mon?.totalDeposited || 0) > 0 || (mon?.totalWithdrawn || 0) > 0;
     const created = normalizeServerWalletRecord({
       uid,
       balance: mon?.balance ?? 0,
       fakeBalance: mon?.fakeBalance ?? 0,
       totalDepositedReal: mon?.totalDeposited ?? 0,
       totalWithdrawnReal: mon?.totalWithdrawn ?? 0,
-      updatedAtMs: Date.now(),
+      updatedAtMs: hasSeedBalance ? Date.now() : 0,
     });
     playersWalletStore.set(uid, created);
     return created;
@@ -6463,40 +7699,69 @@ async function startServer() {
     >;
     isDeposit?: boolean;
     isWithdrawal?: boolean;
+    isRefund?: boolean;
+    isBonus?: boolean;
+    isCasinoWager?: boolean;
+    isCasinoCancelRefund?: boolean;
+    welcomeBonusGrant?: { amount: number; wagerRequired: number };
     paymentRef?: string;
+    skipLedgerMirror?: boolean;
+    skipDurableStep?: boolean;
   }): PlayerWalletRecord {
     const existing = getOrInitServerWallet(params.uid);
     if (existing.appliedOpIds.includes(params.opId)) {
       return existing;
     }
 
-    const beforeTotal = existing.balance;
-    const beforeReal = existing.realBalance;
-    const beforeFake = existing.fakeBalance;
+    const beforeTotalCents = toMinorUnits(existing.balance);
+    const beforeRealCents = toMinorUnits(existing.realBalance);
+    const beforeFakeCents = toMinorUnits(existing.fakeBalance);
+    const deltaCents = toMinorUnits(Number(params.delta) || 0);
+    if (!Number.isFinite(deltaCents)) {
+      return existing;
+    }
 
-    let nextReal = beforeReal;
-    let nextFake = beforeFake;
-    const delta = Number(params.delta) || 0;
+    let nextRealCents = beforeRealCents;
+    let nextFakeCents = beforeFakeCents;
+    let realUsedCents = 0;
 
     if (params.kind === 'fake') {
-      nextFake = Math.max(0, Math.min(50_000_000, Number((beforeFake + delta).toFixed(2))));
+      if (deltaCents < 0 && beforeFakeCents < Math.abs(deltaCents)) {
+        return existing;
+      }
+      nextFakeCents = Math.max(0, Math.min(5_000_000_000, beforeFakeCents + deltaCents));
     } else if (params.kind === 'real') {
-      nextReal = Math.max(0, Math.min(50_000_000, Number((beforeReal + delta).toFixed(2))));
+      if (deltaCents < 0 && beforeRealCents < Math.abs(deltaCents)) {
+        // Strict zero-balance protection: never silently clamp or allow negative real balances
+        return existing;
+      }
+      nextRealCents = Math.max(0, Math.min(5_000_000_000, beforeRealCents + deltaCents));
     } else {
-      // Wager/Play: losses/stakes consume fake chips first so fake balance cannot convert to cash
-      if (delta < 0) {
-        const stake = Math.abs(delta);
-        const fakeUsed = Math.min(beforeFake, stake);
-        const realUsed = Math.max(0, stake - fakeUsed);
-        nextFake = Number((beforeFake - fakeUsed).toFixed(2));
-        nextReal = Math.max(0, Number((beforeReal - realUsed).toFixed(2)));
+      // Wager/Play: consume fake chips first so promo balance can never convert to real cash
+      if (deltaCents < 0) {
+        const stakeCents = Math.abs(deltaCents);
+        if (beforeFakeCents + beforeRealCents < stakeCents) {
+          // Strict zero-balance protection: reject insufficient stake
+          return existing;
+        }
+        const fakeUsedCents = Math.min(beforeFakeCents, stakeCents);
+        realUsedCents = Math.max(0, stakeCents - fakeUsedCents);
+        nextFakeCents = beforeFakeCents - fakeUsedCents;
+        nextRealCents = beforeRealCents - realUsedCents;
       } else {
-        nextReal = Math.min(50_000_000, Number((beforeReal + delta).toFixed(2)));
+        nextRealCents = Math.min(5_000_000_000, beforeRealCents + deltaCents);
       }
     }
 
-    const nextTotal = Math.min(50_000_000, Number((nextReal + nextFake).toFixed(2)));
-    const actualDelta = Number((nextTotal - beforeTotal).toFixed(2));
+    const beforeTotal = fromMinorUnits(beforeTotalCents);
+    const beforeReal = fromMinorUnits(beforeRealCents);
+    const beforeFake = fromMinorUnits(beforeFakeCents);
+    const nextReal = fromMinorUnits(nextRealCents);
+    const nextFake = fromMinorUnits(nextFakeCents);
+    const nextTotalCents = Math.min(5_000_000_000, nextRealCents + nextFakeCents);
+    const nextTotal = fromMinorUnits(nextTotalCents);
+    const actualDelta = fromMinorUnits(nextTotalCents - beforeTotalCents);
+    const realDeltaCents = nextRealCents - beforeRealCents;
     const now = Date.now();
     const ledgerItem: PlayerWalletLedgerItem = {
       id: params.opId,
@@ -6524,15 +7789,60 @@ async function startServer() {
         ].slice(0, 40)
       : existing.adminAdjustments;
 
+    const curBonusClaimed = Boolean(existing.welcomeBonusClaimed);
+    const curBonusAmt = Math.max(0, Number(existing.welcomeBonusAmount) || 0);
+    const curBonusAt = Math.max(0, Number(existing.welcomeBonusGrantedAtMs) || 0);
+    const curWagerReq = Math.max(0, Number(existing.casinoWagerRequired) || 0);
+    let nextBonusClaimed = curBonusClaimed;
+    let nextBonusAmt = curBonusAmt;
+    let nextBonusAt = curBonusAt;
+    let nextWagerReq = curWagerReq;
+    let nextWagerProgress = Math.max(0, Number(existing.casinoWagerProgress) || 0);
+
+    if (params.welcomeBonusGrant && !curBonusClaimed && params.welcomeBonusGrant.amount > 0) {
+      nextBonusClaimed = true;
+      nextBonusAmt = Number(params.welcomeBonusGrant.amount.toFixed(2));
+      nextBonusAt = now;
+      nextWagerReq = Number(params.welcomeBonusGrant.wagerRequired.toFixed(2));
+      nextWagerProgress = 0;
+    } else if (
+      params.isCasinoWager &&
+      deltaCents < 0 &&
+      nextBonusClaimed &&
+      nextWagerReq > 0 &&
+      realUsedCents > 0
+    ) {
+      nextWagerProgress = Math.min(
+        100_000_000,
+        Number((nextWagerProgress + fromMinorUnits(realUsedCents)).toFixed(2))
+      );
+    } else if (
+      params.isCasinoCancelRefund &&
+      deltaCents > 0 &&
+      nextBonusClaimed &&
+      nextWagerReq > 0
+    ) {
+      nextWagerProgress = Math.max(
+        0,
+        Number((nextWagerProgress - fromMinorUnits(deltaCents)).toFixed(2))
+      );
+    }
+
     const updated: PlayerWalletRecord = {
       uid: params.uid,
       balance: nextTotal,
       fakeBalance: nextFake,
       realBalance: nextReal,
       totalDepositedReal:
-        existing.totalDepositedReal + (params.isDeposit && actualDelta > 0 ? actualDelta : 0),
+        existing.totalDepositedReal + (params.isDeposit && realDeltaCents > 0 ? fromMinorUnits(realDeltaCents) : 0),
       totalWithdrawnReal:
-        existing.totalWithdrawnReal + (params.isWithdrawal && actualDelta < 0 ? Math.abs(actualDelta) : 0),
+        existing.totalWithdrawnReal +
+        (params.isWithdrawal && realDeltaCents < 0 ? fromMinorUnits(Math.abs(realDeltaCents)) : 0),
+      welcomeBonusClaimed: nextBonusClaimed,
+      welcomeBonusAmount: nextBonusAmt,
+      welcomeBonusGrantedAtMs: nextBonusAt,
+      casinoWagerProgress: nextWagerProgress,
+      casinoWagerRequired: nextWagerReq,
       updatedAtMs: Math.max(existing.updatedAtMs, now),
       ledger: [ledgerItem, ...existing.ledger.filter((x) => x.id !== params.opId)].slice(0, 40),
       appliedOpIds: [params.opId, ...existing.appliedOpIds].slice(0, 160),
@@ -6545,15 +7855,163 @@ async function startServer() {
     playersWalletStore.set(params.uid, updated);
     persistPlayersWalletSync();
     syncMonitorFromWallet(params.uid, updated);
+    mirrorWalletToFirestoreBestEffort(params.uid, updated);
     broadcastRealtimeEvent('walletUpdate', {
       uid: params.uid,
       balance: updated.balance,
       realBalance: updated.realBalance,
       fakeBalance: updated.fakeBalance,
+      welcomeBonus: buildWelcomeBonusSummary(updated),
       updatedAtMs: updated.updatedAtMs,
     });
+
+    // Mirror real-money changes into the permanent append-only minor-unit ledger
+    if (!params.skipLedgerMirror && realDeltaCents !== 0) {
+      const ref = params.paymentRef || params.opId;
+      if (params.isDeposit && realDeltaCents > 0) {
+        void walletLedger.recordVerifiedDeposit({
+          uid: params.uid,
+          amount: fromMinorUnits(realDeltaCents),
+          reference: ref,
+          reason: params.label,
+          actor: params.adminAdjustment?.adminEmail || 'provider:verified',
+        });
+      } else if (params.isWithdrawal && realDeltaCents < 0) {
+        void walletLedger.deductWithdrawal({
+          uid: params.uid,
+          amount: fromMinorUnits(Math.abs(realDeltaCents)),
+          reference: ref,
+          reason: params.label,
+          actor: params.adminAdjustment?.adminEmail || params.uid,
+        });
+      } else if (params.isRefund && realDeltaCents > 0) {
+        void walletLedger.refundBet({
+          uid: params.uid,
+          amount: fromMinorUnits(realDeltaCents),
+          betId: ref,
+          reason: params.label,
+          actor: params.adminAdjustment?.adminEmail || 'system:refund',
+        });
+      } else if (params.adminAdjustment) {
+        void walletLedger.adminAdjust({
+          uid: params.uid,
+          delta: fromMinorUnits(realDeltaCents),
+          reference: ref,
+          reason: params.adminAdjustment.note || params.label,
+          actor: params.adminAdjustment.adminEmail || 'admin',
+          idempotencyKey: `admin_adj:${params.opId}`,
+        });
+      } else if (realDeltaCents < 0) {
+        void walletLedger.deductBetStake({
+          uid: params.uid,
+          stake: fromMinorUnits(realUsedCents > 0 ? realUsedCents : Math.abs(realDeltaCents)),
+          betId: params.opId,
+          reason: params.label,
+          actor: params.uid,
+        });
+      } else {
+        void walletLedger.settleBetWin({
+          uid: params.uid,
+          payout: fromMinorUnits(realDeltaCents),
+          betId: params.opId,
+          reason: params.label,
+          actor: 'system:settlement',
+        });
+      }
+    }
+
+    // Persist EVERY non-deposit wallet step into the user's isolated Firestore subcollection walletAccounts/{uid}/ledger/{txId}
+    // (Deposits are already recorded atomically via durableWallet.creditVerifiedDeposit in onPaymentEntryFinalized.)
+    const totalStepDeltaCents = nextTotalCents - beforeTotalCents;
+    if (!params.isDeposit && !params.skipDurableStep && totalStepDeltaCents !== 0) {
+      const stepRef = params.paymentRef || params.opId;
+      const stepKind: 'real' | 'fake' = params.kind === 'fake' ? 'fake' : 'real';
+      const stepActor = params.adminAdjustment?.adminEmail || params.uid;
+      const stepLabel = String(params.label || 'Wallet Transaction').slice(0, 180);
+      enqueueDurableWalletStep(params.uid, async () => {
+        if (params.adminAdjustment) {
+          await durableWallet.adminAdjustWallet({
+            uid: params.uid,
+            deltaCents: stepKind === 'fake' ? nextFakeCents - beforeFakeCents : realDeltaCents,
+            kind: stepKind,
+            reference: stepRef,
+            reason: params.adminAdjustment.note || stepLabel,
+            actor: stepActor,
+          });
+        } else if (params.isWithdrawal && realDeltaCents < 0) {
+          await durableWallet.adminAdjustWallet({
+            uid: params.uid,
+            deltaCents: realDeltaCents,
+            kind: 'real',
+            reference: stepRef,
+            reason: stepLabel,
+            actor: stepActor,
+          });
+        } else if (params.isBonus && realDeltaCents > 0) {
+          await durableWallet.adminAdjustWallet({
+            uid: params.uid,
+            deltaCents: realDeltaCents,
+            kind: 'real',
+            reference: stepRef,
+            reason: stepLabel,
+            actor: 'promo:welcome_bonus',
+          });
+        } else if ((params.isRefund || params.isCasinoCancelRefund) && realDeltaCents > 0) {
+          await durableWallet.adminAdjustWallet({
+            uid: params.uid,
+            deltaCents: realDeltaCents,
+            kind: 'real',
+            reference: stepRef,
+            reason: stepLabel,
+            actor: 'system:refund',
+          });
+          if (params.isCasinoCancelRefund) {
+            await durableWallet.adjustCasinoWagerProgress({
+              uid: params.uid,
+              deltaCents: -realDeltaCents,
+              reference: stepRef,
+            });
+          }
+        } else if (totalStepDeltaCents < 0) {
+          await durableWallet.deductBetStake({
+            uid: params.uid,
+            stakeCents: Math.abs(totalStepDeltaCents),
+            betId: params.opId,
+            description: stepLabel,
+            actor: params.uid,
+            consumeFakeFirst: params.kind === 'wager',
+            isCasinoWager: Boolean(params.isCasinoWager),
+          });
+        } else if (realDeltaCents > 0) {
+          await durableWallet.creditBetWin({
+            uid: params.uid,
+            payoutCents: realDeltaCents,
+            betId: params.opId,
+            description: stepLabel,
+            actor: 'system:settlement',
+          });
+        }
+      });
+    }
+
     return updated;
   }
+
+  onPaymentEntryStatusSeen = (entry: PaymentLedgerEntry) => {
+    if (!entry.uid || entry.type !== 'deposit') return;
+    if (entry.status !== 'pending' && entry.status !== 'failed') return;
+    const amt = Number(entry.amount) || 0;
+    void walletLedger.recordNonCompletedDeposit({
+      uid: entry.uid,
+      amount: amt,
+      reference: entry.reference,
+      status: entry.status,
+      reason:
+        entry.resultDesc ||
+        `Deposit ${entry.status} (${entry.provider.toUpperCase()}) — no funds credited`,
+      actor: `provider:${entry.provider}`,
+    });
+  };
 
   onPaymentEntryFinalized = (entry: PaymentLedgerEntry) => {
     if (!entry.uid || entry.type !== 'deposit' || entry.status !== 'completed') return;
@@ -6569,7 +8027,34 @@ async function startServer() {
     const existing = getOrInitServerWallet(entry.uid);
     const alreadyInServerWallet = existing.creditedPaymentRefs.includes(entry.reference);
     if (!alreadyInServerWallet) {
-      const updated = applyServerWalletChange({
+      const eligibleForFirstBonus =
+        !existing.welcomeBonusClaimed && (existing.totalDepositedReal || 0) <= 0 && walletCreditAmount > 0;
+      const welcomeBonus = eligibleForFirstBonus
+        ? Math.min(WELCOME_BONUS_MAX_KES, Number(walletCreditAmount.toFixed(2)))
+        : 0;
+      entry.bonusAwarded = welcomeBonus;
+
+      // Primary Firestore durable credit (non-blocking if primary SA not yet mounted on preview host)
+      void durableWallet
+        .isAvailable()
+        .then((ready) => {
+          if (!ready) return;
+          return durableWallet.creditVerifiedDeposit({
+            uid: entry.uid,
+            amountCents: majorToCentsSafe(walletCreditAmount),
+            currency: entry.currency || 'KES',
+            reference: entry.reference,
+            receiptNumber: entry.receiptNumber,
+            provider: entry.provider,
+            description: `Verified ${entry.provider.toUpperCase()} deposit ${entry.receiptNumber || entry.reference}`,
+            actor: `provider:${entry.provider}`,
+            grantWelcomeBonusUpToCents: majorToCentsSafe(WELCOME_BONUS_MAX_KES),
+            casinoWagerRequiredCents: majorToCentsSafe(WELCOME_BONUS_CASINO_WAGER_KES),
+          });
+        })
+        .catch(() => {});
+
+      let updated = applyServerWalletChange({
         uid: entry.uid,
         delta: walletCreditAmount,
         kind: 'real',
@@ -6579,6 +8064,25 @@ async function startServer() {
         isDeposit: true,
         paymentRef: entry.reference,
       });
+
+      if (welcomeBonus > 0) {
+        updated = applyServerWalletChange({
+          uid: entry.uid,
+          delta: welcomeBonus,
+          kind: 'real',
+          label: `100% First-Time Real Bonus (Play KES ${WELCOME_BONUS_CASINO_WAGER_KES.toLocaleString()} Casino to Withdraw)`,
+          opId: `srv_wbon_${entry.reference}`,
+          status: 'synced',
+          isBonus: true,
+          welcomeBonusGrant: {
+            amount: welcomeBonus,
+            wagerRequired: WELCOME_BONUS_CASINO_WAGER_KES,
+          },
+          paymentRef: `wbon_${entry.reference}`,
+          skipDurableStep: true,
+        });
+      }
+
       entry.creditedOnServer = true;
       entry.walletCreditStatus = 'credited';
       entry.walletCreditError = undefined;
@@ -6587,9 +8091,11 @@ async function startServer() {
         balance: updated.balance,
         realBalance: updated.realBalance,
         fakeBalance: updated.fakeBalance,
+        welcomeBonus: buildWelcomeBonusSummary(updated),
         updatedAtMs: updated.updatedAtMs,
         depositConfirmed: true,
         amount: walletCreditAmount,
+        bonusAwarded: welcomeBonus,
         currency: entry.currency || 'KES',
         reference: entry.receiptNumber || entry.reference,
       });
@@ -6601,6 +8107,13 @@ async function startServer() {
         currency: entry.currency || 'KES',
         receiptNumber: entry.receiptNumber,
       }).catch(() => {});
+      // Trigger Auto SMS receipt if enabled permanently in Admin settings
+      if (smsConfigStore.autoSmsEnabled && smsConfigStore.smsOnDeposit && entry.phone) {
+        void sendConfiguredSms(
+          entry.phone,
+          `SwariBet: Deposit confirmed! ${entry.currency || 'KES'} ${walletCreditAmount.toLocaleString()}${welcomeBonus > 0 ? ` + ${entry.currency || 'KES'} ${welcomeBonus.toLocaleString()} 1st-Time Bonus` : ''} credited (Ref ${entry.receiptNumber || entry.reference}).`
+        ).catch(() => {});
+      }
     } else {
       entry.creditedOnServer = true;
     }
@@ -6650,7 +8163,7 @@ async function startServer() {
       });
   };
 
-  app.post('/api/player/sync', requireFirebaseAuth, (req, res) => {
+  app.post('/api/player/sync', requireFirebaseAuth, async (req, res) => {
     const authUser = (
       req as express.Request & { authUser: { uid: string; email?: string; name?: string } }
     ).authUser;
@@ -6669,9 +8182,11 @@ async function startServer() {
       placedAt: String(b.placedAt || '').slice(0, 40),
     }));
 
+    // Always hydrate from authoritative primary Firestore before deciding whether reqBalance can seed a brand-new account
+    await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid);
     const existingWallet = playersWalletStore.get(authUser.uid);
     const reqBalance = Math.max(0, Number(req.body?.balance) || 0);
-    const reqFake = Math.max(0, Math.min(reqBalance, Number(req.body?.fakeBalance) || existingWallet?.fakeBalance || 0));
+    const reqFake = Math.max(0, Math.min(reqBalance, Number(req.body?.fakeBalance) || 0));
     let hasUnappliedServerDeposit = false;
     for (const dep of paymentLedger.values()) {
       if (dep?.uid === authUser.uid && dep.type === 'deposit' && dep.status === 'completed' && !dep.appliedToFirestore) {
@@ -6679,19 +8194,18 @@ async function startServer() {
         break;
       }
     }
-    const protectServerWallet = Boolean(
-      existingWallet &&
-        (hasUnappliedServerDeposit ||
-          existingWallet.updatedAtMs > Date.now() - 10_000 ||
-          (reqBalance === 0 &&
-            existingWallet.balance > 0 &&
-            (existingWallet.totalDepositedReal || 0) > 0 &&
-            existingWallet.updatedAtMs > Date.now() - 5 * 60_000))
+    const serverWalletIsAuthoritative = Boolean(
+      existingWallet && (hasUnappliedServerDeposit || hasRecordedWalletActivity(existingWallet))
     );
-    const effectiveBalance = protectServerWallet && existingWallet
-      ? Math.max(existingWallet.balance, reqBalance)
+    // CRITICAL: Never use Math.max() to resurrect spent balances!
+    // If server wallet has authoritative activity (including KSh 0.00 after spending all funds), use its exact balance.
+    // Otherwise accept the synced balance (including KSh 0.00).
+    const effectiveBalance = serverWalletIsAuthoritative && existingWallet
+      ? existingWallet.balance
       : reqBalance;
-    const effectiveFake = existingWallet ? existingWallet.fakeBalance : reqFake;
+    const effectiveFake = serverWalletIsAuthoritative && existingWallet
+      ? existingWallet.fakeBalance
+      : reqFake;
     const effectiveReal = Math.max(0, Number((effectiveBalance - effectiveFake).toFixed(2)));
 
     const prevMon = playersMonitorStore.get(authUser.uid);
@@ -6776,14 +8290,23 @@ async function startServer() {
     const mergedMap = new Map<string, PlayerMonitorEntry>();
 
     // Aggregate completed real deposits/withdrawals from server payment ledger
+    // CRITICAL: deduplicate by canonical entry.reference because paymentLedger stores
+    // multiple alias keys (providerRef, merchantTransactionRef, receiptNumber) per transaction.
     const ledgerDeposits = new Map<string, number>();
     const ledgerWithdrawals = new Map<string, number>();
+    const seenLedgerRefs = new Set<string>();
     for (const dep of paymentLedger.values()) {
-      if (!dep?.uid || dep.status !== 'completed') continue;
+      if (!dep?.uid || !dep?.reference || dep.status !== 'completed') continue;
+      if (seenLedgerRefs.has(dep.reference)) continue;
+      seenLedgerRefs.add(dep.reference);
+      const effectiveAmt =
+        dep.type === 'deposit' && dep.creditedAmount !== undefined && Number.isFinite(dep.creditedAmount)
+          ? Number(dep.creditedAmount)
+          : Number(dep.amount || 0);
       if (dep.type === 'deposit') {
-        ledgerDeposits.set(dep.uid, Number(((ledgerDeposits.get(dep.uid) || 0) + (dep.amount || 0)).toFixed(2)));
+        ledgerDeposits.set(dep.uid, Number(((ledgerDeposits.get(dep.uid) || 0) + effectiveAmt).toFixed(2)));
       } else if (dep.type === 'withdraw') {
-        ledgerWithdrawals.set(dep.uid, Number(((ledgerWithdrawals.get(dep.uid) || 0) + (dep.amount || 0)).toFixed(2)));
+        ledgerWithdrawals.set(dep.uid, Number(((ledgerWithdrawals.get(dep.uid) || 0) + effectiveAmt).toFixed(2)));
       }
     }
 
@@ -6809,24 +8332,33 @@ async function startServer() {
       const uid = String(incoming.uid || '').trim();
       if (!uid) return;
       const prev = mergedMap.get(uid);
-      const balance = Math.max(0, Number(incoming.balance ?? prev?.balance ?? 0) || 0);
-      const fakeBalance = Math.max(
-        0,
-        Math.min(balance, Number(incoming.fakeBalance ?? prev?.fakeBalance ?? 0) || 0)
-      );
-      const realBalance = Math.max(
-        0,
-        Number((incoming.realBalance ?? prev?.realBalance ?? balance - fakeBalance).toFixed(2))
-      );
       const prevMs = Date.parse(prev?.updatedAtIso || '1970-01-01');
       const incMs = Date.parse(incoming.updatedAtIso || '1970-01-01');
+      const incomingHasBalance = incoming.balance !== undefined;
+      const incomingIsNewer = incMs > prevMs;
+      // KSh 0.00 is a valid authoritative balance whenever prevMs > 0!
+      const prevIsEmpty = !prev || prevMs <= 0;
+
+      const chosenBal =
+        incomingHasBalance && (incomingIsNewer || prevIsEmpty)
+          ? Number(incoming.balance) || 0
+          : Number(prev?.balance ?? incoming.balance ?? 0) || 0;
+      const balance = Math.max(0, Number(chosenBal.toFixed(2)));
+      const chosenFake =
+        incomingHasBalance && (incomingIsNewer || prevIsEmpty)
+          ? Number(incoming.fakeBalance ?? prev?.fakeBalance ?? 0) || 0
+          : Number(prev?.fakeBalance ?? incoming.fakeBalance ?? 0) || 0;
+      const fakeBalance = Math.max(0, Math.min(balance, Number(chosenFake.toFixed(2))));
+      const realBalance = Math.max(0, Number((balance - fakeBalance).toFixed(2)));
       const updatedAtIso =
-        incMs > prevMs ? incoming.updatedAtIso || new Date().toISOString() : prev?.updatedAtIso || new Date().toISOString();
+        incomingIsNewer ? incoming.updatedAtIso || new Date().toISOString() : prev?.updatedAtIso || new Date().toISOString();
       const incomingName = String(incoming.displayName || '').trim();
       const displayName =
         incomingName && incomingName !== 'SwariBet Player'
           ? incomingName
           : prev?.displayName || incomingName || 'SwariBet Player';
+      const ledgerDep = ledgerDeposits.get(uid) || 0;
+      const ledgerWdr = ledgerWithdrawals.get(uid) || 0;
       mergedMap.set(uid, {
         uid,
         displayName,
@@ -6838,16 +8370,14 @@ async function startServer() {
         openBetsCount: Math.max(prev?.openBetsCount || 0, Number(incoming.openBetsCount) || 0),
         totalBetsCount: Math.max(prev?.totalBetsCount || 0, Number(incoming.totalBetsCount) || 0),
         totalStaked: Math.max(prev?.totalStaked || 0, Number(incoming.totalStaked) || 0),
-        totalDeposited: Math.max(
-          prev?.totalDeposited || 0,
-          Number(incoming.totalDeposited) || 0,
-          ledgerDeposits.get(uid) || 0
-        ),
-        totalWithdrawn: Math.max(
-          prev?.totalWithdrawn || 0,
-          Number(incoming.totalWithdrawn) || 0,
-          ledgerWithdrawals.get(uid) || 0
-        ),
+        totalDeposited:
+          ledgerDep > 0
+            ? Math.max(ledgerDep, Number(incoming.totalDeposited) || 0, prev?.totalDeposited || 0)
+            : Math.max(prev?.totalDeposited || 0, Number(incoming.totalDeposited) || 0),
+        totalWithdrawn:
+          ledgerWdr > 0
+            ? Math.max(ledgerWdr, Number(incoming.totalWithdrawn) || 0, prev?.totalWithdrawn || 0)
+            : Math.max(prev?.totalWithdrawn || 0, Number(incoming.totalWithdrawn) || 0),
         recentBets:
           Array.isArray(incoming.recentBets) && incoming.recentBets.length > 0
             ? incoming.recentBets
@@ -6955,16 +8485,10 @@ async function startServer() {
       // Optional if Auth Admin scope is unavailable
     }
 
-    // 4) Authoritative server wallet ledger overrides balance ONLY when it has recorded activity
-    // (Prevents a freshly initialized KES 0 server wallet on deploy/restart from hiding real Firestore balances.)
+    // 4) Authoritative server wallet ledger overrides stale Firestore balances whenever it has recorded activity
+    // (including when the player spent all funds down to KSh 0.00!).
     for (const w of playersWalletStore.values()) {
-      const hasWalletActivity =
-        (w.balance || 0) > 0 ||
-        (w.totalDepositedReal || 0) > 0 ||
-        (w.totalWithdrawnReal || 0) > 0 ||
-        (Array.isArray(w.ledger) && w.ledger.length > 0) ||
-        (Array.isArray(w.appliedOpIds) && w.appliedOpIds.length > 0) ||
-        (Array.isArray(w.adminAdjustments) && w.adminAdjustments.length > 0);
+      const hasWalletActivity = hasRecordedWalletActivity(w) || w.updatedAtMs > 0;
       const prev = mergedMap.get(w.uid);
       if (prev) {
         const useWalletBalances = hasWalletActivity || prev.balance === 0;
@@ -6976,8 +8500,8 @@ async function startServer() {
           totalDeposited: Math.max(prev.totalDeposited || 0, w.totalDepositedReal || 0, ledgerDeposits.get(w.uid) || 0),
           totalWithdrawn: Math.max(prev.totalWithdrawn || 0, w.totalWithdrawnReal || 0, ledgerWithdrawals.get(w.uid) || 0),
           updatedAtIso:
-            w.updatedAtMs > Date.parse(prev.updatedAtIso || '1970-01-01')
-              ? new Date(w.updatedAtMs).toISOString()
+            useWalletBalances
+              ? new Date(Math.max(w.updatedAtMs || 0, Date.parse(prev.updatedAtIso || '1970-01-01') || 0) || Date.now()).toISOString()
               : prev.updatedAtIso,
         });
       } else {
@@ -7034,17 +8558,69 @@ async function startServer() {
     const authUser = (
       req as express.Request & { authUser: { uid: string } }
     ).authUser;
-    const rec = playersWalletStore.get(authUser.uid);
+    const rec = playersWalletStore.get(authUser.uid) || null;
     res.json({
       ok: true,
-      wallet: rec || null,
+      wallet: rec,
+      welcomeBonus: buildWelcomeBonusSummary(rec),
     });
   });
 
-  app.get('/api/player/wallet/reconcile', requireFirebaseAuth, (req, res) => {
+  app.get('/api/player/wallet/reconcile', requireFirebaseAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
-    const wallet = getOrInitServerWallet(authUser.uid);
+    let wallet = await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid);
+    let authoritative = hasRecordedWalletActivity(wallet);
+
+    // If primary Firestore durable wallet has history (including KSh 0.00 or KSh 40.00), always return exact DB state & ledger steps
+    try {
+      const primaryReady = await durableWallet.isAvailable();
+      if (primaryReady) {
+        const acctRes = await durableWallet.getAccount(authUser.uid);
+        if (acctRes.ok && acctRes.account && acctRes.account.accountVersion > 0) {
+          const acct = acctRes.account;
+          const dbTotal = Number((centsToMajor(acct.availableBalance) + centsToMajor(acct.fakeBalance)).toFixed(2));
+          const dbFake = centsToMajor(acct.fakeBalance);
+          const dbUpdatedMs = Date.parse(acct.updatedAt || '') || 0;
+          authoritative = true;
+          if (dbUpdatedMs >= (wallet.updatedAtMs || 0) || !hasRecordedWalletActivity(wallet)) {
+            let dbLedger = wallet.ledger;
+            if (dbLedger.length === 0 || dbTotal !== wallet.balance) {
+              const ledRes = await durableWallet.listLedger(authUser.uid, 40).catch(() => null);
+              if (ledRes?.ok && Array.isArray(ledRes.entries) && ledRes.entries.length > 0) {
+                dbLedger = mapDurableLedgerToUiItems(ledRes.entries);
+              }
+            }
+            wallet = normalizeServerWalletRecord({
+              ...wallet,
+              uid: authUser.uid,
+              balance: dbTotal,
+              fakeBalance: dbFake,
+              totalDepositedReal: Math.max(wallet.totalDepositedReal || 0, centsToMajor(acct.totalDeposits)),
+              totalWithdrawnReal: Math.max(wallet.totalWithdrawnReal || 0, centsToMajor(acct.totalWithdrawals)),
+              welcomeBonusClaimed: Boolean(wallet.welcomeBonusClaimed || acct.welcomeBonusClaimed),
+              welcomeBonusAmount: Math.max(
+                wallet.welcomeBonusAmount || 0,
+                centsToMajor(acct.welcomeBonusAmountCents || 0)
+              ),
+              casinoWagerProgress: Math.max(
+                wallet.casinoWagerProgress || 0,
+                centsToMajor(acct.casinoWagerProgressCents || 0)
+              ),
+              casinoWagerRequired: Math.max(
+                wallet.casinoWagerRequired || 0,
+                centsToMajor(acct.casinoWagerRequiredCents || 0)
+              ),
+              updatedAtMs: Math.max(wallet.updatedAtMs || 0, dbUpdatedMs),
+              ledger: dbLedger,
+            });
+            playersWalletStore.set(authUser.uid, wallet);
+          }
+        }
+      }
+    } catch {
+      // Non-fatal fallback to in-memory hydrated record
+    }
 
     const uniqueLedger = new Map<string, PaymentLedgerEntry>();
     const pendingLedger = new Map<string, PaymentLedgerEntry>();
@@ -7069,6 +8645,7 @@ async function startServer() {
         reference: d.reference,
         provider: d.provider,
         amount: d.amount,
+        bonusAwarded: d.bonusAwarded || 0,
         currency: d.currency,
         countryCode: d.countryCode,
         phone: d.phone,
@@ -7081,7 +8658,9 @@ async function startServer() {
     const unappliedAdjustments = wallet.adminAdjustments.filter((a) => !a.appliedToFirestore);
     res.json({
       ok: true,
+      authoritative,
       wallet,
+      welcomeBonus: buildWelcomeBonusSummary(wallet),
       unappliedDeposits: Array.from(uniqueLedger.values()),
       pendingDeposits: Array.from(pendingLedger.values()).map((p) => ({
         reference: p.reference,
@@ -7129,52 +8708,104 @@ async function startServer() {
     res.json({ ok: true, wallet: playersWalletStore.get(authUser.uid) || null });
   });
 
-  app.post('/api/player/wallet', requireFirebaseAuth, (req, res) => {
+  app.post('/api/player/wallet', requireFirebaseAuth, walletWriteRateLimit, async (req, res) => {
     const authUser = (
       req as express.Request & { authUser: { uid: string } }
     ).authUser;
-    const existing = getOrInitServerWallet(authUser.uid);
+    const existing = await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid);
 
     const op = req.body?.op as Partial<PlayerWalletLedgerItem> | undefined;
-    const incomingBalanceRaw = Number(req.body?.balance);
-    const incomingFakeRaw = Number(req.body?.fakeBalance);
-    const incomingUpdatedAtMs = Number(req.body?.updatedAtMs) || Date.now();
     const isDepositOp = Boolean(req.body?.isDeposit);
     const paymentRef = typeof req.body?.paymentRef === 'string' ? req.body.paymentRef.trim() : undefined;
 
     if (op && typeof op.id === 'string' && op.id.trim()) {
       const opId = op.id.trim().slice(0, 80);
-      if (isDepositOp && paymentRef && existing.creditedPaymentRefs.includes(paymentRef)) {
-        if (!existing.appliedOpIds.includes(opId)) {
-          existing.appliedOpIds = [opId, ...existing.appliedOpIds].slice(0, 160);
-          playersWalletStore.set(authUser.uid, existing);
-          persistPlayersWalletSync();
+      // Browser clients may NEVER self-credit deposits. Deposits credit strictly after provider webhook/verification.
+      if (isDepositOp) {
+        if (paymentRef && existing.creditedPaymentRefs.includes(paymentRef)) {
+          res.json({ ok: true, wallet: existing });
+          return;
         }
-        res.json({ ok: true, wallet: existing });
+        res.status(403).json({
+          ok: false,
+          error: 'Deposits are credited strictly after verified payment provider confirmation.',
+          wallet: existing,
+        });
         return;
       }
+
       if (!existing.appliedOpIds.includes(opId)) {
-        const delta = Number(op.delta) || 0;
+        const rawDelta = Number(op.delta);
+        if (!Number.isFinite(rawDelta) || Math.abs(rawDelta) > 50_000_000) {
+          res.status(400).json({ ok: false, error: 'Invalid wallet operation amount.', wallet: existing });
+          return;
+        }
+        const deltaCents = toMinorUnits(rawDelta);
+        if (deltaCents === 0) {
+          res.json({ ok: true, wallet: existing });
+          return;
+        }
         const kind: 'real' | 'fake' | 'wager' =
           req.body?.kind === 'fake'
             ? 'fake'
-            : isDepositOp || req.body?.kind === 'real'
+            : req.body?.kind === 'real'
             ? 'real'
             : 'wager';
+
+        // Never allow browser to invent real cash directly outside verified deposit/settlement flows
+        if (kind === 'real' && deltaCents > 0) {
+          res.status(403).json({
+            ok: false,
+            error: 'Unverified direct wallet credits are not permitted.',
+            wallet: existing,
+          });
+          return;
+        }
+
+        // Strict zero-balance / insufficient funds protection in integer minor units
+        if (deltaCents < 0) {
+          const stakeCents = Math.abs(deltaCents);
+          const availCents =
+            kind === 'fake'
+              ? toMinorUnits(existing.fakeBalance)
+              : kind === 'real'
+              ? toMinorUnits(existing.realBalance)
+              : toMinorUnits(existing.balance);
+          if (availCents < stakeCents) {
+            res.status(400).json({
+              ok: false,
+              code: 'insufficient_balance',
+              error: `Insufficient balance. Available KSh ${fromMinorUnits(availCents).toFixed(2)}.`,
+              wallet: existing,
+            });
+            return;
+          }
+        }
+
+        const isCasinoWager = Boolean(req.body?.isCasinoWager) && deltaCents < 0;
+        const labelStr = String(op.label || 'Game Action');
+        const isCasinoCancelRefund =
+          Boolean(req.body?.isCasinoCancelRefund) &&
+          deltaCents > 0 &&
+          /Bet Cancelled/i.test(labelStr);
+
         const updated = applyServerWalletChange({
           uid: authUser.uid,
-          delta,
+          delta: fromMinorUnits(deltaCents),
           kind,
-          label: String(op.label || 'Game Action'),
+          label: labelStr,
           opId,
-          status:
-            op.status === 'synced' || op.status === 'pending' || op.status === 'local'
-              ? op.status
-              : 'pending',
-          isDeposit: isDepositOp,
+          status: 'synced',
+          isDeposit: false,
+          isCasinoWager,
+          isCasinoCancelRefund,
           paymentRef,
         });
-        res.json({ ok: true, wallet: updated });
+        res.json({
+          ok: true,
+          wallet: updated,
+          welcomeBonus: buildWelcomeBonusSummary(updated),
+        });
         return;
       } else if (op.status === 'synced') {
         existing.ledger = existing.ledger.map((x) =>
@@ -7182,37 +8813,952 @@ async function startServer() {
         );
         playersWalletStore.set(authUser.uid, existing);
         persistPlayersWalletSync();
-        res.json({ ok: true, wallet: existing });
+        res.json({
+          ok: true,
+          wallet: existing,
+          welcomeBonus: buildWelcomeBonusSummary(existing),
+        });
         return;
       }
-    } else if (
-      Number.isFinite(incomingBalanceRaw) &&
-      incomingBalanceRaw >= 0 &&
-      incomingBalanceRaw <= 50_000_000 &&
-      incomingUpdatedAtMs >= existing.updatedAtMs
-    ) {
-      const nextBal = Number(incomingBalanceRaw.toFixed(2));
-      const nextFake = Number.isFinite(incomingFakeRaw)
-        ? Number(Math.max(0, Math.min(nextBal, incomingFakeRaw)).toFixed(2))
-        : Math.min(nextBal, existing.fakeBalance);
-      const updated = normalizeServerWalletRecord({
-        ...existing,
-        balance: nextBal,
-        fakeBalance: nextFake,
-        updatedAtMs: incomingUpdatedAtMs,
+    }
+
+    // Never trust arbitrary raw balance values submitted by the browser without an operation.
+    res.json({
+      ok: true,
+      wallet: existing,
+      welcomeBonus: buildWelcomeBonusSummary(existing),
+    });
+  });
+
+  // Record a zero-delta losing bet settlement in the immutable ledger (stake was already deducted at bet placement)
+  app.post('/api/player/wallet/loss-settlement', requireFirebaseAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const stake = Number(req.body?.stake);
+    const betId = String(req.body?.betId || '').trim().slice(0, 120);
+    const reason = String(req.body?.reason || 'Game round lost — stake remains deducted').trim().slice(0, 160);
+    if (!betId || !Number.isFinite(stake) || stake <= 0 || stake > 50_000_000) {
+      res.status(400).json({ ok: false, error: 'Invalid loss settlement payload.' });
+      return;
+    }
+    await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid);
+    const result = await walletLedger.settleBetLoss({
+      uid: authUser.uid,
+      stake: Number(stake.toFixed(2)),
+      betId,
+      reason,
+      actor: 'system:game_settlement',
+    });
+    enqueueDurableWalletStep(authUser.uid, async () => {
+      await durableWallet.settleBetLoss({
+        uid: authUser.uid,
+        stakeCents: majorToCentsSafe(Number(stake.toFixed(2))),
+        betId,
+        description: reason,
+        actor: 'system:game_settlement',
       });
-      playersWalletStore.set(authUser.uid, updated);
-      persistPlayersWalletSync();
-      syncMonitorFromWallet(authUser.uid, updated);
-      res.json({ ok: true, wallet: updated });
+    });
+    res.json({ ok: result.ok, duplicate: Boolean(result.duplicate) });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Canonical Unique Phone Registry (1 phone = 1 account, prevents duplicate balances)
+  // ---------------------------------------------------------------------------
+  interface PhoneRegistryEntry {
+    phoneKey: string;
+    uid: string;
+    registeredAtIso: string;
+  }
+  const PHONE_REGISTRY_FILE = path.join(DATA_DIR, 'phone_account_registry.json');
+  const phoneAccountRegistry = new Map<string, PhoneRegistryEntry>();
+  let phoneRegistrySeeded = false;
+
+  function normalizeCanonicalPhoneKey(raw: string): string {
+    const digits = String(raw || '').replace(/\D+/g, '');
+    if (!digits) return '';
+    // Normalize common Kenyan formats (07xx, 01xx, 7xx, 1xx, +2547xx, 25407xx)
+    if (digits.startsWith('2540') && digits.length === 13) return `254${digits.slice(4)}`;
+    if (digits.startsWith('254') && digits.length === 12) return digits;
+    if (digits.startsWith('0') && digits.length === 10 && (digits[1] === '7' || digits[1] === '1')) {
+      return `254${digits.slice(1)}`;
+    }
+    if (digits.length === 9 && (digits[0] === '7' || digits[0] === '1')) {
+      return `254${digits}`;
+    }
+    if (digits.length >= 9 && digits.length <= 15) return digits;
+    return '';
+  }
+
+  function persistPhoneRegistrySync(): void {
+    try {
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(
+        PHONE_REGISTRY_FILE,
+        JSON.stringify(Array.from(phoneAccountRegistry.values()), null, 2),
+        'utf8'
+      );
+    } catch {
+      // Best-effort persistence
+    }
+  }
+
+  function ensurePhoneRegistrySeeded(): void {
+    if (phoneRegistrySeeded) return;
+    phoneRegistrySeeded = true;
+    try {
+      if (fs.existsSync(PHONE_REGISTRY_FILE)) {
+        const raw = fs.readFileSync(PHONE_REGISTRY_FILE, 'utf8');
+        const list = JSON.parse(raw) as PhoneRegistryEntry[];
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            if (item?.phoneKey && item?.uid) {
+              phoneAccountRegistry.set(item.phoneKey, item);
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt file
+    }
+    // Backfill from existing monitored players so previously registered numbers are locked immediately
+    let changed = false;
+    for (const p of playersMonitorStore.values()) {
+      const key = normalizeCanonicalPhoneKey(p.phoneNumber || '');
+      if (!key || !p.uid) continue;
+      const existing = phoneAccountRegistry.get(key);
+      if (!existing) {
+        phoneAccountRegistry.set(key, {
+          phoneKey: key,
+          uid: p.uid,
+          registeredAtIso: p.updatedAtIso || new Date().toISOString(),
+        });
+        changed = true;
+      }
+    }
+    if (changed) persistPhoneRegistrySync();
+  }
+
+  app.get('/api/auth/check-phone', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    ensurePhoneRegistrySeeded();
+    const key = normalizeCanonicalPhoneKey(String(req.query?.phone || ''));
+    if (!key) {
+      res.json({ ok: true, available: true });
+      return;
+    }
+    const existing = phoneAccountRegistry.get(key);
+    res.json({ ok: true, available: !existing });
+  });
+
+  app.post('/api/player/account/claim-phone', requireFirebaseAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    ensurePhoneRegistrySeeded();
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string } }
+    ).authUser;
+    const key = normalizeCanonicalPhoneKey(String(req.body?.phone || ''));
+    if (!key) {
+      res.json({ ok: true, phone: '', wallet: playersWalletStore.get(authUser.uid) || null });
+      return;
+    }
+    const existing = phoneAccountRegistry.get(key);
+    if (existing && existing.uid !== authUser.uid) {
+      res.status(409).json({
+        ok: false,
+        code: 'phone_already_registered',
+        error:
+          'This phone number is already registered to another SwariBet account. Sign in to that existing account so your wallet balance stays together.',
+      });
+      return;
+    }
+    if (!existing) {
+      phoneAccountRegistry.set(key, {
+        phoneKey: key,
+        uid: authUser.uid,
+        registeredAtIso: new Date().toISOString(),
+      });
+      persistPhoneRegistrySync();
+    }
+    const rec = playersMonitorStore.get(authUser.uid);
+    if (rec && normalizeCanonicalPhoneKey(rec.phoneNumber || '') !== key) {
+      playersMonitorStore.set(authUser.uid, {
+        ...rec,
+        phoneNumber: `+${key}`,
+        updatedAtIso: new Date().toISOString(),
+      });
+      persistPlayersMonitorSync();
+    }
+    const wallet = getOrInitServerWallet(authUser.uid);
+    res.json({ ok: true, phone: `+${key}`, wallet });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Single Active Session & Single Active Game Lock (auto-closes older login/game)
+  // ---------------------------------------------------------------------------
+  const activeAccountSessions = new Map<
+    string,
+    { sessionId: string; deviceLabel: string; updatedAtMs: number }
+  >();
+  const activeGameSessions = new Map<
+    string,
+    { sessionId: string; gameId: string; gameTitle: string; updatedAtMs: number }
+  >();
+
+  app.post('/api/player/session/claim', requireFirebaseAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const sessionId = String(req.body?.sessionId || '').trim().slice(0, 80);
+    const deviceLabel = String(req.body?.deviceLabel || 'Another device').trim().slice(0, 60);
+    if (!sessionId || sessionId.length < 8) {
+      res.status(400).json({ ok: false, error: 'Invalid sessionId.' });
+      return;
+    }
+    const prev = activeAccountSessions.get(authUser.uid);
+    const now = Date.now();
+    activeAccountSessions.set(authUser.uid, { sessionId, deviceLabel, updatedAtMs: now });
+    if (prev && prev.sessionId !== sessionId) {
+      const prevGame = activeGameSessions.get(authUser.uid);
+      if (prevGame && prevGame.sessionId === prev.sessionId) {
+        activeGameSessions.delete(authUser.uid);
+      }
+      broadcastRealtimeEvent('sessionConflict', {
+        uid: authUser.uid,
+        newSessionId: sessionId,
+        deviceLabel,
+        atMs: now,
+      });
+    }
+    res.json({ ok: true, activeSessionId: sessionId, replacedPrevious: Boolean(prev && prev.sessionId !== sessionId) });
+  });
+
+  app.post('/api/player/session/heartbeat', requireFirebaseAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const sessionId = String(req.body?.sessionId || '').trim().slice(0, 80);
+    const current = activeAccountSessions.get(authUser.uid);
+    if (!current) {
+      activeAccountSessions.set(authUser.uid, {
+        sessionId,
+        deviceLabel: 'Current device',
+        updatedAtMs: Date.now(),
+      });
+      res.json({ ok: true, active: true });
+      return;
+    }
+    if (current.sessionId !== sessionId) {
+      res.json({ ok: true, active: false, reason: 'other_device', deviceLabel: current.deviceLabel });
+      return;
+    }
+    current.updatedAtMs = Date.now();
+    res.json({ ok: true, active: true });
+  });
+
+  app.post('/api/player/game/claim', requireFirebaseAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const sessionId = String(req.body?.sessionId || '').trim().slice(0, 80);
+    const gameId = String(req.body?.gameId || '').trim().slice(0, 80);
+    const gameTitle = String(req.body?.gameTitle || 'Game').trim().slice(0, 80);
+    if (!sessionId || !gameId) {
+      res.status(400).json({ ok: false, error: 'Missing sessionId or gameId.' });
+      return;
+    }
+    const prev = activeGameSessions.get(authUser.uid);
+    const now = Date.now();
+    activeGameSessions.set(authUser.uid, { sessionId, gameId, gameTitle, updatedAtMs: now });
+    if (prev && prev.sessionId !== sessionId) {
+      broadcastRealtimeEvent('gameConflict', {
+        uid: authUser.uid,
+        newSessionId: sessionId,
+        gameId,
+        gameTitle,
+        atMs: now,
+      });
+    }
+    res.json({ ok: true, active: true, replacedPrevious: Boolean(prev && prev.sessionId !== sessionId) });
+  });
+
+  app.post('/api/player/game/release', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const sessionId = String(req.body?.sessionId || '').trim().slice(0, 80);
+    const current = activeGameSessions.get(authUser.uid);
+    if (current && current.sessionId === sessionId) {
+      activeGameSessions.delete(authUser.uid);
+    }
+    res.json({ ok: true });
+  });
+
+  // Server-verified bet storage (used when Firestore lags behind verified server wallet or rules block client writes)
+  type ServerPlacedBet = {
+    id: string;
+    ticketCode: string;
+    placedAt: string;
+    type: 'single' | 'multi' | 'jackpot';
+    selections: Array<{
+      matchLabel: string;
+      marketLabel: string;
+      pickLabel: string;
+      odds: number;
+    }>;
+    stake: number;
+    totalOdds: number;
+    bonusAmount: number;
+    potentialWin: number;
+    status: 'open' | 'won' | 'lost' | 'cashed_out';
+    cashoutValue?: number;
+    txId?: string;
+    createdAtMs: number;
+  };
+  const playersBetsFile = path.join(dataDir, 'players_bets.json');
+  const playersBetsStore = new Map<string, ServerPlacedBet[]>();
+  try {
+    if (fs.existsSync(playersBetsFile)) {
+      const parsed = JSON.parse(fs.readFileSync(playersBetsFile, 'utf8')) as Record<string, ServerPlacedBet[]>;
+      if (parsed && typeof parsed === 'object') {
+        for (const [uidKey, list] of Object.entries(parsed)) {
+          if (uidKey && Array.isArray(list)) {
+            playersBetsStore.set(uidKey, list.slice(0, 50));
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable cache
+  }
+  function persistPlayersBetsSync() {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      const entries = Array.from(playersBetsStore.entries()).slice(-500);
+      fs.writeFileSync(playersBetsFile, JSON.stringify(Object.fromEntries(entries), null, 2));
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  app.get('/api/player/bets', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    res.json({ ok: true, bets: playersBetsStore.get(authUser.uid) || [] });
+  });
+
+  app.post('/api/bets/place', requireFirebaseAuth, async (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const body = req.body as Record<string, unknown> | undefined;
+    const betId = String(body?.betId || '').trim().slice(0, 128);
+    const txId = String(body?.txId || '').trim().slice(0, 128);
+    const ticketCode = String(body?.ticketCode || '').trim().slice(0, 24);
+    const placedAt = String(body?.placedAt || formatNairobiDateTime(Date.now())).trim().slice(0, 40);
+    const type = body?.type === 'jackpot' || body?.type === 'multi' ? body.type : 'single';
+    const rawSelections = Array.isArray(body?.selections) ? body.selections : [];
+    const rawStake = Number(body?.stake);
+
+    if (
+      !/^[a-zA-Z0-9_-]{4,128}$/.test(betId) ||
+      !/^[a-zA-Z0-9_-]{4,128}$/.test(txId) ||
+      ticketCode.length < 4 ||
+      rawSelections.length < 1 ||
+      rawSelections.length > 25 ||
+      !Number.isFinite(rawStake) ||
+      rawStake < 10 ||
+      rawStake > 50_000_000
+    ) {
+      res.status(400).json({ ok: false, error: 'Invalid bet details.' });
       return;
     }
 
-    res.json({ ok: true, wallet: existing });
+    const safeStake = Number(rawStake.toFixed(2));
+    const safeSelections = rawSelections.slice(0, 25).map((raw) => {
+      const sel = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+      const rawOdd = Number(sel.odds);
+      return {
+        matchLabel: (String(sel.matchLabel || 'Match').trim() || 'Match').slice(0, 140),
+        marketLabel: (String(sel.marketLabel || '1X2').trim() || '1X2').slice(0, 40),
+        pickLabel: (String(sel.pickLabel || 'Selection').trim() || 'Selection').slice(0, 100),
+        odds: Number(Math.max(1.0, Math.min(10_000, Number.isFinite(rawOdd) ? rawOdd : 1.0)).toFixed(2)),
+      };
+    });
+
+    const existingWallet = await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid);
+    if (existingWallet.appliedOpIds.includes(txId)) {
+      res.json({ ok: true, alreadyApplied: true, wallet: existingWallet });
+      return;
+    }
+
+    // Strict server balance check in integer cents to prevent floating-point rounding false rejections
+    if (Math.round(existingWallet.balance * 100) < Math.round(safeStake * 100)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Insufficient wallet balance.',
+        wallet: existingWallet,
+      });
+      return;
+    }
+
+    const computedOdds =
+      type === 'jackpot'
+        ? 1
+        : Number(
+            Math.max(
+              1,
+              Math.min(
+                100_000,
+                safeSelections.reduce((acc, s) => acc * s.odds, 1)
+              )
+            ).toFixed(2)
+          );
+    const rawBonus = Number(body?.bonusAmount);
+    const safeBonus = Math.max(0, Math.min(10_000_000, Number.isFinite(rawBonus) ? Math.round(rawBonus) : 0));
+    const rawPotentialWin = Number(body?.potentialWin);
+    const maxAllowedWin =
+      type === 'jackpot'
+        ? 50_000_000
+        : Math.min(50_000_000, Math.round(safeStake * computedOdds + safeBonus) + 1);
+    const safePotentialWin = Math.max(
+      10,
+      Math.min(
+        maxAllowedWin,
+        Number.isFinite(rawPotentialWin) ? Math.round(rawPotentialWin) : Math.round(safeStake * computedOdds)
+      )
+    );
+
+    const updatedWallet = applyServerWalletChange({
+      uid: authUser.uid,
+      delta: -safeStake,
+      kind: 'wager',
+      label: String(body?.label || `Bet Ticket ${ticketCode}`).slice(0, 140),
+      opId: txId,
+      status: 'synced',
+    });
+
+    const betRecord: ServerPlacedBet = {
+      id: betId,
+      ticketCode,
+      placedAt,
+      type,
+      selections: safeSelections,
+      stake: safeStake,
+      totalOdds: computedOdds,
+      bonusAmount: safeBonus,
+      potentialWin: safePotentialWin,
+      status: 'open',
+      txId,
+      createdAtMs: Date.now(),
+    };
+
+    const prevBets = playersBetsStore.get(authUser.uid) || [];
+    const nextBets = [betRecord, ...prevBets.filter((b) => b.id !== betId)].slice(0, 50);
+    playersBetsStore.set(authUser.uid, nextBets);
+    persistPlayersBetsSync();
+
+    const mon = playersMonitorStore.get(authUser.uid);
+    if (mon && !mon.recentBets.some((b) => b.ticketCode === ticketCode)) {
+      mon.openBetsCount = (mon.openBetsCount || 0) + 1;
+      mon.totalBetsCount = (mon.totalBetsCount || 0) + 1;
+      mon.totalStaked = Number(((mon.totalStaked || 0) + safeStake).toFixed(2));
+      mon.recentBets = [
+        {
+          ticketCode,
+          type,
+          stake: safeStake,
+          potentialWin: safePotentialWin,
+          status: 'open',
+          placedAt,
+        },
+        ...mon.recentBets,
+      ].slice(0, 6);
+      mon.balance = updatedWallet.balance;
+      mon.realBalance = updatedWallet.realBalance;
+      mon.fakeBalance = updatedWallet.fakeBalance;
+      mon.updatedAtIso = new Date().toISOString();
+      playersMonitorStore.set(authUser.uid, mon);
+      persistPlayersMonitorSync();
+    }
+
+    res.json({ ok: true, wallet: updatedWallet, bet: betRecord });
   });
 
-  // Admin: Deposit / Deduct Real Money OR Fake Money to any client
-  app.post('/api/admin/players/:uid/credit', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+  // ── Crash Free Bets, Free Bet Rain & Live Player Chat ──────────────────────
+  type CrashFreeBetVoucher = {
+    id: string;
+    uid: string;
+    amount: number;
+    gameId?: string;
+    note?: string;
+    grantedBy: string;
+    source: 'admin' | 'rain';
+    rainId?: string;
+    createdAtMs: number;
+    usedAtMs?: number;
+  };
+  type CrashRainDrop = {
+    id: string;
+    amount: number;
+    totalSlots: number;
+    claimedBy: string[];
+    message: string;
+    gameId?: string;
+    createdBy: string;
+    active: boolean;
+    createdAtMs: number;
+    expiresAtMs: number;
+  };
+  type CrashChatMessage = {
+    id: string;
+    uid: string;
+    author: string;
+    avatarIdx: number;
+    text: string;
+    kind: 'chat' | 'rain' | 'system';
+    rainId?: string;
+    createdAtMs: number;
+  };
+
+  const crashFreeBetsFile = path.join(dataDir, 'crash_free_bets.json');
+  const crashRainFile = path.join(dataDir, 'crash_rain_drops.json');
+  const crashChatFile = path.join(dataDir, 'crash_chat.json');
+
+  const crashFreeBetsStore = new Map<string, CrashFreeBetVoucher[]>();
+  const crashRainDrops: CrashRainDrop[] = [];
+  const crashChatMessages: CrashChatMessage[] = [];
+  const crashChatRateLimit = new Map<string, number>();
+
+  try {
+    if (fs.existsSync(crashFreeBetsFile)) {
+      const parsed = JSON.parse(fs.readFileSync(crashFreeBetsFile, 'utf8')) as Record<string, CrashFreeBetVoucher[]>;
+      if (parsed && typeof parsed === 'object') {
+        for (const [uidKey, list] of Object.entries(parsed)) {
+          if (uidKey && Array.isArray(list)) {
+            crashFreeBetsStore.set(uidKey, list.slice(-100));
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable cache
+  }
+  try {
+    if (fs.existsSync(crashRainFile)) {
+      const parsed = JSON.parse(fs.readFileSync(crashRainFile, 'utf8')) as CrashRainDrop[];
+      if (Array.isArray(parsed)) {
+        const now = Date.now();
+        crashRainDrops.push(
+          ...parsed.slice(-50).map((d) => ({
+            ...d,
+            active: Boolean(d.active) && now < Number(d.expiresAtMs || 0),
+          }))
+        );
+      }
+    }
+  } catch {
+    // Ignore unreadable cache
+  }
+  try {
+    if (fs.existsSync(crashChatFile)) {
+      const parsed = JSON.parse(fs.readFileSync(crashChatFile, 'utf8')) as CrashChatMessage[];
+      if (Array.isArray(parsed)) {
+        crashChatMessages.push(...parsed.slice(-120));
+      }
+    }
+  } catch {
+    // Ignore unreadable cache
+  }
+
+  function persistCrashFreeBetsSync() {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      const entries = Array.from(crashFreeBetsStore.entries()).slice(-1000);
+      fs.writeFileSync(crashFreeBetsFile, JSON.stringify(Object.fromEntries(entries), null, 2));
+    } catch {
+      // Non-fatal
+    }
+  }
+  function persistCrashRainSync() {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(crashRainFile, JSON.stringify(crashRainDrops.slice(-50), null, 2));
+    } catch {
+      // Non-fatal
+    }
+  }
+  function persistCrashChatSync() {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(crashChatFile, JSON.stringify(crashChatMessages.slice(-120), null, 2));
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function formatRainForClient(drop: CrashRainDrop, viewerUid?: string) {
+    const claimedCount = drop.claimedBy.length;
+    const remainingSlots = Math.max(0, drop.totalSlots - claimedCount);
+    const expired = Date.now() >= drop.expiresAtMs;
+    return {
+      id: drop.id,
+      amount: drop.amount,
+      totalSlots: drop.totalSlots,
+      claimedCount,
+      remainingSlots,
+      claimedByMe: Boolean(viewerUid && drop.claimedBy.includes(viewerUid)),
+      message: drop.message,
+      gameId: drop.gameId || null,
+      active: drop.active && !expired && remainingSlots > 0,
+      createdAtMs: drop.createdAtMs,
+      expiresAtMs: drop.expiresAtMs,
+    };
+  }
+
+  function maskPlayerAuthor(uid: string, email?: string, requestedName?: string): string {
+    const cleanReq = String(requestedName || '')
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .trim()
+      .slice(0, 24);
+    if (cleanReq && !cleanReq.includes('@')) return cleanReq;
+    const mon = playersMonitorStore.get(uid);
+    const monName = String(mon?.displayName || '').trim();
+    if (monName && !monName.includes('@')) return monName.slice(0, 24);
+    const rawEmail = String(email || mon?.email || '').trim();
+    if (rawEmail.includes('@')) {
+      const prefix = rawEmail.split('@')[0].replace(/[^a-zA-Z0-9_.-]/g, '');
+      if (prefix.length >= 3) {
+        return `${prefix.slice(0, 3)}***${prefix.slice(-2)}`;
+      }
+      if (prefix.length > 0) return `${prefix}***`;
+    }
+    return `swari_${uid.slice(-4)}`;
+  }
+
+  function getActiveRainList(viewerUid?: string) {
+    const now = Date.now();
+    return crashRainDrops
+      .filter((d) => d.createdAtMs > now - 24 * 60 * 60 * 1000)
+      .slice(-15)
+      .reverse()
+      .map((d) => formatRainForClient(d, viewerUid));
+  }
+
+  app.get('/api/crash/free-bets', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const gameId = typeof req.query.gameId === 'string' ? req.query.gameId.trim() : '';
+    const all = crashFreeBetsStore.get(authUser.uid) || [];
+    const unused = all.filter(
+      (v) => !v.usedAtMs && (!gameId || !v.gameId || v.gameId === gameId)
+    );
+    res.json({ ok: true, freeBets: unused });
+  });
+
+  app.post('/api/crash/free-bets/use', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const voucherId = String(req.body?.voucherId || '').trim();
+    const gameId = String(req.body?.gameId || '').trim();
+    const list = crashFreeBetsStore.get(authUser.uid) || [];
+    const idx = voucherId
+      ? list.findIndex((v) => v.id === voucherId && !v.usedAtMs)
+      : list.findIndex((v) => !v.usedAtMs && (!gameId || !v.gameId || v.gameId === gameId));
+    if (idx === -1) {
+      res.status(404).json({ ok: false, error: 'No matching unused free bet available.' });
+      return;
+    }
+    const target = list[idx];
+    if (target.gameId && gameId && target.gameId !== gameId) {
+      res.status(400).json({ ok: false, error: 'This free bet is restricted to another game.' });
+      return;
+    }
+    target.usedAtMs = Date.now();
+    list[idx] = target;
+    crashFreeBetsStore.set(authUser.uid, list);
+    persistCrashFreeBetsSync();
+    broadcastRealtimeEvent('crashFreeBets', { uid: authUser.uid, updatedAtMs: Date.now() });
+    res.json({ ok: true, voucher: target });
+  });
+
+  app.post('/api/crash/free-bets/refund', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const voucherId = String(req.body?.voucherId || '').trim();
+    if (!voucherId) {
+      res.status(400).json({ ok: false, error: 'Missing voucherId.' });
+      return;
+    }
+    const list = crashFreeBetsStore.get(authUser.uid) || [];
+    const idx = list.findIndex((v) => v.id === voucherId && Boolean(v.usedAtMs));
+    if (idx === -1) {
+      res.status(404).json({ ok: false, error: 'Voucher not found or not currently used.' });
+      return;
+    }
+    const target = list[idx];
+    if (!target.usedAtMs || Date.now() - target.usedAtMs > 120_000) {
+      res.status(400).json({ ok: false, error: 'Free bet can no longer be cancelled.' });
+      return;
+    }
+    delete target.usedAtMs;
+    list[idx] = target;
+    crashFreeBetsStore.set(authUser.uid, list);
+    persistCrashFreeBetsSync();
+    broadcastRealtimeEvent('crashFreeBets', { uid: authUser.uid, updatedAtMs: Date.now() });
+    res.json({ ok: true, voucher: target });
+  });
+
+  app.get('/api/crash/rain', async (req, res) => {
+    let viewerUid: string | undefined;
+    const authHeader = req.headers.authorization || '';
+    if (authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      const verified = await verifyFirebaseIdToken(token);
+      if (verified) viewerUid = verified.uid;
+    }
+    res.json({ ok: true, rains: getActiveRainList(viewerUid) });
+  });
+
+  app.post('/api/crash/rain/:id/claim', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const rainId = String(req.params.id || '').trim();
+    const drop = crashRainDrops.find((d) => d.id === rainId);
+    if (!drop) {
+      res.status(404).json({ ok: false, error: 'Rain drop not found.' });
+      return;
+    }
+    if (!drop.active || Date.now() >= drop.expiresAtMs) {
+      drop.active = false;
+      res.status(400).json({ ok: false, error: 'This rain drop has expired.' });
+      return;
+    }
+    if (drop.claimedBy.includes(authUser.uid)) {
+      res.status(409).json({ ok: false, error: 'You already claimed this rain drop.' });
+      return;
+    }
+    if (drop.claimedBy.length >= drop.totalSlots) {
+      drop.active = false;
+      res.status(409).json({ ok: false, error: 'All free bets from this rain have been claimed.' });
+      return;
+    }
+    drop.claimedBy.push(authUser.uid);
+    if (drop.claimedBy.length >= drop.totalSlots) {
+      drop.active = false;
+    }
+    persistCrashRainSync();
+
+    const voucher: CrashFreeBetVoucher = {
+      id: `fb_${crypto.randomBytes(6).toString('hex')}`,
+      uid: authUser.uid,
+      amount: drop.amount,
+      ...(drop.gameId ? { gameId: drop.gameId } : {}),
+      note: drop.message || 'Free Bet Rain',
+      grantedBy: drop.createdBy,
+      source: 'rain',
+      rainId: drop.id,
+      createdAtMs: Date.now(),
+    };
+    const existing = crashFreeBetsStore.get(authUser.uid) || [];
+    crashFreeBetsStore.set(authUser.uid, [...existing.slice(-99), voucher]);
+    persistCrashFreeBetsSync();
+
+    const rainDto = formatRainForClient(drop, authUser.uid);
+    broadcastRealtimeEvent('crashRain', { rain: formatRainForClient(drop) });
+    broadcastRealtimeEvent('crashFreeBets', { uid: authUser.uid, voucher });
+    res.json({ ok: true, voucher, rain: rainDto });
+  });
+
+  app.get('/api/crash/chat', (_req, res) => {
+    res.json({ ok: true, messages: crashChatMessages.slice(-80) });
+  });
+
+  app.post('/api/crash/chat', requireFirebaseAuth, (req, res) => {
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const now = Date.now();
+    const lastMs = crashChatRateLimit.get(authUser.uid) || 0;
+    if (now - lastMs < 1500) {
+      res.status(429).json({ ok: false, error: 'Please wait a moment before sending another message.' });
+      return;
+    }
+    const rawText = String(req.body?.text || '')
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!rawText) {
+      res.status(400).json({ ok: false, error: 'Message cannot be empty.' });
+      return;
+    }
+    if (rawText.length > 200) {
+      res.status(400).json({ ok: false, error: 'Message must be 200 characters or fewer.' });
+      return;
+    }
+    crashChatRateLimit.set(authUser.uid, now);
+    const avatarRaw = Number(req.body?.avatarIdx);
+    const avatarIdx = Number.isFinite(avatarRaw) ? Math.abs(Math.floor(avatarRaw)) % 12 : 0;
+    const msg: CrashChatMessage = {
+      id: `msg_${crypto.randomBytes(6).toString('hex')}`,
+      uid: authUser.uid,
+      author: maskPlayerAuthor(authUser.uid, authUser.email, req.body?.displayName),
+      avatarIdx,
+      text: rawText,
+      kind: 'chat',
+      createdAtMs: now,
+    };
+    crashChatMessages.push(msg);
+    if (crashChatMessages.length > 120) {
+      crashChatMessages.splice(0, crashChatMessages.length - 120);
+    }
+    persistCrashChatSync();
+    broadcastRealtimeEvent('crashChat', { message: msg });
+    res.json({ ok: true, message: msg });
+  });
+
+  app.get('/api/admin/crash/promos', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
+    const unusedSummary: Array<{
+      uid: string;
+      displayName: string;
+      unusedCount: number;
+      unusedValue: number;
+      totalGranted: number;
+    }> = [];
+    for (const [uid, list] of crashFreeBetsStore.entries()) {
+      const unused = list.filter((v) => !v.usedAtMs);
+      if (unused.length === 0 && list.length === 0) continue;
+      const mon = playersMonitorStore.get(uid);
+      unusedSummary.push({
+        uid,
+        displayName: String(mon?.displayName || mon?.email || `swari_${uid.slice(-5)}`),
+        unusedCount: unused.length,
+        unusedValue: Number(unused.reduce((acc, v) => acc + v.amount, 0).toFixed(2)),
+        totalGranted: list.length,
+      });
+    }
+    unusedSummary.sort((a, b) => b.unusedValue - a.unusedValue || b.totalGranted - a.totalGranted);
+    res.json({
+      ok: true,
+      rains: getActiveRainList(),
+      freeBetUsers: unusedSummary.slice(0, 40),
+    });
+  });
+
+  app.post('/api/admin/crash/free-bets/grant', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string } }
+    ).authUser;
+    const targetUid = String(req.body?.uid || '').trim();
+    const count = Math.floor(Number(req.body?.count));
+    const amount = Number(Number(req.body?.amount).toFixed(2));
+    const gameId = String(req.body?.gameId || '').trim().slice(0, 64);
+    const note = String(req.body?.note || '').trim().slice(0, 120);
+
+    if (!targetUid || targetUid.length > 128) {
+      res.status(400).json({ ok: false, error: 'Select a valid player UID.' });
+      return;
+    }
+    if (!Number.isFinite(count) || count < 1 || count > 50) {
+      res.status(400).json({ ok: false, error: 'Count must be between 1 and 50 free bets.' });
+      return;
+    }
+    if (!Number.isFinite(amount) || amount < 10 || amount > 50_000) {
+      res.status(400).json({ ok: false, error: 'Amount per free bet must be between KES 10 and KES 50,000.' });
+      return;
+    }
+
+    const now = Date.now();
+    const created: CrashFreeBetVoucher[] = [];
+    for (let i = 0; i < count; i += 1) {
+      created.push({
+        id: `fb_${crypto.randomBytes(6).toString('hex')}`,
+        uid: targetUid,
+        amount,
+        ...(gameId ? { gameId } : {}),
+        note: note || 'Admin Crash Free Bet',
+        grantedBy: authUser.email || authUser.uid,
+        source: 'admin',
+        createdAtMs: now,
+      });
+    }
+    const prev = crashFreeBetsStore.get(targetUid) || [];
+    crashFreeBetsStore.set(targetUid, [...prev.slice(-(100 - created.length)), ...created]);
+    persistCrashFreeBetsSync();
+
+    broadcastRealtimeEvent('crashFreeBets', {
+      uid: targetUid,
+      grantedCount: count,
+      amount,
+      updatedAtMs: now,
+    });
+    res.json({ ok: true, granted: count, amount, vouchers: created });
+  });
+
+  app.post('/api/admin/crash/rain', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string } }
+    ).authUser;
+    const amount = Number(Number(req.body?.amount).toFixed(2));
+    const slots = Math.floor(Number(req.body?.slots));
+    const rawSeconds =
+      req.body?.expiresSeconds !== undefined && req.body?.expiresSeconds !== null
+        ? Number(req.body.expiresSeconds)
+        : 4;
+    const expiresSeconds = Math.min(
+      300,
+      Math.max(4, Math.floor(Number.isFinite(rawSeconds) ? rawSeconds : 4))
+    );
+    const gameId = String(req.body?.gameId || '').trim().slice(0, 64);
+    const message = String(req.body?.message || '')
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .trim()
+      .slice(0, 140) || `Free Bet Rain! Claim KES ${amount.toLocaleString()} free bet in ${expiresSeconds}s!`;
+
+    if (!Number.isFinite(amount) || amount < 10 || amount > 5_000) {
+      res.status(400).json({ ok: false, error: 'Rain amount must be between KES 10 and KES 5,000.' });
+      return;
+    }
+    if (!Number.isFinite(slots) || slots < 1 || slots > 500) {
+      res.status(400).json({ ok: false, error: 'Claim slots must be between 1 and 500.' });
+      return;
+    }
+
+    const now = Date.now();
+    const drop: CrashRainDrop = {
+      id: `rain_${crypto.randomBytes(6).toString('hex')}`,
+      amount,
+      totalSlots: slots,
+      claimedBy: [],
+      message,
+      ...(gameId ? { gameId } : {}),
+      createdBy: authUser.email || authUser.uid,
+      active: true,
+      createdAtMs: now,
+      expiresAtMs: now + expiresSeconds * 1000,
+    };
+    crashRainDrops.push(drop);
+    if (crashRainDrops.length > 50) {
+      crashRainDrops.splice(0, crashRainDrops.length - 50);
+    }
+    persistCrashRainSync();
+
+    const chatMsg: CrashChatMessage = {
+      id: `msg_${crypto.randomBytes(6).toString('hex')}`,
+      uid: 'system',
+      author: 'SwariBet Rain',
+      avatarIdx: 0,
+      text: message,
+      kind: 'rain',
+      rainId: drop.id,
+      createdAtMs: now,
+    };
+    crashChatMessages.push(chatMsg);
+    if (crashChatMessages.length > 120) {
+      crashChatMessages.splice(0, crashChatMessages.length - 120);
+    }
+    persistCrashChatSync();
+
+    setTimeout(() => {
+      if (drop.active) {
+        drop.active = false;
+        persistCrashRainSync();
+        broadcastRealtimeEvent('crashRain', { rain: formatRainForClient(drop) });
+      }
+    }, expiresSeconds * 1000 + 50);
+
+    const rainDto = formatRainForClient(drop);
+    broadcastRealtimeEvent('crashRain', { rain: rainDto });
+    broadcastRealtimeEvent('crashChat', { message: chatMsg });
+    res.json({ ok: true, rain: rainDto });
+  });
+
+  // Admin: Deposit / Deduct Real Money OR Fake Money to any client (mandatory audit reason)
+  app.post('/api/admin/players/:uid/credit', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     const authUser = (
       req as express.Request & { authUser: { uid: string; email?: string } }
     ).authUser;
@@ -7231,17 +9777,26 @@ async function startServer() {
       res.status(400).json({ ok: false, error: 'Enter an amount between 1 and 10,000,000.' });
       return;
     }
+    if (note.length < 4) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter a clear reason (at least 4 characters) for every manual wallet adjustment.',
+      });
+      return;
+    }
 
-    const wallet = getOrInitServerWallet(targetUid);
+    const amountCents = toMinorUnits(rawAmount);
+    const safeAmount = fromMinorUnits(amountCents);
+    const wallet = await hydrateServerWalletFromFirestoreIfUninitialized(targetUid);
     if (action === 'deduct') {
-      if (kind === 'real' && wallet.realBalance < rawAmount) {
+      if (kind === 'real' && toMinorUnits(wallet.realBalance) < amountCents) {
         res.status(400).json({
           ok: false,
           error: `Client only has KSh ${wallet.realBalance.toLocaleString()} in Real Balance.`,
         });
         return;
       }
-      if (kind === 'fake' && wallet.fakeBalance < rawAmount) {
+      if (kind === 'fake' && toMinorUnits(wallet.fakeBalance) < amountCents) {
         res.status(400).json({
           ok: false,
           error: `Client only has KSh ${wallet.fakeBalance.toLocaleString()} in Fake/Promo Balance.`,
@@ -7250,7 +9805,7 @@ async function startServer() {
       }
     }
 
-    const signedDelta = action === 'deduct' ? -Number(rawAmount.toFixed(2)) : Number(rawAmount.toFixed(2));
+    const signedDelta = action === 'deduct' ? -safeAmount : safeAmount;
     const adjId = `adj_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
     const labelPrefix =
       kind === 'fake'
@@ -7258,9 +9813,24 @@ async function startServer() {
           ? 'Admin Fake/Promo Credit'
           : 'Admin Fake/Promo Deduction'
         : action === 'add'
-        ? 'Admin Real Money Deposit'
-        : 'Admin Real Money Deduction';
-    const finalNote = note ? `${labelPrefix}: ${note}` : labelPrefix;
+        ? 'Admin Real Money Adjustment (+)'
+        : 'Admin Real Money Adjustment (-)';
+    const finalNote = `${labelPrefix}: ${note}`;
+
+    if (kind === 'real') {
+      const ledgerRes = await walletLedger.adminAdjust({
+        uid: targetUid,
+        delta: signedDelta,
+        reference: adjId,
+        reason: note,
+        actor: authUser.email || authUser.uid,
+        idempotencyKey: `admin_adj:${adjId}`,
+      });
+      if (!ledgerRes.ok) {
+        res.status(400).json({ ok: false, error: ledgerRes.error || 'Could not record adjustment.' });
+        return;
+      }
+    }
 
     const updated = applyServerWalletChange({
       uid: targetUid,
@@ -7269,7 +9839,8 @@ async function startServer() {
       label: finalNote,
       opId: adjId,
       status: 'synced',
-      isDeposit: kind === 'real' && action === 'add',
+      isDeposit: false,
+      skipLedgerMirror: true,
       adminAdjustment: {
         id: adjId,
         uid: targetUid,
@@ -7286,9 +9857,527 @@ async function startServer() {
       ok: true,
       wallet: updated,
       adjustment: updated.adminAdjustments[0],
-      message: `${action === 'add' ? 'Credited' : 'Deducted'} KSh ${rawAmount.toLocaleString()} ${
+      message: `${action === 'add' ? 'Credited' : 'Deducted'} KSh ${safeAmount.toLocaleString()} ${
         kind === 'fake' ? 'Fake/Promo Chips' : 'Real Cash'
       }. New Real: KSh ${updated.realBalance.toLocaleString()} · Fake: KSh ${updated.fakeBalance.toLocaleString()}.`,
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Authoritative Durable Wallet API (Firestore primary transactions, minor units)
+  // ---------------------------------------------------------------------------
+  app.get('/api/wallet/account', requireFirebaseAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const result = await durableWallet.getAccount(authUser.uid);
+    if (!result.ok || !result.account) {
+      const code = result.code === 'primary_db_unavailable' ? 503 : 400;
+      res.status(code).json({
+        ok: false,
+        code: result.code,
+        error: result.error || 'Authoritative wallet unavailable.',
+      });
+      return;
+    }
+    const acct = result.account;
+    res.json({
+      ok: true,
+      source: 'firestore-primary',
+      account: {
+        ...acct,
+        availableBalanceMajor: centsToMajor(acct.availableBalance),
+        reservedBalanceMajor: centsToMajor(acct.reservedBalance),
+        fakeBalanceMajor: centsToMajor(acct.fakeBalance),
+        totalBalanceMajor: centsToMajor(acct.availableBalance + acct.fakeBalance),
+      },
+    });
+  });
+
+  app.get('/api/wallet/ledger', requireFirebaseAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    const limitParam = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+    const result = await durableWallet.listLedger(authUser.uid, limitParam);
+    if (!result.ok) {
+      res.status(503).json({ ok: false, error: result.error || 'Authoritative ledger unavailable.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      source: 'firestore-primary',
+      entries: result.entries.map((e) => ({
+        ...e,
+        amountMajor: centsToMajor(e.amount),
+        balanceBeforeMajor: centsToMajor(e.balanceBefore),
+        balanceAfterMajor: centsToMajor(e.balanceAfter),
+      })),
+    });
+  });
+
+  app.get('/api/admin/wallet/status', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const info = getPrimaryProjectInfo();
+    const primaryReady = await durableWallet.isAvailable();
+    const envStatus = getStoredFirebaseEnvStatus();
+    const secondaryConfigured = Boolean(envStatus.FIREBASE_SECONDARY_DATABASE_ID);
+    res.json({
+      ok: true,
+      primaryDb: {
+        projectId: info.projectId,
+        databaseId: info.databaseId,
+        credentialSource: info.credentialSource,
+        readyForDurableWrites: primaryReady,
+        role: 'authoritative_financial_source',
+      },
+      secondaryDb: {
+        projectId: envStatus.FIREBASE_SECONDARY_PROJECT_ID,
+        databaseId: envStatus.FIREBASE_SECONDARY_DATABASE_ID,
+        configured: secondaryConfigured,
+        role: 'mirror_only_never_balance_source',
+      },
+      requiredEnvIfNotReady: primaryReady
+        ? []
+        : ['FIREBASE_SERVICE_ACCOUNT_JSON', 'FIREBASE_PROJECT_ID', 'FIREBASE_DATABASE_ID'],
+    });
+  });
+
+  app.get('/api/admin/wallet/accounts/:uid', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const targetUid = String(req.params.uid || '').trim();
+    if (!targetUid || targetUid.length > 128) {
+      res.status(400).json({ ok: false, error: 'Invalid user ID.' });
+      return;
+    }
+    const acctRes = await durableWallet.getAccount(targetUid);
+    if (!acctRes.ok || !acctRes.account) {
+      res.status(acctRes.code === 'primary_db_unavailable' ? 503 : 400).json({
+        ok: false,
+        code: acctRes.code,
+        error: acctRes.error || 'Could not load wallet account.',
+      });
+      return;
+    }
+    const ledgerRes = await durableWallet.listLedger(targetUid, 100);
+    res.json({
+      ok: true,
+      account: {
+        ...acctRes.account,
+        availableBalanceMajor: centsToMajor(acctRes.account.availableBalance),
+        reservedBalanceMajor: centsToMajor(acctRes.account.reservedBalance),
+        fakeBalanceMajor: centsToMajor(acctRes.account.fakeBalance),
+      },
+      entries: (ledgerRes.entries || []).map((e) => ({
+        ...e,
+        amountMajor: centsToMajor(e.amount),
+        balanceBeforeMajor: centsToMajor(e.balanceBefore),
+        balanceAfterMajor: centsToMajor(e.balanceAfter),
+      })),
+    });
+  });
+
+  app.post('/api/admin/wallet/adjust', requireFirebaseAuth, requireAdminAuth, adminWalletRateLimit, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const targetUid = String(req.body?.uid || '').trim();
+    const kind: 'real' | 'fake' = req.body?.kind === 'fake' ? 'fake' : 'real';
+    const rawDelta = Number(req.body?.delta);
+    const reason = String(req.body?.reason || '').trim().slice(0, 200);
+    const ref = String(req.body?.reference || `adj_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`).trim();
+    if (!targetUid || !Number.isFinite(rawDelta) || rawDelta === 0) {
+      res.status(400).json({ ok: false, error: 'Valid UID and non-zero delta are required.' });
+      return;
+    }
+    if (reason.length < 4) {
+      res.status(400).json({ ok: false, error: 'A clear audit reason (min 4 characters) is required.' });
+      return;
+    }
+    const result = await durableWallet.adminAdjustWallet({
+      uid: targetUid,
+      deltaCents: majorToCentsSafe(rawDelta),
+      kind,
+      reference: ref,
+      reason,
+      actor: authUser.email || authUser.uid,
+    });
+    if (!result.ok) {
+      res.status(result.code === 'primary_db_unavailable' ? 503 : 400).json(result);
+      return;
+    }
+    res.json({
+      ok: true,
+      transactionId: result.transactionId,
+      duplicate: Boolean(result.duplicate),
+      account: result.account,
+      ledgerEntry: result.ledgerEntry,
+    });
+  });
+
+  // Admin: One-time safe migration report (DRY-RUN by default; live migration requires explicit backup confirmation)
+  app.post('/api/admin/wallet/migration-report', requireFirebaseAuth, requireAdminAuth, adminWalletRateLimit, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const dryRun = req.body?.dryRun !== false;
+    const confirmBackupComplete = req.body?.confirmBackupComplete === true;
+    if (!dryRun && !confirmBackupComplete) {
+      res.status(400).json({
+        ok: false,
+        error: 'Live migration blocked: export a Firestore backup first and pass confirmBackupComplete: true.',
+      });
+      return;
+    }
+    const primaryDb = await getPrimaryAdminDb();
+    if (!primaryDb) {
+      res.status(503).json({
+        ok: false,
+        code: 'primary_db_unavailable',
+        error: 'Primary Firestore database credentials are not configured. Set FIREBASE_SERVICE_ACCOUNT_JSON first.',
+      });
+      return;
+    }
+    const usersSnap = await primaryDb.collection('users').limit(500).get();
+    const legacyUsers = usersSnap.docs.map((d) => {
+      const data = (d.data() || {}) as Record<string, unknown>;
+      const totalCents = Math.max(0, majorToCentsSafe(Number(data.balance) || 0) || 0);
+      const fakeCents = Math.max(0, Math.min(totalCents, majorToCentsSafe(Number(data.fakeBalance) || 0) || 0));
+      const realCents =
+        data.realBalance !== undefined && Number.isFinite(Number(data.realBalance))
+          ? Math.max(0, Math.min(totalCents, majorToCentsSafe(Number(data.realBalance)) || 0))
+          : Math.max(0, totalCents - fakeCents);
+      return {
+        uid: String(data.uid || d.id),
+        primaryLegacyBalanceCents: realCents,
+        primaryLegacyFakeCents: fakeCents,
+        sourceLabel: 'primary:users',
+      };
+    });
+    const report = await durableWallet.runMigrationBatch({ legacyUsers, dryRun });
+    res.json({ ok: true, report });
+  });
+
+  // Admin: Global Immutable Financial Overview & Reconciliation Summary
+  app.get('/api/admin/finance/ledger-summary', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const summary = walletLedger.getFinancialSummary(getRealBalancesMap(), 150);
+    // Deduplicate live pending/failed payment statuses directly from paymentLedger so completed deposits are never double-counted as pending
+    const uniquePayments = new Map<string, PaymentLedgerEntry>();
+    for (const entry of paymentLedger.values()) {
+      if (entry?.reference && !uniquePayments.has(entry.reference)) {
+        uniquePayments.set(entry.reference, entry);
+      }
+    }
+    let livePendingCount = 0;
+    let livePendingCents = 0;
+    let liveFailedCount = 0;
+    let liveFailedCents = 0;
+    for (const p of uniquePayments.values()) {
+      const amtCents = Math.max(0, toMinorUnits(Number(p.amount) || 0) || 0);
+      if (p.status === 'pending' || p.status === 'pending_review') {
+        livePendingCount += 1;
+        livePendingCents += amtCents;
+      } else if (p.status === 'failed') {
+        liveFailedCount += 1;
+        liveFailedCents += amtCents;
+      }
+    }
+    res.json({
+      ok: true,
+      summary: {
+        ...summary,
+        pendingPaymentsCount: livePendingCount,
+        pendingPaymentsAmount: fromMinorUnits(livePendingCents),
+        failedTransactionsCount: liveFailedCount,
+        failedTransactionsAmount: fromMinorUnits(liveFailedCents),
+      },
+    });
+  });
+
+  // Admin: Authorized Reversal of a Ledger Entry (never deletes original record)
+  app.post('/api/admin/finance/reverse-entry', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string } }
+    ).authUser;
+    const targetUid = String(req.body?.uid || '').trim();
+    const entryId = String(req.body?.entryId || '').trim();
+    const reason = String(req.body?.reason || '').trim().slice(0, 180);
+
+    if (!targetUid || !entryId) {
+      res.status(400).json({ ok: false, error: 'Missing user ID or ledger entry ID.' });
+      return;
+    }
+    if (reason.length < 4) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter a clear reason (at least 4 characters) for every reversal.',
+      });
+      return;
+    }
+
+    const revRes = await walletLedger.reverseEntry({
+      uid: targetUid,
+      originalEntryId: entryId,
+      reason,
+      actor: authUser.email || authUser.uid,
+    });
+    if (!revRes.ok || !revRes.entry) {
+      res.status(400).json({ ok: false, error: revRes.error || 'Could not reverse entry.' });
+      return;
+    }
+    if (!revRes.duplicate && revRes.entry.deltaCents !== 0) {
+      applyServerWalletChange({
+        uid: targetUid,
+        delta: fromMinorUnits(revRes.entry.deltaCents),
+        kind: 'real',
+        label: `Reversal of ${revRes.entry.reference}: ${reason}`,
+        opId: `rev_${revRes.entry.id}`,
+        status: 'synced',
+        skipLedgerMirror: true,
+        adminAdjustment: {
+          id: `rev_${revRes.entry.id}`,
+          uid: targetUid,
+          kind: 'real',
+          delta: fromMinorUnits(revRes.entry.deltaCents),
+          note: `Reversal: ${reason}`,
+          adminEmail: authUser.email || 'admin',
+          createdAtIso: new Date().toISOString(),
+          appliedToFirestore: false,
+        },
+      });
+    }
+
+    res.json({
+      ok: true,
+      entry: revRes.entry,
+      duplicate: Boolean(revRes.duplicate),
+      summary: walletLedger.getFinancialSummary(getRealBalancesMap(), 150),
+      message: revRes.duplicate
+        ? 'Entry was already reversed.'
+        : `Reversed KSh ${revRes.entry.amount.toLocaleString()} with audit entry ${revRes.entry.id}.`,
+    });
+  });
+
+  // Admin: Direct Balance Withdrawal / Deduction (mandatory audit reason, zero-balance floor)
+  app.post('/api/admin/players/:uid/withdraw', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string } }
+    ).authUser;
+    const targetUid = String(req.params.uid || '').trim();
+    const kind: 'real' | 'fake' = req.body?.kind === 'fake' ? 'fake' : 'real';
+    const rawAmount = Number(req.body?.amount);
+    const reason = String(req.body?.reason || '').trim().slice(0, 160);
+
+    if (!targetUid || targetUid.length > 128) {
+      res.status(400).json({ ok: false, error: 'Invalid client UID.' });
+      return;
+    }
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0 || rawAmount > 10_000_000) {
+      res.status(400).json({ ok: false, error: 'Enter a withdrawal amount greater than 0.' });
+      return;
+    }
+    if (reason.length < 4) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter a clear reason (at least 4 characters) for every admin withdrawal.',
+      });
+      return;
+    }
+
+    const amountCents = toMinorUnits(rawAmount);
+    const safeAmount = fromMinorUnits(amountCents);
+    const wallet = await hydrateServerWalletFromFirestoreIfUninitialized(targetUid);
+    if (kind === 'real' && toMinorUnits(wallet.realBalance) < amountCents) {
+      res.status(400).json({
+        ok: false,
+        error: `Insufficient Real Balance (available KSh ${wallet.realBalance.toLocaleString()}).`,
+      });
+      return;
+    }
+    if (kind === 'fake' && toMinorUnits(wallet.fakeBalance) < amountCents) {
+      res.status(400).json({
+        ok: false,
+        error: `Insufficient Fake/Promo Balance (available KSh ${wallet.fakeBalance.toLocaleString()}).`,
+      });
+      return;
+    }
+
+    const ref = `admwdr_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+    if (kind === 'real') {
+      const wRes = await walletLedger.deductWithdrawal({
+        uid: targetUid,
+        amount: safeAmount,
+        reference: ref,
+        reason: `Admin withdrawal: ${reason}`,
+        actor: authUser.email || authUser.uid,
+      });
+      if (!wRes.ok) {
+        res.status(400).json({ ok: false, error: wRes.error || 'Could not deduct withdrawal.' });
+        return;
+      }
+    }
+
+    const updated = applyServerWalletChange({
+      uid: targetUid,
+      delta: -safeAmount,
+      kind,
+      label: `Admin Withdrawal: ${reason}`,
+      opId: ref,
+      status: 'synced',
+      isWithdrawal: kind === 'real',
+      skipLedgerMirror: true,
+      adminAdjustment: {
+        id: ref,
+        uid: targetUid,
+        kind,
+        delta: -safeAmount,
+        note: `Admin withdrawal: ${reason}`,
+        adminEmail: authUser.email || 'admin',
+        createdAtIso: new Date().toISOString(),
+        appliedToFirestore: false,
+      },
+    });
+
+    res.json({
+      ok: true,
+      wallet: updated,
+      message: `Withdrew KSh ${safeAmount.toLocaleString()} from ${
+        kind === 'fake' ? 'Fake/Promo Chips' : 'Real Balance'
+      }. New Real: KSh ${updated.realBalance.toLocaleString()}.`,
+    });
+  });
+
+  // Admin: Safe Password Reset Link (never stores or displays plaintext passwords)
+  app.post('/api/admin/players/:uid/reset-password-link', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const targetUid = String(req.params.uid || '').trim();
+    if (!targetUid || targetUid.length > 128) {
+      res.status(400).json({ ok: false, error: 'Invalid client UID.' });
+      return;
+    }
+
+    try {
+      const adminApp = await getPrimaryAdminApp();
+      if (!adminApp) {
+        res.status(503).json({
+          ok: false,
+          error:
+            'Passwords are never stored in readable form for security. Configure Firebase Admin credentials to generate a password reset link.',
+        });
+        return;
+      }
+      const { getAuth } = await import('firebase-admin/auth');
+      const authAdmin = getAuth(adminApp);
+      const userRec = await authAdmin.getUser(targetUid);
+      const email = String(userRec.email || req.body?.email || '').trim();
+      if (!email) {
+        res.status(400).json({
+          ok: false,
+          error:
+            'This account does not have an email address attached. Passwords are encrypted and cannot be viewed directly.',
+        });
+        return;
+      }
+      const resetLink = await authAdmin.generatePasswordResetLink(email);
+      res.json({
+        ok: true,
+        email,
+        resetLink,
+        message: `Generated a safe password reset link for ${email}. Passwords themselves are securely hashed and never viewable.`,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? `Could not generate reset link: ${err.message}`
+            : 'Could not generate password reset link.',
+      });
+    }
+  });
+
+  // Admin: Delete Player Account (keeps permanent immutable financial ledger intact!)
+  app.delete('/api/admin/players/:uid', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (
+      req as express.Request & { authUser: { uid: string; email?: string } }
+    ).authUser;
+    const targetUid = String(req.params.uid || '').trim();
+    if (!targetUid || targetUid.length > 128) {
+      res.status(400).json({ ok: false, error: 'Invalid client UID.' });
+      return;
+    }
+    if (targetUid === authUser.uid) {
+      res.status(400).json({ ok: false, error: 'You cannot delete your own active admin account.' });
+      return;
+    }
+
+    let authDeleted = false;
+    let firestoreDeleted = false;
+    try {
+      const adminApp = await getPrimaryAdminApp();
+      if (adminApp) {
+        const { getAuth } = await import('firebase-admin/auth');
+        await getAuth(adminApp)
+          .deleteUser(targetUid)
+          .then(() => {
+            authDeleted = true;
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Best effort
+    }
+
+    try {
+      await getPrimaryAdminDb();
+      for (const entry of getAdminDbEntries()) {
+        await entry.db
+          .collection('users')
+          .doc(targetUid)
+          .delete()
+          .then(() => {
+            firestoreDeleted = true;
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Best effort
+    }
+
+    // Clear active sessions, monitor row, wallet cache, bets cache, and phone lock
+    // Permanent financial ledger entries in wallet_ledger_v2.json are intentionally preserved for audit compliance.
+    activeAccountSessions.delete(targetUid);
+    activeGameSessions.delete(targetUid);
+    playersMonitorStore.delete(targetUid);
+    playersWalletStore.delete(targetUid);
+    playersBetsStore.delete(targetUid);
+    persistPlayersMonitorSync();
+    persistPlayersWalletSync();
+    persistPlayersBetsSync();
+
+    ensurePhoneRegistrySeeded();
+    let phoneCleared = false;
+    for (const [k, entry] of Array.from(phoneAccountRegistry.entries())) {
+      if (entry.uid === targetUid) {
+        phoneAccountRegistry.delete(k);
+        phoneCleared = true;
+      }
+    }
+    if (phoneCleared) persistPhoneRegistrySync();
+
+    broadcastRealtimeEvent('sessionConflict', {
+      uid: targetUid,
+      newSessionId: 'account_deleted',
+      reason: 'account_deleted',
+    });
+
+    res.json({
+      ok: true,
+      uid: targetUid,
+      authDeleted,
+      firestoreDeleted,
+      phoneCleared,
+      ledgerPreserved: true,
+      message: `Deleted user account ${targetUid.slice(0, 12)}. Permanent financial ledger entries were preserved for audit records.`,
     });
   });
 
@@ -7560,6 +10649,16 @@ async function startServer() {
         });
       }
     }
+    if (nextStatus === 'lost' && prevStatusRaw !== 'lost') {
+      const stakeVal = Math.max(0, Number(req.body?.stake) || 0);
+      void walletLedger.settleBetLoss({
+        uid: targetUid,
+        stake: stakeVal,
+        betId: `bet_${betId}`,
+        reason: note || `Settled losing bet ${ticketCode} (stake retained, zero payout).`,
+        actor: authUser.email || 'admin',
+      });
+    }
 
     broadcastRealtimeEvent('betUpdated', {
       uid: targetUid,
@@ -7654,6 +10753,7 @@ async function startServer() {
         label: `Admin Refund (Deleted Ticket ${ticketCode})`,
         opId: adjId,
         status: 'synced',
+        isRefund: true,
         adminAdjustment: {
           id: adjId,
           uid: targetUid,
@@ -7971,6 +11071,291 @@ async function startServer() {
   });
 
   // -------------------------------------------------------------------------
+  // Real Multi-User Crash Live Room Tracker (0 to 1000+ real players & bets)
+  // -------------------------------------------------------------------------
+  interface RealCrashBetEntry {
+    id: string;
+    gameId: string;
+    roundKey: string;
+    actorKey: string;
+    viewerId: string;
+    label: string;
+    avatarIdx: number;
+    panel: 1 | 2;
+    stake: number;
+    cashedOutAt: number | null;
+    winAmount: number | null;
+    isFreeBet: boolean;
+    placedAtMs: number;
+    cashedOutAtMs: number | null;
+  }
+
+  interface RealCrashPublicBetRow {
+    id: string;
+    label: string;
+    avatarIdx: number;
+    panel: 1 | 2;
+    stake: number;
+    cashedOutAt: number | null;
+    winAmount: number | null;
+    isFreeBet: boolean;
+    isYou: boolean;
+  }
+
+  interface RealCrashPrevRoundSummary {
+    roundKey: string;
+    crashPoint: number | null;
+    totalBets: number;
+    cashedOutCount: number;
+    totalWinKes: number;
+    bets: Omit<RealCrashPublicBetRow, 'isYou'>[];
+  }
+
+  interface RealCrashTopWinEntry {
+    id: string;
+    gameId: string;
+    label: string;
+    avatarIdx: number;
+    stake: number;
+    mult: number;
+    winAmount: number;
+    recordedAtMs: number;
+  }
+
+  const CRASH_VIEWER_TTL_MS = 12_000;
+  const crashRoomViewers = new Map<string, Map<string, number>>();
+  const crashRoundBetsStore = new Map<string, Map<string, RealCrashBetEntry>>();
+  const crashActiveRoundKeyByGame = new Map<string, string>();
+  const crashPrevRoundSummaryByGame = new Map<string, RealCrashPrevRoundSummary>();
+  const crashTopWinsByGame = new Map<string, RealCrashTopWinEntry[]>();
+  const crashTopWinsFile = path.join(dataDir, 'crash_top_wins.json');
+
+  try {
+    if (fs.existsSync(crashTopWinsFile)) {
+      const parsed = JSON.parse(fs.readFileSync(crashTopWinsFile, 'utf8')) as Record<
+        string,
+        RealCrashTopWinEntry[]
+      >;
+      if (parsed && typeof parsed === 'object') {
+        for (const [gId, list] of Object.entries(parsed)) {
+          if (gId && Array.isArray(list)) {
+            crashTopWinsByGame.set(
+              gId,
+              list
+                .filter((x) => x && typeof x.winAmount === 'number' && x.winAmount > 0)
+                .slice(0, 40)
+            );
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable top-wins cache
+  }
+
+  function persistCrashTopWinsSync() {
+    try {
+      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+      const out: Record<string, RealCrashTopWinEntry[]> = {};
+      for (const [gId, list] of crashTopWinsByGame.entries()) {
+        out[gId] = list.slice(0, 40);
+      }
+      fs.writeFileSync(crashTopWinsFile, JSON.stringify(out, null, 2));
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  function sanitizeViewerId(raw: unknown): string {
+    return String(raw || '')
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64);
+  }
+
+  function touchCrashViewer(gameId: string, viewerId: string): void {
+    const cleanGame = String(gameId || '').trim().slice(0, 60);
+    const cleanViewer = sanitizeViewerId(viewerId);
+    if (!cleanGame || !cleanViewer) return;
+    let map = crashRoomViewers.get(cleanGame);
+    if (!map) {
+      map = new Map<string, number>();
+      crashRoomViewers.set(cleanGame, map);
+    }
+    const now = Date.now();
+    map.set(cleanViewer, now);
+    if (map.size > 50) {
+      for (const [vid, ts] of map.entries()) {
+        if (now - ts > CRASH_VIEWER_TTL_MS) map.delete(vid);
+      }
+    }
+  }
+
+  function removeCrashViewer(gameId: string, viewerId: string): void {
+    const cleanGame = String(gameId || '').trim().slice(0, 60);
+    const cleanViewer = sanitizeViewerId(viewerId);
+    if (!cleanGame || !cleanViewer) return;
+    crashRoomViewers.get(cleanGame)?.delete(cleanViewer);
+  }
+
+  function getCrashOnlineCount(gameId: string): number {
+    const map = crashRoomViewers.get(gameId);
+    if (!map) return 0;
+    const now = Date.now();
+    for (const [vid, ts] of map.entries()) {
+      if (now - ts > CRASH_VIEWER_TTL_MS) {
+        map.delete(vid);
+      }
+    }
+    return map.size;
+  }
+
+  function summarizeCrashRoundEntries(
+    entries: RealCrashBetEntry[],
+    viewerId = '',
+    actorKey = ''
+  ): {
+    totalBets: number;
+    cashedOutCount: number;
+    totalWinKes: number;
+    bets: RealCrashPublicBetRow[];
+  } {
+    let cashedOutCount = 0;
+    let totalWinKes = 0;
+    for (const e of entries) {
+      if (e.cashedOutAt !== null) {
+        cashedOutCount += 1;
+        totalWinKes += Number(e.winAmount ?? Math.round(e.stake * e.cashedOutAt)) || 0;
+      }
+    }
+    const sorted = [...entries].sort((a, b) => {
+      const aMine = Boolean((actorKey && a.actorKey === actorKey) || (viewerId && a.viewerId === viewerId));
+      const bMine = Boolean((actorKey && b.actorKey === actorKey) || (viewerId && b.viewerId === viewerId));
+      if (aMine !== bMine) return aMine ? -1 : 1;
+      const aWon = a.cashedOutAt !== null ? 1 : 0;
+      const bWon = b.cashedOutAt !== null ? 1 : 0;
+      if (aWon !== bWon) return bWon - aWon;
+      if (b.stake !== a.stake) return b.stake - a.stake;
+      return b.placedAtMs - a.placedAtMs;
+    });
+    const bets: RealCrashPublicBetRow[] = sorted.slice(0, 150).map((e) => ({
+      id: e.id,
+      label: e.label,
+      avatarIdx: e.avatarIdx,
+      panel: e.panel,
+      stake: e.stake,
+      cashedOutAt: e.cashedOutAt,
+      winAmount: e.winAmount,
+      isFreeBet: e.isFreeBet,
+      isYou: Boolean((actorKey && e.actorKey === actorKey) || (viewerId && e.viewerId === viewerId)),
+    }));
+    return {
+      totalBets: entries.length,
+      cashedOutCount,
+      totalWinKes: Math.round(totalWinKes * 100) / 100,
+      bets,
+    };
+  }
+
+  function buildCrashLiveRoomSnapshot(
+    gameId: string,
+    roundKey: string,
+    viewerId = '',
+    actorKey = ''
+  ) {
+    const prevKey = crashActiveRoundKeyByGame.get(gameId);
+    if (prevKey && prevKey !== roundKey) {
+      const prevMap = crashRoundBetsStore.get(prevKey);
+      const prevEntries = prevMap ? Array.from(prevMap.values()) : [];
+      const prevSummary = summarizeCrashRoundEntries(prevEntries);
+      crashPrevRoundSummaryByGame.set(gameId, {
+        roundKey: prevKey,
+        crashPoint: casinoEngine.verifyCrashedRound(prevKey),
+        totalBets: prevSummary.totalBets,
+        cashedOutCount: prevSummary.cashedOutCount,
+        totalWinKes: prevSummary.totalWinKes,
+        bets: prevSummary.bets.map(({ isYou: _drop, ...rest }) => rest),
+      });
+      // Prune stale rounds for this game while retaining current & previous
+      const prefix = `${gameId}:`;
+      for (const rk of Array.from(crashRoundBetsStore.keys())) {
+        if (rk.startsWith(prefix) && rk !== roundKey && rk !== prevKey) {
+          crashRoundBetsStore.delete(rk);
+        }
+      }
+    }
+    crashActiveRoundKeyByGame.set(gameId, roundKey);
+
+    const activeMap = crashRoundBetsStore.get(roundKey);
+    const activeEntries = activeMap ? Array.from(activeMap.values()) : [];
+    const activeSummary = summarizeCrashRoundEntries(activeEntries, viewerId, actorKey);
+    const onlineCount = Math.max(getCrashOnlineCount(gameId), activeEntries.length > 0 ? new Set(activeEntries.map((e) => e.actorKey)).size : 0);
+
+    const storedPrev = crashPrevRoundSummaryByGame.get(gameId) || null;
+    if (storedPrev && storedPrev.crashPoint === null) {
+      storedPrev.crashPoint = casinoEngine.verifyCrashedRound(storedPrev.roundKey);
+    }
+
+    const topWins = (crashTopWinsByGame.get(gameId) || []).slice(0, 25);
+
+    return {
+      onlineCount,
+      totalBets: activeSummary.totalBets,
+      cashedOutCount: activeSummary.cashedOutCount,
+      totalWinKes: activeSummary.totalWinKes,
+      bets: activeSummary.bets,
+      previousRound: storedPrev
+        ? {
+            roundKey: storedPrev.roundKey,
+            crashPoint: storedPrev.crashPoint,
+            totalBets: storedPrev.totalBets,
+            cashedOutCount: storedPrev.cashedOutCount,
+            totalWinKes: storedPrev.totalWinKes,
+            bets: storedPrev.bets.slice(0, 150),
+          }
+        : null,
+      topWins,
+    };
+  }
+
+  async function resolveCrashActor(req: express.Request): Promise<{
+    actorKey: string;
+    viewerId: string;
+    label: string;
+  }> {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const viewerId = sanitizeViewerId(body.viewerId || req.query.viewerId);
+    const requestedName = typeof body.displayName === 'string' ? body.displayName : undefined;
+    const authHeader = String(req.headers.authorization || '');
+    if (authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        try {
+          const verified = await verifyFirebaseIdToken(token);
+          if (verified?.uid) {
+            return {
+              actorKey: `u:${verified.uid}`,
+              viewerId,
+              label: maskPlayerAuthor(verified.uid, verified.email, requestedName),
+            };
+          }
+        } catch {
+          // Fall back cleanly to viewerId
+        }
+      }
+    }
+    const cleanReq = String(requestedName || '')
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .trim()
+      .slice(0, 24);
+    const vKey = viewerId || 'anon';
+    return {
+      actorKey: `v:${vKey}`,
+      viewerId,
+      label: cleanReq && !cleanReq.includes('@') ? cleanReq : `swari_${vKey.slice(-4)}`,
+    };
+  }
+
+  // -------------------------------------------------------------------------
   // Server-Controlled Casino Config, Crash Sync & Next-Prediction Admin API
   // -------------------------------------------------------------------------
   app.get('/api/casino/public-config', (_req, res) => {
@@ -7981,7 +11366,165 @@ async function startServer() {
   app.get('/api/crash/public-state/:gameId', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const gameId = String(req.params.gameId || 'aviator').trim().slice(0, 60);
-    res.json(casinoEngine.getPublicCrashState(gameId));
+    const viewerId = sanitizeViewerId(req.query.viewerId);
+    if (viewerId) {
+      touchCrashViewer(gameId, viewerId);
+    }
+    const state = casinoEngine.getPublicCrashState(gameId);
+    const liveRoom = buildCrashLiveRoomSnapshot(gameId, state.roundKey, viewerId);
+    res.json({ ...state, liveRoom });
+  });
+
+  app.post('/api/crash/presence', express.text({ type: 'text/plain', limit: '4kb' }), (req, res) => {
+    let payload: Record<string, unknown> = {};
+    if (typeof req.body === 'string') {
+      try {
+        payload = JSON.parse(req.body) as Record<string, unknown>;
+      } catch {
+        payload = {};
+      }
+    } else if (req.body && typeof req.body === 'object') {
+      payload = req.body as Record<string, unknown>;
+    }
+    const gameId = String(payload.gameId || '').trim().slice(0, 60);
+    const viewerId = sanitizeViewerId(payload.viewerId);
+    const leave = Boolean(payload.leave);
+    if (gameId && viewerId) {
+      if (leave) {
+        removeCrashViewer(gameId, viewerId);
+      } else {
+        touchCrashViewer(gameId, viewerId);
+      }
+    }
+    res.json({ ok: true, onlineCount: gameId ? getCrashOnlineCount(gameId) : 0 });
+  });
+
+  app.post('/api/crash/live-bet', async (req, res) => {
+    const gameId = String(req.body?.gameId || '').trim().slice(0, 60);
+    const roundKey = String(req.body?.roundKey || '').trim().slice(0, 120);
+    const panel: 1 | 2 = Number(req.body?.panel) === 2 ? 2 : 1;
+    const stake = Math.round((Number(req.body?.stake) || 0) * 100) / 100;
+    const avatarRaw = Number(req.body?.avatarIdx);
+    const avatarIdx = Number.isFinite(avatarRaw) ? Math.abs(Math.floor(avatarRaw)) % 12 : 0;
+    const isFreeBet = Boolean(req.body?.isFreeBet);
+
+    if (!gameId || !roundKey || !Number.isFinite(stake) || stake <= 0 || stake > 5_000_000) {
+      res.status(400).json({ ok: false, error: 'Invalid crash live-bet payload.' });
+      return;
+    }
+
+    const { actorKey, viewerId, label } = await resolveCrashActor(req);
+    if (viewerId) touchCrashViewer(gameId, viewerId);
+
+    let roundMap = crashRoundBetsStore.get(roundKey);
+    if (!roundMap) {
+      roundMap = new Map<string, RealCrashBetEntry>();
+      crashRoundBetsStore.set(roundKey, roundMap);
+    }
+    const entryKey = `${actorKey}:${panel}`;
+    const existing = roundMap.get(entryKey);
+    const entry: RealCrashBetEntry = {
+      id: `${roundKey}:${actorKey}:${panel}`,
+      gameId,
+      roundKey,
+      actorKey,
+      viewerId,
+      label,
+      avatarIdx,
+      panel,
+      stake,
+      cashedOutAt: existing?.cashedOutAt ?? null,
+      winAmount: existing?.winAmount ?? null,
+      isFreeBet,
+      placedAtMs: existing?.placedAtMs ?? Date.now(),
+      cashedOutAtMs: existing?.cashedOutAtMs ?? null,
+    };
+    roundMap.set(entryKey, entry);
+    broadcastRealtimeEvent('crashLiveRoom', { gameId, roundKey });
+    res.json({ ok: true, id: entry.id, totalBets: roundMap.size });
+  });
+
+  app.post('/api/crash/live-bet/cancel', async (req, res) => {
+    const gameId = String(req.body?.gameId || '').trim().slice(0, 60);
+    const roundKey = String(req.body?.roundKey || '').trim().slice(0, 120);
+    const panel: 1 | 2 = Number(req.body?.panel) === 2 ? 2 : 1;
+    if (!gameId || !roundKey) {
+      res.status(400).json({ ok: false, error: 'Missing gameId or roundKey.' });
+      return;
+    }
+    const { actorKey, viewerId } = await resolveCrashActor(req);
+    if (viewerId) touchCrashViewer(gameId, viewerId);
+    const roundMap = crashRoundBetsStore.get(roundKey);
+    if (roundMap) {
+      roundMap.delete(`${actorKey}:${panel}`);
+      broadcastRealtimeEvent('crashLiveRoom', { gameId, roundKey });
+    }
+    res.json({ ok: true, totalBets: roundMap ? roundMap.size : 0 });
+  });
+
+  app.post('/api/crash/live-cashout', async (req, res) => {
+    const gameId = String(req.body?.gameId || '').trim().slice(0, 60);
+    const roundKey = String(req.body?.roundKey || '').trim().slice(0, 120);
+    const panel: 1 | 2 = Number(req.body?.panel) === 2 ? 2 : 1;
+    const mult = Math.max(1.01, Math.min(30000, Number(req.body?.mult) || 1.01));
+    const stake = Math.max(0, Math.round((Number(req.body?.stake) || 0) * 100) / 100);
+    const winAmount = Math.max(0, Math.round((Number(req.body?.winAmount) || stake * mult) * 100) / 100);
+    const avatarRaw = Number(req.body?.avatarIdx);
+    const avatarIdx = Number.isFinite(avatarRaw) ? Math.abs(Math.floor(avatarRaw)) % 12 : 0;
+
+    if (!gameId || !roundKey || stake <= 0 || winAmount <= 0) {
+      res.status(400).json({ ok: false, error: 'Invalid crash live-cashout payload.' });
+      return;
+    }
+
+    const { actorKey, viewerId, label } = await resolveCrashActor(req);
+    if (viewerId) touchCrashViewer(gameId, viewerId);
+
+    let roundMap = crashRoundBetsStore.get(roundKey);
+    if (!roundMap) {
+      roundMap = new Map<string, RealCrashBetEntry>();
+      crashRoundBetsStore.set(roundKey, roundMap);
+    }
+    const entryKey = `${actorKey}:${panel}`;
+    const existing = roundMap.get(entryKey);
+    const now = Date.now();
+    const updated: RealCrashBetEntry = {
+      id: `${roundKey}:${actorKey}:${panel}`,
+      gameId,
+      roundKey,
+      actorKey,
+      viewerId,
+      label: existing?.label || label,
+      avatarIdx: existing?.avatarIdx ?? avatarIdx,
+      panel,
+      stake: existing?.stake || stake,
+      cashedOutAt: Number(mult.toFixed(2)),
+      winAmount,
+      isFreeBet: existing?.isFreeBet ?? false,
+      placedAtMs: existing?.placedAtMs ?? now,
+      cashedOutAtMs: now,
+    };
+    roundMap.set(entryKey, updated);
+
+    const prevTop = crashTopWinsByGame.get(gameId) || [];
+    const winEntry: RealCrashTopWinEntry = {
+      id: `tw_${roundKey}_${actorKey}_${panel}`,
+      gameId,
+      label: updated.label,
+      avatarIdx: updated.avatarIdx,
+      stake: updated.stake,
+      mult: Number(mult.toFixed(2)),
+      winAmount,
+      recordedAtMs: now,
+    };
+    const mergedTop = [winEntry, ...prevTop.filter((w) => w.id !== winEntry.id)]
+      .sort((a, b) => b.winAmount - a.winAmount)
+      .slice(0, 40);
+    crashTopWinsByGame.set(gameId, mergedTop);
+    persistCrashTopWinsSync();
+
+    broadcastRealtimeEvent('crashLiveRoom', { gameId, roundKey });
+    res.json({ ok: true, id: updated.id, winAmount });
   });
 
   app.post('/api/crash/verify-round', (req, res) => {
@@ -8224,6 +11767,69 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     return `${clean.slice(0, 4)}••••${clean.slice(-4)}`;
   }
 
+  function formatGeminiApiError(
+    err: unknown,
+    source?: 'admin' | 'env' | 'none'
+  ): string {
+    const anyErr = err as {
+      status?: number;
+      statusCode?: number;
+      body?: string;
+      message?: string;
+      error?: { message?: string; status?: string; code?: number };
+    };
+    const statusCode = Number(anyErr?.statusCode || anyErr?.status || anyErr?.error?.code || 0);
+    let detail = '';
+
+    if (typeof anyErr?.body === 'string' && anyErr.body.trim()) {
+      try {
+        const parsed = JSON.parse(anyErr.body) as {
+          error?: { message?: string; status?: string };
+          message?: string;
+        };
+        detail = String(parsed?.error?.message || parsed?.message || '').trim();
+      } catch {
+        detail = anyErr.body.trim().slice(0, 240);
+      }
+    }
+    if (!detail && anyErr?.error?.message) {
+      detail = String(anyErr.error.message).trim();
+    }
+    if (!detail && err instanceof Error && err.message) {
+      const cleaned = err.message
+        .replace(/\s*\{\s*"httpMeta"\s*:[\s\S]*$/i, '')
+        .trim();
+      detail = cleaned || err.message.trim();
+    }
+    if (!detail) {
+      detail = 'Gemini API request failed.';
+    }
+
+    const lower = detail.toLowerCase();
+    const looksLikeBadKey =
+      lower.includes('api key') ||
+      lower.includes('api_key_invalid') ||
+      lower.includes('invalid key') ||
+      statusCode === 401 ||
+      statusCode === 403 ||
+      (statusCode === 400 && source === 'admin' && !storedGeminiApiKey.startsWith('AIza') && !storedGeminiApiKey.startsWith('AQ.'));
+
+    const hasEnvKey = Boolean(String(process.env.GEMINI_API_KEY || '').trim());
+    if (looksLikeBadKey) {
+      if (source === 'admin' && hasEnvKey) {
+        return `Invalid Gemini API key (${statusCode || 400}: ${detail}). Click Clear to use the server GEMINI_API_KEY secret configured in Settings > Secrets.`;
+      }
+      return `Gemini API key rejected (${statusCode || 400}: ${detail}). Verify your key in Settings > Secrets (or paste a valid Gemini API key).`;
+    }
+    if (statusCode === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
+      return `Gemini API quota exceeded (429): ${detail}. Check your key tier in Settings > Secrets.`;
+    }
+    if (statusCode === 404 || lower.includes('not_found')) {
+      return `Gemini model unavailable (404): ${detail}.`;
+    }
+    return statusCode ? `${statusCode}: ${detail}` : detail;
+  }
+
   async function resolveGeminiApiKey(): Promise<{ key: string; source: 'admin' | 'env' | 'none' }> {
     if (storedGeminiApiKey) {
       return { key: storedGeminiApiKey, source: 'admin' };
@@ -8259,9 +11865,10 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
 
   app.put('/api/admin/ai-config', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
-    const rawKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+    let rawKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+    rawKey = rawKey.replace(/^GEMINI_API_KEY\s*=\s*/i, '').replace(/^['"]+|['"]+$/g, '').trim();
     const clear = Boolean(req.body?.clear);
-    if (!clear && rawKey.length < 16) {
+    if (!clear && (rawKey.length < 16 || rawKey === 'MY_GEMINI_API_KEY')) {
       res.status(400).json({ ok: false, error: 'Enter a valid Gemini API key (or use Clear to remove).' });
       return;
     }
@@ -8293,31 +11900,31 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
   app.post('/api/admin/ai-config/test', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const resolved = await resolveGeminiApiKey();
-    if (!resolved.key) {
-      res.status(400).json({ ok: false, error: 'No Gemini API key is configured yet.' });
+    const freeAiStatus = getFreeAiStatus(Boolean(resolved.key));
+    if (!freeAiStatus.anyConfigured) {
+      res.status(400).json({ ok: false, error: 'No AI provider is configured yet.' });
       return;
     }
-    try {
-      const ai = new GoogleGenAI({
-        apiKey: resolved.key,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-      const interaction = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
-        input: 'Reply with OK',
-        store: false,
-      });
-      res.json({
-        ok: true,
-        source: resolved.source,
-        reply: (interaction.output_text || 'OK').trim().slice(0, 80),
-      });
-    } catch (err) {
+    const result = await generateFreeAiText({
+      geminiApiKey: resolved.key,
+      prompt: 'Reply with OK',
+      maxTokens: 32,
+    });
+    if (!result.ok) {
       res.status(502).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Gemini API key test failed.',
+        error: result.error || 'AI provider test failed.',
+        attempts: result.attempts,
       });
+      return;
     }
+    res.json({
+      ok: true,
+      source: resolved.source,
+      provider: result.provider,
+      model: result.model,
+      reply: (result.text || 'OK').trim().slice(0, 80),
+    });
   });
 
   // Stateless Gemini AI Support Specialist Proxy (chat history persisted in Firebase Firestore)
@@ -8333,10 +11940,10 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       return;
     }
     const { key: apiKey } = await resolveGeminiApiKey();
-    if (!apiKey) {
+    if (!getFreeAiStatus(Boolean(apiKey)).anyConfigured) {
       res.status(503).json({
         ok: false,
-        error: 'AI assistant is currently unavailable. Add your Gemini API key in Admin Studio or switch to Live Admin Support.',
+        error: 'AI assistant is currently unavailable. Add a free AI provider in Admin AI Providers or switch to Live Admin Support.',
       });
       return;
     }
@@ -8351,33 +11958,24 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       })
       .join('\n');
 
-    try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-      const promptInput = historyLines
-        ? `${historyLines}\nPlayer: ${text}`.slice(-6000)
-        : `Player: ${text}`;
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: promptInput,
-        system_instruction: buildSupportSystemInstruction(channelRaw),
-        store: false,
-      });
-
-      const replyText =
-        interaction.output_text?.trim() || 'How else can I assist you on SwariBet today?';
-      res.json({ ok: true, agentName: agent.name, replyText });
-    } catch (err) {
+    const promptInput = historyLines
+      ? `${historyLines}\nPlayer: ${text}`.slice(-6000)
+      : `Player: ${text}`;
+    const aiRes = await generateFreeAiText({
+      geminiApiKey: apiKey,
+      prompt: promptInput,
+      systemInstruction: buildSupportSystemInstruction(channelRaw),
+      maxTokens: 420,
+    });
+    if (!aiRes.ok) {
       res.status(502).json({
         ok: false,
-        error:
-          err instanceof Error
-            ? `AI assistant error: ${err.message}`
-            : 'AI assistant could not respond right now.',
+        error: `AI assistant error: ${aiRes.error || 'temporarily unavailable'}`,
       });
+      return;
     }
+    const replyText = aiRes.text?.trim() || 'How else can I assist you on SwariBet today?';
+    res.json({ ok: true, agentName: agent.name, replyText, provider: aiRes.provider });
   });
 
   app.get('/api/support/thread', async (req, res) => {
@@ -8447,12 +12045,12 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     }
 
     const { key: apiKey } = await resolveGeminiApiKey();
-    if (!apiKey) {
+    if (!getFreeAiStatus(Boolean(apiKey)).anyConfigured) {
       supportThreadsStore.set(caller.threadId, thread);
       persistSupportChatsSync();
       res.status(503).json({
         ok: false,
-        error: 'AI assistant is currently unavailable. Add your Gemini API key in Admin Studio or switch to Live Admin Support.',
+        error: 'AI assistant is currently unavailable. Add a free AI provider in Admin AI Providers or switch to Live Admin Support.',
         thread,
       });
       return;
@@ -8460,25 +12058,23 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
 
     const agent = AI_SUPPORT_AGENTS[channel];
     try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
       const historyLines = thread.messages
         .filter((m) => m.channel === channel)
         .slice(-8)
         .map((m) => `${m.sender === 'user' ? 'Player' : agent.name}: ${m.text}`)
         .join('\n');
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: historyLines ? `${historyLines}\nPlayer: ${text}`.slice(-6000) : `Player: ${text}`,
-        system_instruction: buildSupportSystemInstruction(channel),
-        store: false,
+      const aiRes = await generateFreeAiText({
+        geminiApiKey: apiKey,
+        prompt: historyLines ? `${historyLines}\nPlayer: ${text}`.slice(-6000) : `Player: ${text}`,
+        systemInstruction: buildSupportSystemInstruction(channel),
+        maxTokens: 420,
       });
+      if (!aiRes.ok) {
+        throw new Error(aiRes.error || 'AI provider temporarily unavailable');
+      }
 
-      const replyText =
-        interaction.output_text?.trim() || 'How else can I assist you on SwariBet today?';
+      const replyText = aiRes.text?.trim() || 'How else can I assist you on SwariBet today?';
 
       const aiMsg: SupportMessage = {
         id: `msg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
@@ -8498,10 +12094,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       persistSupportChatsSync();
       res.status(502).json({
         ok: false,
-        error:
-          err instanceof Error
-            ? `AI assistant error: ${err.message}`
-            : 'AI assistant could not respond right now.',
+        error: `AI assistant error: ${formatGeminiApiError(err)}`,
         thread,
       });
     }
@@ -8822,6 +12415,114 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     }
   });
 
+  // Multi-Database Free Cloud Backup & Failover (Turso, Neon Postgres, Supabase, Upstash REST)
+  app.get('/api/admin/free-db/status', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, status: getFreeDbPublicStatus() });
+  });
+
+  app.post('/api/admin/free-db/config', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as Record<string, unknown>;
+    const strOrUndef = (k: string): string | undefined =>
+      typeof body[k] === 'string' ? (body[k] as string) : undefined;
+    const saved = saveFreeDbConfig({
+      tursoUrl: strOrUndef('tursoUrl'),
+      tursoAuthToken: strOrUndef('tursoAuthToken'),
+      neonDatabaseUrl: strOrUndef('neonDatabaseUrl'),
+      supabaseUrl: strOrUndef('supabaseUrl'),
+      supabaseKey: strOrUndef('supabaseKey'),
+      upstashUrl: strOrUndef('upstashUrl'),
+      upstashToken: strOrUndef('upstashToken'),
+    });
+    if (!saved.ok) {
+      res.status(400).json({ ok: false, error: saved.error });
+      return;
+    }
+    res.json({ ok: true, status: saved.status });
+  });
+
+  app.post('/api/admin/free-db/test', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const rawProvider = String(req.body?.provider || '').trim().toLowerCase();
+    if (
+      rawProvider !== 'turso' &&
+      rawProvider !== 'neon' &&
+      rawProvider !== 'supabase' &&
+      rawProvider !== 'upstash'
+    ) {
+      res.status(400).json({ ok: false, error: 'Unsupported free database provider.' });
+      return;
+    }
+    const result = await testFreeDbProvider(rawProvider as FreeExternalDbProvider);
+    res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  app.delete('/api/admin/free-db/:provider', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const rawProvider = String(req.params.provider || '').trim().toLowerCase();
+    if (
+      rawProvider !== 'turso' &&
+      rawProvider !== 'neon' &&
+      rawProvider !== 'supabase' &&
+      rawProvider !== 'upstash'
+    ) {
+      res.status(400).json({ ok: false, error: 'Unsupported free database provider.' });
+      return;
+    }
+    const status = clearFreeDbProvider(rawProvider as FreeExternalDbProvider);
+    res.json({ ok: true, status });
+  });
+
+  app.post('/api/admin/free-db/sync-now', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const currentStatus = getFreeDbPublicStatus();
+    if (currentStatus.activeCount === 0) {
+      res.status(400).json({
+        ok: false,
+        error: 'Configure at least one free backup database (Turso, Neon, Supabase, or Upstash) first.',
+      });
+      return;
+    }
+    try {
+      let syncedCount = 0;
+      const siteSync = await mirrorRecordToFreeDbs('siteConfig', 'public', siteConfig);
+      if (siteSync.synced.length > 0) syncedCount += 1;
+
+      const walletList = Array.from(playersWalletStore.values()).slice(0, 150);
+      for (const w of walletList) {
+        const wr = await mirrorRecordToFreeDbs('wallets', w.uid, w);
+        if (wr.synced.length > 0) syncedCount += 1;
+      }
+
+      const uniqueLedger = new Map<string, PaymentLedgerEntry>();
+      for (const item of paymentLedger.values()) {
+        if (item?.reference && !uniqueLedger.has(item.reference)) {
+          uniqueLedger.set(item.reference, item);
+        }
+      }
+      const ledgerList = Array.from(uniqueLedger.values())
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+        .slice(0, 80);
+      for (const entry of ledgerList) {
+        const lr = await mirrorRecordToFreeDbs('paymentLedger', entry.reference, entry);
+        if (lr.synced.length > 0) syncedCount += 1;
+      }
+
+      res.json({
+        ok: true,
+        syncedRecords: syncedCount,
+        activeDatabases: currentStatus.activeCount,
+        message: `Synced ${syncedCount} records across ${currentStatus.activeCount} connected free database(s).`,
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Manual multi-DB sync failed.',
+      });
+    }
+  });
+
   // Admin payment ledger search, callback audit log & live provider verification
   app.get('/api/admin/payments', requireFirebaseAuth, requireAdminAuth, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -8960,11 +12661,15 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       Object.values(adminIntegrationsStore.payment.gateways).some(
         (g) => Boolean(g.apiKey || g.secretKey)
       );
-    if (!hasLocalKeys) {
-      const remote = await readAdminDoc<Partial<AdminIntegrationsStore>>(
-        'adminIntegrations',
-        'config'
-      ).catch(() => null);
+    const remote = await readAdminDoc<Partial<AdminIntegrationsStore>>(
+      'adminIntegrations',
+      'config'
+    ).catch(() => null);
+    const remoteNewer =
+      remote?.payment?.gateways &&
+      (Date.parse(String(remote.updatedAtIso || '')) || 0) >
+        (Date.parse(String(adminIntegrationsStore.updatedAtIso || '')) || 0);
+    if (!hasLocalKeys || remoteNewer) {
       if (remote?.payment?.gateways) {
         const defs = defaultAdminIntegrations();
         adminIntegrationsStore = {
@@ -9983,6 +13688,13 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       item as unknown as Record<string, unknown>,
     ).catch(() => ({ mirroredCount: 0 }));
     if (status === 'approved' && !item.creditedToWallet && item.userId) {
+      const existingW = await hydrateServerWalletFromFirestoreIfUninitialized(item.userId);
+      const eligibleBonus =
+        !existingW.welcomeBonusClaimed && (existingW.totalDepositedReal || 0) <= 0 && item.amount > 0;
+      const welcomeBonus = eligibleBonus
+        ? Math.min(WELCOME_BONUS_MAX_KES, Number(Number(item.amount).toFixed(2)))
+        : 0;
+      item.bonusAwarded = welcomeBonus;
       applyServerWalletChange({
         uid: item.userId,
         delta: item.amount,
@@ -9993,6 +13705,24 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         isDeposit: true,
         paymentRef: `mdep_${item.id}`,
       });
+      if (welcomeBonus > 0) {
+        applyServerWalletChange({
+          uid: item.userId,
+          delta: welcomeBonus,
+          kind: 'real',
+          label: `100% First-Time Real Bonus (Play KES ${WELCOME_BONUS_CASINO_WAGER_KES.toLocaleString()} Casino to Withdraw)`,
+          opId: `mbon_${item.id}`,
+          status: 'synced',
+          isBonus: true,
+          welcomeBonusGrant: {
+            amount: welcomeBonus,
+            wagerRequired: WELCOME_BONUS_CASINO_WAGER_KES,
+          },
+          paymentRef: `mbon_${item.id}`,
+        });
+      }
+      persistManualDepositsSync();
+      void mirrorAdminDocSet('manualDeposits', item.id, item as unknown as Record<string, unknown>).catch(() => {});
     }
     res.json({ ok: true, request: item, requests: manualDepositsStore, firebaseSaved: mirrorRes.mirroredCount > 0 });
   });
@@ -10018,7 +13748,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       return;
     }
     const { key: apiKey } = await resolveGeminiApiKey();
-    if (!apiKey) {
+    if (!getFreeAiStatus(Boolean(apiKey)).anyConfigured) {
       const q = queryText.toLowerCase();
       const knownSpecs: Array<{
         match: string[];
@@ -10143,10 +13873,6 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       return;
     }
     try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
       const prompt = [
         `Research the official REST API documentation for the payment provider or URL: "${queryText}".`,
         'Return ONLY a single valid JSON object (no markdown fences, no extra prose) with these exact keys:',
@@ -10163,14 +13889,22 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         '}',
       ].join('\n');
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        input: prompt,
-        tools: [{ type: 'google_search' }],
-        store: false,
+      const aiRes = await generateFreeAiText({
+        geminiApiKey: apiKey,
+        prompt,
+        requireJson: true,
+        enableGoogleSearch: true,
+        maxTokens: 600,
       });
+      if (!aiRes.ok) {
+        res.status(502).json({
+          ok: false,
+          error: `AI lookup failed: ${aiRes.error || 'temporarily unavailable'}`,
+        });
+        return;
+      }
 
-      const rawText = String(interaction.output_text || '').trim();
+      const rawText = String(aiRes.text || '').trim();
       const jsonMatch = rawText.match(/\{[\s\S]*\}/);
       const parsed = jsonMatch
         ? (JSON.parse(jsonMatch[0]) as Record<string, unknown>)
@@ -10178,25 +13912,11 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
 
       const baseCheck = validateUserProvidedApiBaseUrl(String(parsed.baseUrl || ''));
       const docsCheck = validateUserProvidedApiBaseUrl(String(parsed.docsUrl || ''));
-
-      const sources: Array<{ title: string; url: string }> = [];
-      const seenUrls = new Set<string>();
-      const steps = (interaction as unknown as { steps?: Array<{ content?: Array<{ annotations?: Array<{ type?: string; url?: string; title?: string }> }> }> }).steps;
-      if (Array.isArray(steps)) {
-        for (const step of steps) {
-          for (const part of step.content || []) {
-            for (const ann of part.annotations || []) {
-              if (ann.type === 'url_citation' && ann.url && !seenUrls.has(ann.url)) {
-                seenUrls.add(ann.url);
-                sources.push({ title: String(ann.title || ann.url).slice(0, 80), url: ann.url });
-              }
-            }
-          }
-        }
-      }
+      const sources = aiRes.citations || [];
 
       res.json({
         ok: true,
+        provider: aiRes.provider,
         settings: {
           label: String(parsed.label || queryText).trim().slice(0, 40),
           baseUrl: baseCheck.ok ? baseCheck.url : '',
@@ -10213,7 +13933,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     } catch (err) {
       res.status(502).json({
         ok: false,
-        error: err instanceof Error ? `AI lookup failed: ${err.message}` : 'Could not research payment provider settings right now.',
+        error: `AI lookup failed: ${formatGeminiApiError(err)}`,
       });
     }
   });
@@ -10524,6 +14244,233 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       ipnCheck,
       note: 'Callbacks never credit wallets alone; server always verifies directly via SasaPay status-query API.',
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // Admin Direct SasaPay Merchant Withdrawal (no SasaPay portal login needed)
+  // -------------------------------------------------------------------------
+  app.get('/api/admin/sasapay/direct-withdrawals', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, withdrawals: adminDirectWithdrawals.slice(0, 50) });
+  });
+
+  app.post('/api/admin/sasapay/direct-withdraw', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const rawAmount = Number(req.body?.amount);
+    const rawPhone = String(req.body?.phone || '').trim();
+    const rawChannel = String(req.body?.channel || 'mpesa').trim().toLowerCase();
+    const channel: 'mpesa' | 'airtel' | 'sasapay_wallet' =
+      rawChannel === 'airtel'
+        ? 'airtel'
+        : rawChannel === 'sasapay_wallet'
+        ? 'sasapay_wallet'
+        : 'mpesa';
+    const reason = String(req.body?.reason || 'SwariBet Admin Direct Withdrawal').trim().slice(0, 120);
+
+    if (!Number.isFinite(rawAmount) || rawAmount < 10 || rawAmount > 500_000) {
+      res.status(400).json({ ok: false, error: 'Enter a withdrawal amount between KES 10 and KES 500,000.' });
+      return;
+    }
+    const amountCents = Math.round(rawAmount * 100);
+    const amount = Number((amountCents / 100).toFixed(2));
+    if (reason.length < 3) {
+      res.status(400).json({ ok: false, error: 'Enter a short reason for this withdrawal.' });
+      return;
+    }
+
+    const cfg = getGatewayRuntimeConfig('sasapay');
+    const cleanClientId = sanitizeGatewayCredential(cfg.apiKey);
+    const cleanClientSecret = sanitizeGatewayCredential(cfg.secretKey);
+    const effectiveMerchantCode = sanitizeGatewayCredential(
+      (cfg.defaultMerchantType === 'till'
+        ? cfg.tillCode || cfg.paybillCode
+        : cfg.paybillCode || cfg.tillCode) || cfg.merchantCode
+    );
+    const v1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
+    const environment: 'sandbox' | 'production' = v1Base.includes('sandbox.sasapay.app')
+      ? 'sandbox'
+      : 'production';
+
+    if (!cleanClientId || !cleanClientSecret || !effectiveMerchantCode) {
+      res.status(503).json({
+        ok: false,
+        error: 'SasaPay credentials are missing. Save Client ID, Client Secret, and Merchant Code in Admin settings first.',
+      });
+      return;
+    }
+
+    const norm = normalizeSasaPayPhone(rawPhone, 'KE', channel);
+    if (!norm.valid || !norm.isKenyan) {
+      res.status(400).json({
+        ok: false,
+        error: !norm.valid ? norm.error : 'Enter a valid Kenyan phone number (07XXXXXXXX or 2547XXXXXXXX).',
+      });
+      return;
+    }
+    const networkCode =
+      channel === 'airtel' ? '63903' : channel === 'sasapay_wallet' ? '0' : '63902';
+
+    const balCheck = await fetchSasaPayMerchantBalance(cfg);
+    if (balCheck.ok) {
+      const floatEval = evaluateSasaPayPayoutFloat({
+        balance: balCheck.balance,
+        netPayout: amount,
+      });
+      if (!floatEval.sufficient) {
+        res.status(409).json({
+          ok: false,
+          error:
+            floatEval.reason ||
+            `Insufficient SasaPay balance (KES ${balCheck.balance.primaryPayoutBalance.toLocaleString()} available for KES ${amount.toLocaleString()}).`,
+          balance: balCheck.balance,
+        });
+        return;
+      }
+    }
+
+    const idempSeed = String(req.body?.idempotencyKey || '').trim().slice(0, 64);
+    const reference = idempSeed
+      ? `ADMWDR${crypto.createHash('sha256').update(idempSeed).digest('hex').slice(0, 12).toUpperCase()}`
+      : `ADMWDR${Date.now().toString(36).toUpperCase()}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+    const existing = adminDirectWithdrawals.find((w) => w.reference === reference);
+    if (existing) {
+      res.json({
+        ok: existing.status !== 'failed',
+        duplicate: true,
+        withdrawal: existing,
+        message: `Duplicate request ignored — existing withdrawal ${existing.reference} (${existing.status}).`,
+      });
+      return;
+    }
+
+    const callbackUrl = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/sasapay/callback', req);
+    try {
+      const sendB2c = async (forceRefresh: boolean) => {
+        const token = await getSasaPayToken(v1Base, cleanClientId, cleanClientSecret, forceRefresh);
+        return fetch(`${v1Base}${cfg.withdrawPath || '/payments/b2c/'}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            MerchantCode: effectiveMerchantCode,
+            MerchantTransactionReference: reference,
+            Amount: amount.toFixed(2),
+            Currency: 'KES',
+            ReceiverNumber: norm.normalizedSasaPay,
+            Channel: networkCode,
+            Reason: reason,
+            CallBackURL: callbackUrl,
+          }),
+          signal: AbortSignal.timeout(20000),
+        });
+      };
+
+      let resp = await sendB2c(false);
+      if (resp.status === 401) {
+        resp = await sendB2c(true);
+      }
+      const data = (await resp.json().catch(() => ({}))) as {
+        status?: boolean;
+        detail?: string;
+        message?: string;
+        B2CRequestID?: string;
+        ConversationID?: string;
+        OriginatorConversationID?: string;
+        ResponseCode?: string;
+        ResponseDescription?: string;
+      };
+
+      if (!resp.ok || data.status === false || (data.ResponseCode && data.ResponseCode !== '0')) {
+        const errMsg =
+          data.detail || data.message || data.ResponseDescription || `SasaPay rejected withdrawal (HTTP ${resp.status}).`;
+        const failedRec: AdminDirectWithdrawalRecord = {
+          reference,
+          amount,
+          currency: 'KES',
+          channel,
+          networkCode,
+          recipientPhone: norm.e164,
+          reason,
+          status: 'failed',
+          resultDesc: errMsg,
+          environment,
+          actorEmail: authUser.email || authUser.uid,
+          createdAtIso: new Date().toISOString(),
+        };
+        adminDirectWithdrawals = [failedRec, ...adminDirectWithdrawals].slice(0, 200);
+        persistAdminDirectWithdrawalsSync(failedRec);
+        recordFinancialAudit({
+          event: 'withdraw_rejected',
+          reference,
+          uid: authUser.uid,
+          actorEmail: authUser.email,
+          channel,
+          networkCode,
+          amount,
+          currency: 'KES',
+          status: 'failed',
+          note: `Admin direct SasaPay withdrawal failed: ${errMsg}`,
+        });
+        res.status(502).json({ ok: false, error: errMsg, withdrawal: failedRec });
+        return;
+      }
+
+      const rec: AdminDirectWithdrawalRecord = {
+        reference,
+        b2cRequestId: data.B2CRequestID || data.OriginatorConversationID || undefined,
+        conversationId: data.ConversationID || undefined,
+        amount,
+        currency: 'KES',
+        channel,
+        networkCode,
+        recipientPhone: norm.e164,
+        reason,
+        status: 'submitted',
+        resultDesc: data.detail || data.message || data.ResponseDescription || 'SasaPay B2C payout submitted.',
+        environment,
+        actorEmail: authUser.email || authUser.uid,
+        createdAtIso: new Date().toISOString(),
+      };
+      adminDirectWithdrawals = [rec, ...adminDirectWithdrawals].slice(0, 200);
+      persistAdminDirectWithdrawalsSync(rec);
+
+      recordFinancialAudit({
+        event: 'withdraw_approved',
+        reference,
+        uid: authUser.uid,
+        actorEmail: authUser.email,
+        channel,
+        networkCode,
+        amount,
+        currency: 'KES',
+        status: 'submitted',
+        note: `Direct admin SasaPay withdrawal of KES ${amount.toLocaleString()} to ${norm.e164} (${reason}).`,
+      });
+
+      if (smsConfigStore.autoSmsEnabled && smsConfigStore.smsOnAdminWithdraw) {
+        const notifyPhone = smsConfigStore.alertPhone || norm.e164;
+        void sendConfiguredSms(
+          notifyPhone,
+          `SwariBet Admin: Direct SasaPay withdrawal of KES ${amount.toLocaleString()} sent to ${norm.e164} (Ref ${reference}).`
+        ).catch(() => {});
+      }
+
+      res.json({
+        ok: true,
+        withdrawal: rec,
+        message: `Direct SasaPay payout of KES ${amount.toLocaleString()} submitted to ${norm.e164} (Ref ${reference}).`,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Network error calling SasaPay B2C API.',
+      });
+    }
   });
 
   app.post(
@@ -11372,7 +15319,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     });
   });
 
-  app.post('/api/mpesa/withdraw', requireFirebaseAuth, async (req, res) => {
+  app.post('/api/mpesa/withdraw', requireFirebaseAuth, withdrawRateLimit, async (req, res) => {
     const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
     const rawPhone = String(req.body?.phone || '');
     const amount = Math.round(Number(req.body?.amount));
@@ -11432,40 +15379,16 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       });
       return;
     }
-    let walletRec = playersWalletStore.get(authUser.uid);
-    // Hydrate from Firestore Admin if server restarted or local cache is missing/lower than cloud balance
-    if (!walletRec || (Number(walletRec.realBalance) || 0) < totalDebit) {
-      try {
-        await getPrimaryAdminDb();
-        for (const dbEntry of getAdminDbEntries()) {
-          const snap = await dbEntry.db.collection('users').doc(authUser.uid).get().catch(() => null);
-          if (snap && snap.exists) {
-            const d = (snap.data() || {}) as Record<string, unknown>;
-            const fsTotal = Math.max(0, Number(d.balance) || 0);
-            const fsFake = Math.max(0, Math.min(fsTotal, Number(d.fakeBalance) || 0));
-            const fsReal =
-              d.realBalance !== undefined && Number.isFinite(Number(d.realBalance))
-                ? Math.max(0, Number(d.realBalance))
-                : Math.max(0, fsTotal - fsFake);
-            const currentReal = Number(walletRec?.realBalance) || 0;
-            if (!walletRec || fsReal > currentReal) {
-              const base = walletRec || getOrInitServerWallet(authUser.uid);
-              walletRec = {
-                ...base,
-                balance: Number((fsReal + fsFake).toFixed(2)),
-                realBalance: Number(fsReal.toFixed(2)),
-                fakeBalance: Number(fsFake.toFixed(2)),
-                updatedAtMs: Math.max(base.updatedAtMs, Number(d.updatedAtMs) || Date.now()),
-              };
-              playersWalletStore.set(authUser.uid, walletRec);
-              persistPlayersWalletSync();
-            }
-            break;
-          }
-        }
-      } catch {
-        // Proceed with existing server wallet record
-      }
+    const walletRec = await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid);
+    const wbSummary = buildWelcomeBonusSummary(walletRec);
+    if (!wbSummary.withdrawalUnlocked) {
+      res.status(400).json({
+        ok: false,
+        code: 'CASINO_WAGER_REQUIRED',
+        error: `You received a real KES ${wbSummary.amount.toLocaleString()} 1st-Time Welcome Bonus. Play KES ${wbSummary.remainingWager.toLocaleString()} more in Casino games (KES ${wbSummary.casinoWagerProgress.toLocaleString()} / KES ${wbSummary.casinoWagerRequired.toLocaleString()} wagered) to unlock withdrawals.`,
+        welcomeBonus: wbSummary,
+      });
+      return;
     }
 
     const seenPendingWithdrawRefs = new Set<string>();
@@ -11920,13 +15843,16 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       finalizePaymentLedgerEntry(entry);
     }
 
+    const statusWallet = playersWalletStore.get(authUser.uid) || null;
     res.json({
       ok: true,
       status: entry.status,
       receiptNumber: entry.receiptNumber,
       resultDesc: entry.resultDesc,
       walletCreditStatus: entry.walletCreditStatus,
-      wallet: playersWalletStore.get(authUser.uid) || null,
+      bonusAwarded: entry.bonusAwarded || 0,
+      wallet: statusWallet,
+      welcomeBonus: buildWelcomeBonusSummary(statusWallet),
     });
   });
 
@@ -12788,7 +16714,17 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     const requestedCurrency = String(req.body?.currency || 'USD').trim().toUpperCase().slice(0, 3) || 'USD';
     const rawPhone = String(req.body?.phone || '').trim().slice(0, 32);
 
-    const walletRec = playersWalletStore.get(authUser.uid);
+    const walletRec = await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid);
+    const wbSummary = buildWelcomeBonusSummary(walletRec);
+    if (!wbSummary.withdrawalUnlocked) {
+      res.status(400).json({
+        ok: false,
+        code: 'CASINO_WAGER_REQUIRED',
+        error: `You received a real KES ${wbSummary.amount.toLocaleString()} 1st-Time Welcome Bonus. Play KES ${wbSummary.remainingWager.toLocaleString()} more in Casino games (KES ${wbSummary.casinoWagerProgress.toLocaleString()} / KES ${wbSummary.casinoWagerRequired.toLocaleString()} wagered) to unlock withdrawals.`,
+        welcomeBonus: wbSummary,
+      });
+      return;
+    }
     const seenPending = new Set<string>();
     let pendingWithdrawTotal = 0;
     for (const item of paymentLedger.values()) {
@@ -12955,15 +16891,17 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         }
       }
     }
-    const walletRec = playersWalletStore.get(entry.uid);
+    const walletRec = playersWalletStore.get(entry.uid) || null;
     res.json({
       ok: true,
       status: entry.status,
       receiptNumber: entry.receiptNumber,
       resultDesc: entry.resultDesc,
+      bonusAwarded: entry.bonusAwarded || 0,
       wallet: walletRec
         ? { balance: walletRec.balance, realBalance: walletRec.realBalance, fakeBalance: walletRec.fakeBalance }
         : null,
+      welcomeBonus: buildWelcomeBonusSummary(walletRec),
     });
   });
 
@@ -12973,7 +16911,39 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     res.redirect(`/?wallet=astropay${safeParam}`);
   });
 
-  // Real Admin SMS Sender (supports Africa's Talking or Twilio env vars — never fakes SMS delivery)
+  // Permanent Auto SMS Config & Sender (Admin-only Firestore doc, secrets never returned)
+  app.get('/api/admin/sms/config', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, config: getPublicSmsConfig() });
+  });
+
+  app.put('/api/admin/sms/config', requireFirebaseAuth, requireAdminAuth, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as Record<string, unknown>;
+    if (body.provider === 'africastalking' || body.provider === 'twilio' || body.provider === 'none') {
+      smsConfigStore.provider = body.provider;
+    }
+    if (typeof body.atUsername === 'string') smsConfigStore.atUsername = body.atUsername.trim().slice(0, 100);
+    if (typeof body.atApiKey === 'string' && body.atApiKey.trim()) {
+      smsConfigStore.atApiKey = body.atApiKey.trim().slice(0, 260);
+    }
+    if (typeof body.atSenderId === 'string') smsConfigStore.atSenderId = body.atSenderId.trim().slice(0, 32);
+    if (typeof body.twilioAccountSid === 'string') smsConfigStore.twilioAccountSid = body.twilioAccountSid.trim().slice(0, 100);
+    if (typeof body.twilioAuthToken === 'string' && body.twilioAuthToken.trim()) {
+      smsConfigStore.twilioAuthToken = body.twilioAuthToken.trim().slice(0, 260);
+    }
+    if (typeof body.twilioFromNumber === 'string') smsConfigStore.twilioFromNumber = body.twilioFromNumber.trim().slice(0, 32);
+    if (typeof body.autoSmsEnabled === 'boolean') smsConfigStore.autoSmsEnabled = body.autoSmsEnabled;
+    if (typeof body.smsOnDeposit === 'boolean') smsConfigStore.smsOnDeposit = body.smsOnDeposit;
+    if (typeof body.smsOnWithdraw === 'boolean') smsConfigStore.smsOnWithdraw = body.smsOnWithdraw;
+    if (typeof body.smsOnAdminWithdraw === 'boolean') smsConfigStore.smsOnAdminWithdraw = body.smsOnAdminWithdraw;
+    if (typeof body.smsOnWelcome === 'boolean') smsConfigStore.smsOnWelcome = body.smsOnWelcome;
+    if (typeof body.alertPhone === 'string') smsConfigStore.alertPhone = body.alertPhone.trim().slice(0, 24);
+    persistSmsConfigSync(false);
+    res.json({ ok: true, config: getPublicSmsConfig() });
+  });
+
+  // Real Admin SMS Sender (uses permanently saved Admin SMS settings or env vars)
   app.post('/api/admin/sms/send', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     const toRaw = String(req.body?.to || '').trim();
     const message = String(req.body?.message || '').trim().slice(0, 480);
@@ -12981,91 +16951,12 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       res.status(400).json({ ok: false, error: 'Recipient phone number and message are required.' });
       return;
     }
-    const recipients = toRaw
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => /^\+?[0-9]{9,15}$/.test(s))
-      .map((s) => (s.startsWith('+') ? s : `+${s}`))
-      .slice(0, 100);
-    if (recipients.length === 0) {
-      res.status(400).json({ ok: false, error: 'Provide valid international phone numbers (e.g. +2547XXXXXXXX).' });
+    const result = await sendConfiguredSms(toRaw, message);
+    if (!result.ok) {
+      res.status(result.provider ? 502 : 503).json(result);
       return;
     }
-    const atKey = String(process.env.AFRICASTALKING_API_KEY || '').trim();
-    const atUser = String(process.env.AFRICASTALKING_USERNAME || '').trim();
-    const atFrom = String(process.env.AFRICASTALKING_SENDER_ID || 'SWARI').trim();
-    const twSid = String(process.env.TWILIO_ACCOUNT_SID || '').trim();
-    const twToken = String(process.env.TWILIO_AUTH_TOKEN || '').trim();
-    const twFrom = String(process.env.TWILIO_FROM_NUMBER || '').trim();
-
-    if (atKey && atUser) {
-      try {
-        const endpoint =
-          atUser.toLowerCase() === 'sandbox'
-            ? 'https://api.sandbox.africastalking.com/version1/messaging'
-            : 'https://api.africastalking.com/version1/messaging';
-        const form = new URLSearchParams({
-          username: atUser,
-          to: recipients.join(','),
-          message,
-          ...(atFrom && atUser.toLowerCase() !== 'sandbox' ? { from: atFrom } : {}),
-        });
-        const smsRes = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/x-www-form-urlencoded',
-            apiKey: atKey,
-          },
-          body: form.toString(),
-          signal: AbortSignal.timeout(15000),
-        });
-        const data = (await smsRes.json().catch(() => ({}))) as Record<string, unknown>;
-        if (!smsRes.ok) {
-          res.status(502).json({ ok: false, provider: 'africastalking', error: `SMS failed (HTTP ${smsRes.status}).`, raw: data });
-          return;
-        }
-        res.json({ ok: true, provider: 'africastalking', sent: recipients.length, raw: data });
-        return;
-      } catch (err) {
-        res.status(502).json({ ok: false, error: err instanceof Error ? err.message : 'SMS request failed.' });
-        return;
-      }
-    }
-
-    if (twSid && twToken && twFrom) {
-      let sent = 0;
-      let failed = 0;
-      let lastError = '';
-      const authHeader = `Basic ${Buffer.from(`${twSid}:${twToken}`).toString('base64')}`;
-      for (const phone of recipients) {
-        try {
-          const form = new URLSearchParams({ To: phone, From: twFrom, Body: message });
-          const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twSid)}/Messages.json`, {
-            method: 'POST',
-            headers: { Authorization: authHeader, 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: form.toString(),
-            signal: AbortSignal.timeout(15000),
-          });
-          if (r.ok) sent += 1;
-          else {
-            failed += 1;
-            lastError = `HTTP ${r.status}`;
-          }
-        } catch (err) {
-          failed += 1;
-          lastError = err instanceof Error ? err.message : 'Network error';
-        }
-      }
-      res.status(sent > 0 ? 200 : 502).json({ ok: sent > 0, provider: 'twilio', sent, failed, ...(lastError ? { error: lastError } : {}) });
-      return;
-    }
-
-    res.status(503).json({
-      ok: false,
-      smsConfigured: false,
-      error: 'SMS provider is not configured on the server. Set AFRICASTALKING_API_KEY & AFRICASTALKING_USERNAME (or TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER).',
-    });
+    res.json(result);
   });
 
   // Direct auth-gated Paystack verification endpoint (works even if server ledger restarted during checkout)
@@ -13543,7 +17434,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
   }
 
   async function loadRoundedBrandBadge(): Promise<Buffer | null> {
-    const iconCandidate = siteConfig.appLogoUrl || siteConfig.faviconUrl || siteConfig.logoUrl || '';
+    const iconCandidate = siteConfig.appLogoUrl || siteConfig.logoUrl || siteConfig.faviconUrl || DEFAULT_SERVER_LOGO_URL;
     if (!iconCandidate) return null;
     const buf = await loadOgImageBuffer(iconCandidate);
     if (!buf) return null;
@@ -13871,8 +17762,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       };
     }
     return {
-      url: '/src/assets/images/game_aviator_plane_1797438525048.jpg',
-      centerLogoBackdrop: false,
+      url: DEFAULT_SERVER_LOGO_URL,
+      centerLogoBackdrop: true,
     };
   }
 
@@ -13938,10 +17829,10 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       }
 
       if (!jpegBuffer && matchId) {
-        let cached = cache.get('sportscore_all_matches_v3') as CachedEntry<{ matches: any[] }> | undefined;
+        let cached = cache.get('sportscore_all_matches_v4') as CachedEntry<{ matches: any[] }> | undefined;
         if (!cached?.data?.matches?.length) {
           await getLiveSportsbookMatches().catch(() => {});
-          cached = cache.get('sportscore_all_matches_v3') as CachedEntry<{ matches: any[] }> | undefined;
+          cached = cache.get('sportscore_all_matches_v4') as CachedEntry<{ matches: any[] }> | undefined;
         }
         const foundMatch = cached?.data?.matches?.find((m) => m.id === matchId);
         if (foundMatch) {
@@ -14111,12 +18002,12 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     } else if (reqPath.startsWith('/match/')) {
       const matchId = decodeURIComponent(reqPath.slice('/match/'.length)).trim();
       try {
-        let cached = cache.get('sportscore_all_matches_v3') as
+        let cached = cache.get('sportscore_all_matches_v4') as
           | CachedEntry<{ matches: any[] }>
           | undefined;
         if (!cached?.data?.matches?.length) {
           await getLiveSportsbookMatches().catch(() => {});
-          cached = cache.get('sportscore_all_matches_v3') as
+          cached = cache.get('sportscore_all_matches_v4') as
             | CachedEntry<{ matches: any[] }>
             | undefined;
         }
@@ -14141,17 +18032,29 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       description = `Predict all 13 weekend fixtures for KES ${Number(siteConfig.megaJackpotStake || 99).toLocaleString('en-KE')} or 9 Daily Jackpot games for KES ${Number(siteConfig.dailyJackpotStake || 50).toLocaleString('en-KE')} on ${siteName}.`;
       ogParams = `kind=jackpot`;
     } else if (reqPath === '/live') {
-      title = `${siteName} Live Betting — Real-Time In-Play Odds`;
-      description = `Bet live on Football, Basketball, Tennis & Cricket with real-time odds on ${siteName}.`;
+      title = `${siteName} Live Betting | Real-Time In-Play Odds`;
+      description = `Bet live worldwide across Soccer, Ice Hockey, Basketball, Tennis, Handball, Table Tennis, eSoccer & Cricket on ${siteName}.`;
       ogParams = `kind=live`;
+    } else if (reqPath === '/login') {
+      title = `Login | ${siteName} Worldwide`;
+      description = `Log in to your ${siteName} account to bet live, play Aviator, manage your wallet, and withdraw worldwide or via M-Pesa.`;
+      ogParams = `kind=home`;
+    } else if (reqPath === '/register') {
+      title = `Sign Up | Join ${siteName} Worldwide`;
+      description = `Create your free ${siteName} account for live sports betting, Aviator crash games, jackpots, and instant payouts.`;
+      ogParams = `kind=home`;
     } else if (reqPath === '/virtual' || reqPath === '/virtuals') {
-      title = `${siteName} Virtual Sports — Instant 24/7 Leagues`;
+      title = `${siteName} Virtual Sports | Instant 24/7 Leagues`;
       description = `Play 24/7 Virtual Football & League matches with instant results on ${siteName}.`;
       ogParams = `kind=virtuals`;
     } else if (reqPath === '/casino') {
-      title = `${siteName} Betting Games & Casino — Aviator, Crash, Slots & Tables`;
-      description = `Play top online betting games including Aviator, JetX, Spaceman, Fruit Slots, Roulette & Blackjack on ${siteName} with instant M-Pesa payouts.`;
+      title = `${siteName} Casino | Aviator, Crash, Slots & Tables`;
+      description = `Play Aviator, JetX, Spaceman, Fruit Slots, Roulette & Blackjack on ${siteName} with instant payouts worldwide.`;
       ogParams = `kind=casino`;
+    } else if (reqPath === '/sitemap' || reqPath === '/site-map') {
+      title = `${siteName} Worldwide Sitemap | Sports, Casino & Global Hubs`;
+      description = `Browse all ${siteName} links across www.swaribet.shop and swari.shop including live sports, leagues, worldwide countries, Aviator, and casino games.`;
+      ogParams = `kind=home`;
     }
 
     const absImage = `${origin}/api/og-image.jpg?${ogParams}&v=${ogVersion}`;
@@ -14168,7 +18071,12 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     const safeSiteName = escapeHtmlAttr(siteName);
     const safeCanonical = escapeHtmlAttr(absCanonical);
     const safeUrl = escapeHtmlAttr(absUrl);
-    const orgLogoUrl = `${origin}/logo-512x512.png`;
+    const canonicalBrandLogoUrl = `${origin}${DEFAULT_SERVER_LOGO_URL}`;
+    const rawSiteLogo = siteConfig.logoUrl || siteConfig.appLogoUrl || DEFAULT_SERVER_LOGO_URL;
+    const orgLogoUrl = /^https?:\/\//i.test(rawSiteLogo)
+      ? rawSiteLogo
+      : `${origin}${rawSiteLogo.startsWith('/') ? rawSiteLogo : `/${rawSiteLogo}`}`;
+    const safeOrgLogo = escapeHtmlAttr(canonicalBrandLogoUrl);
 
     const dynamicJsonLd = JSON.stringify({
       '@context': 'https://schema.org',
@@ -14178,10 +18086,16 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           '@id': `${origin}/#website`,
           url: `${origin}/`,
           name: siteName,
-          alternateName: ['Swari', 'Swari Bet', `${siteName} Kenya`, hostLabel],
+          alternateName: ['Swari', 'Swari Bet', `${siteName} Worldwide`, 'www.swaribet.shop', 'swari.shop', 'swaribet.shop', hostLabel],
           description,
           inLanguage: 'en',
-          image: orgLogoUrl,
+          image: [
+            canonicalBrandLogoUrl,
+            orgLogoUrl,
+            `${origin}/logo-512x512.png`,
+            `${origin}/images/ai/swari_3d_football_live.jpg`,
+            `${origin}/images/ai/swari_3d_spins_tournament.jpg`,
+          ],
           potentialAction: {
             '@type': 'SearchAction',
             target: `${origin}/?q={search_term_string}`,
@@ -14192,22 +18106,74 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           '@type': 'Organization',
           '@id': `${origin}/#organization`,
           name: siteName,
-          alternateName: ['Swari', 'Swari Bet'],
+          alternateName: ['Swari', 'Swari Bet', 'www.swaribet.shop', 'swari.shop'],
           url: `${origin}/`,
+          sameAs: [
+            'https://www.swaribet.shop/',
+            'https://swari.shop/',
+            'https://swaribet.shop/',
+          ],
           logo: {
             '@type': 'ImageObject',
             url: orgLogoUrl,
-            width: 512,
-            height: 512,
+            width: 1280,
+            height: 800,
           },
-          image: orgLogoUrl,
+          image: [
+            orgLogoUrl,
+            `${origin}/logo-512x512.png`,
+            `${origin}/images/ai/swari_3d_football_live.jpg`,
+            `${origin}/images/ai/swari_3d_spins_tournament.jpg`,
+            `${origin}/images/ai/swari_3d_aviator_crash.jpg`,
+            `${origin}/images/ai/swari_3d_mega_jackpot.jpg`,
+          ],
+          areaServed: [
+            'Worldwide',
+            ...COUNTRY_OPTIONS.filter((c) => c.code !== 'GLOBAL').map((c) => ({
+              '@type': 'Country',
+              name: c.name,
+            })),
+          ],
+          knowsAbout: [
+            'Online Sports Betting',
+            'Live Betting & Scores',
+            'Soccer Odds Worldwide',
+            'Basketball, Ice Hockey & Tennis Betting',
+            'Handball, Table Tennis & eSoccer',
+            'Aviator Crash Games',
+            'Casino Slots & Table Games',
+            'Daily & Mega Jackpots',
+            'Virtual Sports',
+          ],
           description,
+        },
+        {
+          '@type': 'ItemList',
+          '@id': `${origin}/#sitelinks`,
+          name: `${siteName} Worldwide Sections`,
+          itemListElement: [
+            { '@type': 'SiteNavigationElement', position: 1, name: 'Aviator', url: `${origin}/aviator`, description: `Play Aviator crash game with live multipliers and instant cashout on ${siteName}.` },
+            { '@type': 'SiteNavigationElement', position: 2, name: 'Soccer Betting', url: `${origin}/?sport=football`, description: 'Live and pre-match soccer odds across Premier League, La Liga, Champions League, and FKF.' },
+            { '@type': 'SiteNavigationElement', position: 3, name: 'Live Betting', url: `${origin}/live`, description: 'Real-time in-play betting and live scores across multiple sports.' },
+            { '@type': 'SiteNavigationElement', position: 4, name: 'Jackpots', url: `${origin}/jackpots`, description: 'Enter Daily and Mega Jackpot pools with fast payouts.' },
+            { '@type': 'SiteNavigationElement', position: 5, name: 'Casino', url: `${origin}/casino`, description: 'Slots, Spins Tournament, roulette, blackjack, and instant games.' },
+            { '@type': 'SiteNavigationElement', position: 6, name: 'Virtual Sports', url: `${origin}/virtuals`, description: 'Fast-paced 3D virtual football leagues and instant results.' },
+            { '@type': 'SiteNavigationElement', position: 7, name: 'SwariBet Mirror', url: 'https://swari.shop/', description: `Access ${siteName} globally on swari.shop.` },
+            { '@type': 'SiteNavigationElement', position: 8, name: 'Worldwide Sitemap', url: `${origin}/sitemap`, description: `Explore all ${siteName} worldwide sports, countries, and casino games.` },
+          ],
+        },
+        {
+          '@type': 'BreadcrumbList',
+          '@id': `${origin}/#breadcrumbs`,
+          itemListElement: [
+            { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+          ],
         },
         {
           '@type': 'WebApplication',
           '@id': `${origin}/#webapp`,
           name: siteName,
-          alternateName: ['Swari', 'Swari Bet'],
+          alternateName: ['Swari', 'Swari Bet', 'www.swaribet.shop', 'swari.shop'],
           url: absCanonical,
           applicationCategory: 'SportsApplication',
           operatingSystem: 'All',
@@ -14216,7 +18182,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           offers: {
             '@type': 'Offer',
             price: '0',
-            priceCurrency: 'KES',
+            priceCurrency: 'USD',
           },
         },
         {
@@ -14224,10 +18190,10 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           mainEntity: [
             {
               '@type': 'Question',
-              name: `What betting games are available on ${siteName} (Swari Bet)?`,
+              name: `What betting games are available on ${siteName} (www.swaribet.shop & swari.shop)?`,
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: `${siteName} offers live betting across 10 sports — football, basketball, tennis, rugby, cricket, ice hockey, baseball, American football, volleyball, and MMA / UFC — plus Daily and Mega Jackpots, 3D live virtual sports, Spins Tournament casino slots, roulette, blackjack, and Aviator crash games up to 30,000×.`,
+                text: `${siteName} offers live and pre-match betting across 13 sports — soccer, basketball, tennis, ice hockey, handball, table tennis, eSoccer, cricket, rugby, baseball, American football, volleyball, and MMA / UFC — plus Daily and Mega Jackpots, virtual sports, Spins Tournament casino slots, roulette, blackjack, and Aviator crash games.`,
               },
             },
             {
@@ -14235,15 +18201,15 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
               name: `How do I deposit and withdraw on ${siteName}?`,
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: `Sign in to ${siteName} and open your Wallet to deposit or withdraw via M-Pesa (SasaPay / Daraja) or Paystack. Deposits credit automatically once confirmed, and withdrawals pay strictly from your real balance.`,
+                text: `Sign in to ${siteName} and open your Wallet to deposit or withdraw via M-Pesa, Airtel Money, SasaPay, AstroPay, or country deposit accounts. Deposits credit automatically once confirmed, and withdrawals pay strictly from your real balance.`,
               },
             },
             {
               '@type': 'Question',
-              name: `Can I play Aviator and Mega Jackpots on ${siteName}?`,
+              name: `Can I play Aviator and Mega Jackpots worldwide on ${siteName}?`,
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: `Yes. ${siteName} features Aviator and instant crash games, slots, roulette, blackjack, Daily Jackpots, and Mega Jackpots alongside live sports betting.`,
+                text: `Yes. ${siteName} operates worldwide at www.swaribet.shop and swari.shop featuring Aviator and instant crash games with live chat and free bet rain, plus slots, roulette, blackjack, Daily Jackpots, and Mega Jackpots.`,
               },
             },
           ],
@@ -14269,6 +18235,10 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         `<meta name="googlebot" content="${robotsValue}" />`
       )
       .replace(
+        /<meta\s+property="og:logo"\s+content="[^"]*"\s*\/>/i,
+        `<meta property="og:logo" content="${safeOrgLogo}" />`
+      )
+      .replace(
         /<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/i,
         `<link rel="canonical" href="${safeCanonical}" />`
       )
@@ -14280,9 +18250,6 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         /<script\s+id="swaribet-jsonld"\s+type="application\/ld\+json">[\s\S]*?<\/script>/i,
         `<script id="swaribet-jsonld" type="application/ld+json">${dynamicJsonLd}</script>`
       );
-
-    // Same-origin /favicon.ico, /favicon-{48,96,144,192}.png & /apple-touch-icon.png are always served cleanly from index.html
-    // so Googlebot's favicon crawler never sees duplicate cross-origin or changing ?v= URLs.
 
     return out
       .replace(/<title>[^<]*<\/title>/i, `<title>${safeTitle}</title>`)
@@ -14332,19 +18299,401 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       );
   }
 
-  // Dynamic robots.txt for search engine crawlers (Googlebot, Bingbot, etc.)
-  app.get('/robots.txt', (req, res) => {
-    const origin = resolveOriginUrl(req);
+  // Google AdSense ads.txt verification file
+  app.get('/ads.txt', (_req, res) => {
     res
       .status(200)
       .set({
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'public, max-age=3600',
       })
+      .send('google.com, pub-7581108995297209, DIRECT, f08c47fec0942fa0\n');
+  });
+
+  const SITEMAP_SPORTS_GALLERY = [
+    { path: '/images/ai/swari_3d_football_live.jpg', title: 'SwariBet Live Sportsbook — Global Football & In-Play Odds', caption: 'Real-time odds across 13 worldwide sports on www.swaribet.shop & swari.shop' },
+    { path: '/images/ai/auth_stadium_athlete_1797940756376.jpg', title: 'SwariBet Worldwide Stadium Matchday', caption: 'International soccer, basketball, tennis & championship odds' },
+    { path: '/images/ai/stadium_banner_turf_1797940759122.jpg', title: 'SwariBet Floodlit Pitch — Global Sports Betting', caption: 'Live match centers, fast cashout, and instant payouts' },
+    { path: '/images/ai/swari_3d_mega_jackpot.jpg', title: 'SwariBet Mega Jackpot & Daily Jackpot Pools', caption: 'Predict 13 Mega Jackpot or 9 Daily Jackpot fixtures' },
+    { path: '/images/ai/slide_virtual_football_3d_1797796340366.jpg', title: 'SwariBet 3D Virtual Football Leagues', caption: 'Non-stop 24/7 virtual sports action and instant results' },
+    { path: '/images/ai/casino_footballx_match_1797534789865.jpg', title: 'Football X & Global Soccer Betting', caption: 'Soccer crash multipliers and worldwide football markets' },
+    { path: '/images/ai/casino_cricketx_sixer_1797534790204.jpg', title: 'International Cricket & T20 Odds', caption: 'Live IPL, ICC World Cup, and Test cricket markets' },
+    { path: '/images/ai/casino_virtual_worldcup_1797534848771.jpg', title: 'Virtual World Cup & Championship Odds', caption: 'Instant virtual tournaments available globally' },
+    { path: '/images/ai/casino_turbo_league_1797534850523.jpg', title: 'Turbo League Fast Football Matches', caption: 'Rapid league betting with instant payouts' },
+    { path: '/images/ai/realistic_balloon_stadium_1797449869000.jpg', title: 'SwariBet Stadium & Live Arena Games', caption: 'Play sports and instant arena games worldwide' },
+  ];
+
+  const SITEMAP_CASINO_GALLERY = [
+    { path: '/images/ai/swari_3d_spins_tournament.jpg', title: 'SwariBet Daily Spins Frenzy Casino Tournament', caption: 'Worldwide slot leaderboards, multipliers, and instant payouts' },
+    { path: '/images/ai/swari_3d_aviator_crash.jpg', title: 'Aviator Crash Game — Up to 30,000x Multiplier', caption: 'Live chat, rain free bets, and dual cashout on www.swaribet.shop & swari.shop' },
+    { path: '/images/ai/swari_3d_casino_vip.jpg', title: 'SwariBet VIP Live Casino — Roulette & Blackjack', caption: 'High-limit VIP casino studios open worldwide 24/7' },
+    { path: '/images/ai/aviator_spribe_hero_1797762729836.jpg', title: 'Official Aviator Spribe Crash Arena', caption: 'Real-time provably fair crash game on SwariBet' },
+    { path: '/images/ai/gates_olympus_throne_1797762731362.jpg', title: 'Gates of Olympus 1000 Slot', caption: 'Tumbling reels and 500x multiplier bombs on SwariBet Casino' },
+    { path: '/images/ai/sweet_bonanza_realm_1797762731755.jpg', title: 'Sweet Bonanza Global Slots', caption: 'Cascading sugar wins and free spin multipliers' },
+    { path: '/images/ai/roulette_vip_studio_1797762734144.jpg', title: 'Lightning & VIP Roulette Studio', caption: 'European & Lightning roulette tables with 500x multipliers' },
+    { path: '/images/ai/spaceman_orbit_stage_1797762732560.jpg', title: 'Spaceman Crash Casino', caption: '50% cashout and orbital multiplier thrills on SwariBet' },
+    { path: '/images/ai/jetx_smartsoft_stage_1797762730120.jpg', title: 'JetX Supersonic Crash Game', caption: 'Launch and eject before explosion for instant winnings' },
+  ];
+
+  function resolveAbsoluteAssetUrl(baseHost: string, rawPath?: string): string {
+    const clean = String(rawPath || '').trim();
+    if (!clean) return `${baseHost}${DEFAULT_SERVER_LOGO_URL}`;
+    if (/^https?:\/\//i.test(clean)) return clean;
+    if (clean.startsWith('data:')) return `${baseHost}${DEFAULT_SERVER_LOGO_URL}`;
+    return `${baseHost}${clean.startsWith('/') ? clean : `/${clean}`}`;
+  }
+
+  function escapeXml(s: string): string {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
+
+  function escapeHtml(s: string): string {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  type SitemapImageItem = { loc: string; title: string; caption?: string };
+  type SitemapEntry = {
+    loc: string;
+    pathSuffix: string;
+    changefreq: string;
+    priority: string;
+    images: SitemapImageItem[];
+    alternates?: Array<{ hreflang: string; href: string }>;
+    label?: string;
+    group?: 'core' | 'sports' | 'leagues' | 'countries' | 'casino' | 'matches' | 'promos';
+  };
+
+  function getSitemapDomains(reqOrigin: string): string[] {
+    let cleanOrigin = String(reqOrigin || '').replace(/\/$/, '').trim();
+    if (cleanOrigin) {
+      if (
+        cleanOrigin.startsWith('http://') &&
+        !cleanOrigin.includes('localhost') &&
+        !cleanOrigin.includes('127.0.0.1')
+      ) {
+        cleanOrigin = `https://${cleanOrigin.slice('http://'.length)}`;
+      }
+      return [cleanOrigin];
+    }
+    return ['https://www.swaribet.shop'];
+  }
+
+  function buildLogoImageItem(host: string, contextTitle?: string): SitemapImageItem {
+    const siteName = siteConfig.siteName || 'SwariBet';
+    return {
+      loc: resolveAbsoluteAssetUrl(host, DEFAULT_SERVER_LOGO_URL),
+      title: contextTitle ? `${siteName} Official Logo — ${contextTitle}` : `${siteName} Official Logo`,
+      caption: `${siteName} (${host.replace(/^https?:\/\//, '')}) — Play • Bet • Win Big!`,
+    };
+  }
+
+  function buildPathCatalogForHost(
+    host: string,
+    filterSection?: 'all' | 'sports' | 'casino'
+  ): SitemapEntry[] {
+    const siteName = siteConfig.siteName || 'SwariBet';
+    const hostShort = host.replace(/^https?:\/\//, '');
+    const entries: SitemapEntry[] = [];
+    const seen = new Set<string>();
+
+    const addEntry = (
+      pathSuffix: string,
+      changefreq: string,
+      priority: string,
+      extraImages: SitemapImageItem[],
+      label: string,
+      group: SitemapEntry['group']
+    ) => {
+      const normalizedSuffix = pathSuffix.startsWith('/') ? pathSuffix : `/${pathSuffix}`;
+      const loc = `${host}${normalizedSuffix}`;
+      if (seen.has(loc)) return;
+      seen.add(loc);
+      const dedupImgs: SitemapImageItem[] = [];
+      const seenImg = new Set<string>();
+      const allImgs = [
+        buildLogoImageItem(host, label),
+        ...extraImages,
+      ];
+      for (const im of allImgs) {
+        if (!im.loc || seenImg.has(im.loc)) continue;
+        seenImg.add(im.loc);
+        dedupImgs.push(im);
+      }
+      entries.push({
+        loc,
+        pathSuffix: normalizedSuffix,
+        changefreq,
+        priority,
+        images: dedupImgs,
+        label,
+        group,
+      });
+    };
+
+    const sportBanner = (idx: number): SitemapImageItem => {
+      const item = SITEMAP_SPORTS_GALLERY[idx % SITEMAP_SPORTS_GALLERY.length];
+      return {
+        loc: resolveAbsoluteAssetUrl(host, item.path),
+        title: item.title,
+        caption: item.caption,
+      };
+    };
+
+    const casinoBanner = (idx: number): SitemapImageItem => {
+      const item = SITEMAP_CASINO_GALLERY[idx % SITEMAP_CASINO_GALLERY.length];
+      return {
+        loc: resolveAbsoluteAssetUrl(host, item.path),
+        title: item.title,
+        caption: item.caption,
+      };
+    };
+
+    const includeSports = !filterSection || filterSection === 'all' || filterSection === 'sports';
+    const includeCasino = !filterSection || filterSection === 'all' || filterSection === 'casino';
+
+    // Home & Core Pages (strictly same-origin, excluding /sitemap, /login, and /register)
+    if (!filterSection || filterSection === 'all') {
+      addEntry(
+        '/',
+        'hourly',
+        '1.0',
+        [
+          { loc: resolveAbsoluteAssetUrl(host, '/logo-512x512.png'), title: `${siteName} Icon Badge — ${hostShort}` },
+          ...SITEMAP_SPORTS_GALLERY.slice(0, 4).map((g) => ({
+            loc: resolveAbsoluteAssetUrl(host, g.path),
+            title: g.title,
+            caption: g.caption,
+          })),
+          ...SITEMAP_CASINO_GALLERY.slice(0, 4).map((g) => ({
+            loc: resolveAbsoluteAssetUrl(host, g.path),
+            title: g.title,
+            caption: g.caption,
+          })),
+          { loc: `${host}/api/og-image.jpg?kind=home`, title: `${siteName} Official Worldwide Card (${hostShort})` },
+        ],
+        `${siteName} Home (${hostShort})`,
+        'core'
+      );
+    }
+
+    if (includeSports) {
+      addEntry('/live', 'always', '0.96', [sportBanner(0), sportBanner(1), sportBanner(2), { loc: `${host}/api/og-image.jpg?kind=live`, title: `${siteName} Live Betting` }], 'Live In-Play Betting', 'sports');
+      addEntry('/sports', 'hourly', '0.94', [sportBanner(0), sportBanner(1), sportBanner(5), sportBanner(6)], 'Global Sportsbook', 'sports');
+      addEntry('/jackpot', 'daily', '0.93', [sportBanner(3), { loc: resolveAbsoluteAssetUrl(host, siteConfig.megaJackpotBgUrl || '/images/ai/swari_3d_mega_jackpot.jpg'), title: `${siteName} Mega Jackpot` }, { loc: `${host}/api/og-image.jpg?kind=jackpot`, title: `${siteName} Mega Jackpot Card` }], 'Mega Jackpot', 'sports');
+      addEntry('/jackpots', 'daily', '0.91', [sportBanner(3), sportBanner(1)], 'Daily & Mega Jackpots', 'sports');
+      addEntry('/virtuals', 'hourly', '0.89', [sportBanner(4), sportBanner(7), sportBanner(8), { loc: `${host}/api/og-image.jpg?kind=virtuals`, title: `${siteName} 3D Virtuals` }], '3D Virtual Sports', 'sports');
+
+      // All 13+ sports categories
+      SPORTS_CATEGORIES.filter((s) => s.id !== 'all').forEach((sport, idx) => {
+        addEntry(
+          `/?sport=${encodeURIComponent(sport.id)}`,
+          'hourly',
+          sport.id === 'football' ? '0.93' : '0.86',
+          [sportBanner(idx), sportBanner(idx + 1)],
+          `${sport.label} Betting`,
+          'sports'
+        );
+      });
+
+      // Popular Global Leagues
+      POPULAR_LEAGUES.forEach((league, idx) => {
+        addEntry(
+          `/?sport=${encodeURIComponent(league.sport)}&league=${encodeURIComponent(league.name)}`,
+          'hourly',
+          '0.84',
+          [sportBanner(idx), sportBanner(idx + 2)],
+          `${league.name} (${league.country})`,
+          'leagues'
+        );
+      });
+
+      // Worldwide Country Hubs
+      COUNTRY_OPTIONS.forEach((country, idx) => {
+        addEntry(
+          `/?country=${encodeURIComponent(country.code)}`,
+          'daily',
+          country.code === 'KE' || country.code === 'GLOBAL' || country.code === 'GB' || country.code === 'US' ? '0.86' : '0.80',
+          [sportBanner(idx), casinoBanner(idx)],
+          `${siteName} ${country.name} (${country.currency})`,
+          'countries'
+        );
+      });
+
+      // Cached Live & Prematch Fixtures
+      const cachedMatches = cache.get('sportscore_all_matches_v4') as
+        | CachedEntry<{ matches: Array<{ id?: string; homeTeam?: string; awayTeam?: string; league?: string; sport?: string }> }>
+        | undefined;
+      (cachedMatches?.data?.matches || []).slice(0, 80).forEach((m, idx) => {
+        if (!m.id) return;
+        const matchLabel = m.homeTeam && m.awayTeam ? `${m.homeTeam} vs ${m.awayTeam}` : `Match ${m.id}`;
+        addEntry(
+          `/match/${encodeURIComponent(m.id)}`,
+          'hourly',
+          '0.74',
+          [
+            { loc: `${host}/api/og-image.jpg?match=${encodeURIComponent(m.id)}`, title: `${matchLabel} Live Odds on ${siteName}` },
+            sportBanner(idx),
+          ],
+          matchLabel,
+          'matches'
+        );
+      });
+    }
+
+    if (includeCasino) {
+      addEntry(
+        '/casino',
+        'daily',
+        '0.95',
+        [
+          ...SITEMAP_CASINO_GALLERY.slice(0, 5).map((g) => ({
+            loc: resolveAbsoluteAssetUrl(host, g.path),
+            title: g.title,
+            caption: g.caption,
+          })),
+          { loc: `${host}/api/og-image.jpg?kind=casino`, title: `${siteName} Casino Lobby` },
+        ],
+        `${siteName} Casino Lobby`,
+        'casino'
+      );
+      addEntry(
+        '/aviator',
+        'daily',
+        '0.96',
+        [
+          casinoBanner(1),
+          casinoBanner(3),
+          { loc: `${host}/api/og-image.jpg?game=aviator`, title: `${siteName} Aviator Crash Game` },
+        ],
+        'Aviator Crash Game',
+        'casino'
+      );
+
+      const casinoCategories = [
+        { key: 'Spins Tournament', label: 'Spins Tournament', imgIdx: 0, priority: '0.92' },
+        { key: 'crash', label: 'Crash Games', imgIdx: 1, priority: '0.90' },
+        { key: 'slots', label: '3D Video Slots', imgIdx: 4, priority: '0.88' },
+        { key: 'table', label: 'VIP Table Games (Roulette & Blackjack)', imgIdx: 2, priority: '0.86' },
+        { key: 'instant', label: 'Instant Win Games', imgIdx: 7, priority: '0.85' },
+        { key: 'virtual', label: 'Virtual Casino Games', imgIdx: 8, priority: '0.85' },
+      ];
+      casinoCategories.forEach((cat) => {
+        addEntry(
+          `/casino?category=${encodeURIComponent(cat.key)}`,
+          'daily',
+          cat.priority,
+          [casinoBanner(cat.imgIdx), casinoBanner(cat.imgIdx + 1)],
+          cat.label,
+          'casino'
+        );
+      });
+
+      CASINO_GAMES.forEach((game, idx) => {
+        const slug = game.slug || game.id;
+        const customImg = siteConfig.casinoGameImages?.[game.id] || game.imageUrl;
+        const gameImages: SitemapImageItem[] = [
+          {
+            loc: resolveAbsoluteAssetUrl(host, customImg),
+            title: `${game.title} (${game.provider}) — Play on ${siteName}`,
+            caption: game.tagline || `${game.title} casino game on ${hostShort}`,
+          },
+          casinoBanner(idx),
+        ];
+        addEntry(
+          `/casino/play/${encodeURIComponent(slug)}`,
+          'weekly',
+          '0.82',
+          gameImages,
+          `${game.title} — ${game.provider}`,
+          'casino'
+        );
+      });
+    }
+
+    // Active Admin Promo Slides & Adverts
+    if (!filterSection || filterSection === 'all') {
+      (siteConfig.slides || [])
+        .filter((s) => s.active)
+        .slice(0, 12)
+        .forEach((slide, idx) => {
+          addEntry(
+            `/?poster=${encodeURIComponent(slide.id)}`,
+            'daily',
+            '0.78',
+            [
+              {
+                loc: resolveAbsoluteAssetUrl(host, slide.imageUrl || '/images/ai/swari_3d_spins_tournament.jpg'),
+                title: slide.title || `${siteName} Promo`,
+                caption: slide.subtitle || `${siteName} Worldwide Promotion`,
+              },
+              { loc: `${host}/api/og-image.jpg?poster=${encodeURIComponent(slide.id)}`, title: slide.title || `${siteName} Promo Banner` },
+            ],
+            slide.title || `Promo ${idx + 1}`,
+            'promos'
+          );
+        });
+    }
+
+    return entries;
+  }
+
+  function renderXmlUrlset(entries: SitemapEntry[]): string {
+    const today = new Date().toISOString().slice(0, 10);
+    const body = entries
+      .map((u) => {
+        const xhtmlXml = (u.alternates || [])
+          .map(
+            (alt) =>
+              `\n    <xhtml:link rel="alternate" hreflang="${escapeXml(alt.hreflang)}" href="${escapeXml(alt.href)}" />`
+          )
+          .join('');
+        const imgXml = u.images
+          .map(
+            (img) =>
+              `\n    <image:image>\n      <image:loc>${escapeXml(img.loc)}</image:loc>\n      <image:title>${escapeXml(img.title)}</image:title>${
+                img.caption ? `\n      <image:caption>${escapeXml(img.caption)}</image:caption>` : ''
+              }\n    </image:image>`
+          )
+          .join('');
+        return `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>${xhtmlXml}${imgXml}\n  </url>`;
+      })
+      .join('\n');
+
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${body}\n</urlset>\n`;
+  }
+
+  // Dynamic robots.txt for search engine crawlers — strictly references sitemaps on the requesting origin
+  app.get('/robots.txt', (req, res) => {
+    const origin = getSitemapDomains(resolveOriginUrl(req))[0];
+    const sitemapUrls = Array.from(
+      new Set([
+        `${origin}/sitemap.xml`,
+        `${origin}/sitemap-index.xml`,
+        `${origin}/sitemap-sports.xml`,
+        `${origin}/sitemap-casino.xml`,
+      ])
+    );
+    res
+      .status(200)
+      .set({
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'public, max-age=300',
+      })
       .send(
         [
           'User-agent: *',
           'Allow: /',
+          'Allow: /swaribet-logo.png',
           'Allow: /favicon.ico',
           'Allow: /favicon-48x48.png',
           'Allow: /favicon-96x96.png',
@@ -14353,6 +18702,10 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           'Allow: /apple-touch-icon.png',
           'Allow: /logo-512x512.png',
           'Allow: /manifest.webmanifest',
+          'Allow: /sitemap.xml',
+          'Allow: /sitemap-index.xml',
+          'Allow: /sitemap-sports.xml',
+          'Allow: /sitemap-casino.xml',
           'Allow: /api/app-icon.png',
           'Allow: /api/og-image.jpg',
           'Allow: /api/ai-post-cover/',
@@ -14361,210 +18714,237 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           'Disallow: /admin',
           'Disallow: /admin/',
           '',
-          `Sitemap: ${origin}/sitemap.xml`,
+          ...sitemapUrls.map((s) => `Sitemap: ${s}`),
           '',
         ].join('\n')
       );
   });
 
-  // Dynamic sitemap.xml with image sitemap extensions, all 10 sports, casino categories, games, and live fixtures
-  app.get('/sitemap.xml', (req, res) => {
+  // Same-origin sitemap.xml (every <loc> strictly matches the requesting host per Google Sitemaps protocol)
+  app.get('/sitemap.xml', async (req, res) => {
+    await syncSiteConfigFromFirestore().catch(() => {});
     const origin = resolveOriginUrl(req);
-    const today = new Date().toISOString().slice(0, 10);
-    const escapeXml = (s: string) =>
-      s
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&apos;');
-
-    type SitemapEntry = {
-      loc: string;
-      changefreq: string;
-      priority: string;
-      images?: Array<{ loc: string; title: string; caption?: string }>;
-    };
-
-    const urls: SitemapEntry[] = [
-      {
-        loc: `${origin}/`,
-        changefreq: 'hourly',
-        priority: '1.0',
-        images: [
-          {
-            loc: `${origin}/logo-512x512.png`,
-            title: 'SwariBet Official Logo',
-            caption: 'SwariBet — Play • Bet • Win Big!',
-          },
-          {
-            loc: `${origin}/images/ai/swari_3d_football_live.jpg`,
-            title: 'SwariBet Live Sports Betting — 10 Sports & Real-Time Odds',
-            caption: 'Live football, basketball, tennis, rugby, cricket, ice hockey, baseball, Am. football, volleyball and MMA odds.',
-          },
-          {
-            loc: `${origin}/images/ai/swari_3d_spins_tournament.jpg`,
-            title: 'SwariBet Daily Spins Frenzy Casino Tournament',
-            caption: '3D slots and daily spins leaderboard tournaments with instant M-Pesa payouts.',
-          },
-        ],
-      },
-      {
-        loc: `${origin}/live`,
-        changefreq: 'always',
-        priority: '0.95',
-        images: [
-          {
-            loc: `${origin}/images/ai/swari_3d_football_live.jpg`,
-            title: 'SwariBet Live In-Play Betting',
-          },
-        ],
-      },
-      {
-        loc: `${origin}/jackpot`,
-        changefreq: 'daily',
-        priority: '0.92',
-        images: [
-          {
-            loc: `${origin}/images/ai/swari_3d_mega_jackpot.jpg`,
-            title: 'SwariBet Mega Jackpot',
-          },
-        ],
-      },
-      {
-        loc: `${origin}/jackpots`,
-        changefreq: 'daily',
-        priority: '0.9',
-        images: [
-          {
-            loc: `${origin}/images/ai/swari_3d_mega_jackpot.jpg`,
-            title: 'SwariBet Daily & Mega Jackpots',
-          },
-        ],
-      },
-      {
-        loc: `${origin}/casino`,
-        changefreq: 'daily',
-        priority: '0.92',
-        images: [
-          {
-            loc: `${origin}/images/ai/swari_3d_spins_tournament.jpg`,
-            title: 'SwariBet Casino Lobby',
-          },
-          {
-            loc: `${origin}/images/ai/swari_3d_casino_vip.jpg`,
-            title: 'SwariBet VIP Roulette & Live Casino Tables',
-          },
-        ],
-      },
-      {
-        loc: `${origin}/casino?category=Spins%20Tournament`,
-        changefreq: 'daily',
-        priority: '0.92',
-        images: [
-          {
-            loc: `${origin}/images/ai/swari_3d_spins_tournament.jpg`,
-            title: 'Spins Tournament — Daily Spins Frenzy',
-          },
-        ],
-      },
-      { loc: `${origin}/casino?category=slots`, changefreq: 'daily', priority: '0.85' },
-      { loc: `${origin}/casino?category=crash`, changefreq: 'daily', priority: '0.88' },
-      {
-        loc: `${origin}/casino?category=table`,
-        changefreq: 'daily',
-        priority: '0.82',
-        images: [
-          {
-            loc: `${origin}/images/ai/swari_3d_casino_vip.jpg`,
-            title: 'SwariBet Table Games — Roulette & Blackjack',
-          },
-        ],
-      },
-      { loc: `${origin}/casino?category=instant`, changefreq: 'daily', priority: '0.82' },
-      {
-        loc: `${origin}/aviator`,
-        changefreq: 'daily',
-        priority: '0.95',
-        images: [
-          {
-            loc: `${origin}/images/ai/swari_3d_aviator_crash.jpg`,
-            title: 'SwariBet Aviator Crash Game up to 30,000x',
-          },
-        ],
-      },
-      { loc: `${origin}/virtuals`, changefreq: 'hourly', priority: '0.88' },
-      // All 10 sports categories in Betika Kenya order
-      { loc: `${origin}/?sport=football`, changefreq: 'hourly', priority: '0.9' },
-      { loc: `${origin}/?sport=basketball`, changefreq: 'hourly', priority: '0.85' },
-      { loc: `${origin}/?sport=tennis`, changefreq: 'hourly', priority: '0.85' },
-      { loc: `${origin}/?sport=rugby`, changefreq: 'daily', priority: '0.8' },
-      { loc: `${origin}/?sport=cricket`, changefreq: 'daily', priority: '0.8' },
-      { loc: `${origin}/?sport=ice_hockey`, changefreq: 'daily', priority: '0.8' },
-      { loc: `${origin}/?sport=baseball`, changefreq: 'daily', priority: '0.78' },
-      { loc: `${origin}/?sport=american_football`, changefreq: 'daily', priority: '0.78' },
-      { loc: `${origin}/?sport=volleyball`, changefreq: 'daily', priority: '0.76' },
-      { loc: `${origin}/?sport=mma`, changefreq: 'daily', priority: '0.8' },
-    ];
-
-    const seenLoc = new Set(urls.map((u) => u.loc));
-    for (const game of CASINO_GAMES) {
-      const loc = `${origin}/casino/play/${encodeURIComponent(game.slug || game.id)}`;
-      if (!seenLoc.has(loc)) {
-        seenLoc.add(loc);
-        const rawImg = game.imageUrl;
-        const absImg =
-          rawImg && /^https?:\/\//i.test(rawImg)
-            ? rawImg
-            : rawImg && rawImg.startsWith('/')
-              ? `${origin}${rawImg}`
-              : undefined;
-        urls.push({
-          loc,
-          changefreq: 'weekly',
-          priority: '0.78',
-          images: absImg
-            ? [{ loc: absImg, title: `${game.title} — Play on SwariBet` }]
-            : undefined,
-        });
-      }
-    }
-
-    const cachedMatches = cache.get('sportscore_all_matches_v4') as
-      | CachedEntry<{ matches: Array<{ id?: string; homeTeam?: string; awayTeam?: string }> }>
-      | undefined;
-    for (const m of (cachedMatches?.data?.matches || []).slice(0, 150)) {
-      if (!m.id) continue;
-      const loc = `${origin}/match/${encodeURIComponent(m.id)}`;
-      if (!seenLoc.has(loc)) {
-        seenLoc.add(loc);
-        urls.push({ loc, changefreq: 'hourly', priority: '0.72' });
-      }
-    }
-
-    const body = urls
-      .map((u) => {
-        const imgXml = (u.images || [])
-          .map(
-            (img) =>
-              `\n    <image:image>\n      <image:loc>${escapeXml(img.loc)}</image:loc>\n      <image:title>${escapeXml(img.title)}</image:title>${
-                img.caption ? `\n      <image:caption>${escapeXml(img.caption)}</image:caption>` : ''
-              }\n    </image:image>`
-          )
-          .join('');
-        return `  <url>\n    <loc>${escapeXml(u.loc)}</loc>\n    <lastmod>${today}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>${imgXml}\n  </url>`;
-      })
-      .join('\n');
-
+    const domains = getSitemapDomains(origin);
+    const allEntries = domains.flatMap((host) => buildPathCatalogForHost(host, 'all'));
     res
       .status(200)
       .set({
         'Content-Type': 'application/xml; charset=utf-8',
-        'Cache-Control': 'public, max-age=1800',
+        'Cache-Control': 'public, max-age=300',
+      })
+      .send(renderXmlUrlset(allEntries));
+  });
+
+  // Same-origin Sitemap Index linking category sitemaps for the requesting host
+  app.get('/sitemap-index.xml', (req, res) => {
+    const origin = getSitemapDomains(resolveOriginUrl(req))[0];
+    const today = new Date().toISOString().slice(0, 10);
+    const sitemaps = Array.from(
+      new Set([
+        `${origin}/sitemap.xml`,
+        `${origin}/sitemap-sports.xml`,
+        `${origin}/sitemap-casino.xml`,
+      ])
+    );
+    const body = sitemaps
+      .map(
+        (loc) =>
+          `  <sitemap>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${today}</lastmod>\n  </sitemap>`
+      )
+      .join('\n');
+    res
+      .status(200)
+      .set({
+        'Content-Type': 'application/xml; charset=utf-8',
+        'Cache-Control': 'public, max-age=300',
       })
       .send(
-        `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${body}\n</urlset>\n`
+        `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</sitemapindex>\n`
       );
+  });
+
+  app.get('/sitemap-www.swaribet.shop.xml', async (req, res) => {
+    await syncSiteConfigFromFirestore().catch(() => {});
+    const host = getSitemapDomains(resolveOriginUrl(req))[0];
+    const entries = buildPathCatalogForHost(host, 'all');
+    res
+      .status(200)
+      .set({ 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' })
+      .send(renderXmlUrlset(entries));
+  });
+
+  app.get('/sitemap-swari.shop.xml', async (req, res) => {
+    await syncSiteConfigFromFirestore().catch(() => {});
+    const host = getSitemapDomains(resolveOriginUrl(req))[0];
+    const entries = buildPathCatalogForHost(host, 'all');
+    res
+      .status(200)
+      .set({ 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' })
+      .send(renderXmlUrlset(entries));
+  });
+
+  app.get('/sitemap-swaribet.shop.xml', async (req, res) => {
+    await syncSiteConfigFromFirestore().catch(() => {});
+    const host = getSitemapDomains(resolveOriginUrl(req))[0];
+    const entries = buildPathCatalogForHost(host, 'all');
+    res
+      .status(200)
+      .set({ 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' })
+      .send(renderXmlUrlset(entries));
+  });
+
+  app.get('/sitemap-sports.xml', async (req, res) => {
+    await syncSiteConfigFromFirestore().catch(() => {});
+    const domains = getSitemapDomains(resolveOriginUrl(req));
+    const entries = domains.flatMap((host) => buildPathCatalogForHost(host, 'sports'));
+    res
+      .status(200)
+      .set({ 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' })
+      .send(renderXmlUrlset(entries));
+  });
+
+  app.get('/sitemap-casino.xml', async (req, res) => {
+    await syncSiteConfigFromFirestore().catch(() => {});
+    const domains = getSitemapDomains(resolveOriginUrl(req));
+    const entries = domains.flatMap((host) => buildPathCatalogForHost(host, 'casino'));
+    res
+      .status(200)
+      .set({ 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' })
+      .send(renderXmlUrlset(entries));
+  });
+
+  // Visual HTML Worldwide Sitemap Directory (/sitemap and /site-map)
+  app.get(['/sitemap', '/site-map'], async (req, res) => {
+    await syncSiteConfigFromFirestore().catch(() => {});
+    const origin = resolveOriginUrl(req).replace(/\/$/, '');
+    const siteName = siteConfig.siteName || 'SwariBet';
+    const logoUrl = resolveAbsoluteAssetUrl(origin, DEFAULT_SERVER_LOGO_URL);
+    const currentHostEntries = buildPathCatalogForHost(origin, 'all');
+
+    const renderLinkGrid = (items: SitemapEntry[], badgeLabel: string) =>
+      items
+        .map(
+          (item) =>
+            `<a href="${escapeHtml(item.loc)}" class="card-link">
+              <div class="card-top">
+                <span class="badge">${escapeHtml(badgeLabel)}</span>
+                <span class="freq">${escapeHtml(item.changefreq)}</span>
+              </div>
+              <div class="card-title">${escapeHtml(item.label || item.pathSuffix)}</div>
+              <div class="card-url">${escapeHtml(item.loc)}</div>
+            </a>`
+        )
+        .join('');
+
+    const htmlPage = `<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(siteName)} Worldwide Sitemap | Sports, Casino &amp; Jackpots</title>
+  <meta name="description" content="Official directory for ${escapeHtml(siteName)} featuring all 13 global sports, leagues, countries, Aviator, and casino games." />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="canonical" href="${escapeHtml(origin)}/sitemap" />
+  <meta property="og:title" content="${escapeHtml(siteName)} Worldwide Sitemap" />
+  <meta property="og:logo" content="${escapeHtml(logoUrl)}" />
+  <meta property="og:image" content="${escapeHtml(logoUrl)}" />
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif; background: #071426; color: #FFFFFF; line-height: 1.5; }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 24px 16px 56px; }
+    .hero { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; background: linear-gradient(135deg, #101F33 0%, #14243A 60%, #071426 100%); border: 1px solid #30445F; border-radius: 20px; padding: 24px; margin-bottom: 28px; }
+    .hero-brand { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+    .hero-brand img { width: 104px; height: auto; border-radius: 14px; border: 1px solid rgba(163,245,0,0.4); background: #071426; }
+    h1 { margin: 0 0 6px; font-size: clamp(1.35rem, 2.5vw, 2rem); color: #FFFFFF; }
+    .sub { margin: 0; color: #AAB6C8; font-size: 0.92rem; max-width: 680px; }
+    .xml-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .xml-pill { display: inline-block; padding: 7px 12px; border-radius: 10px; background: rgba(163,245,0,0.12); border: 1px solid rgba(163,245,0,0.38); color: #A3F500; font-size: 0.78rem; font-weight: 700; text-decoration: none; }
+    .xml-pill:hover { background: #A3F500; color: #071426; }
+    .section-title { display: flex; align-items: center; justify-content: space-between; margin: 28px 0 14px; font-size: 1.1rem; font-weight: 800; color: #FFFFFF; padding-bottom: 8px; border-bottom: 1px solid #30445F; }
+    .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; margin-bottom: 24px; }
+    .gallery-card { background: #101F33; border: 1px solid #30445F; border-radius: 14px; overflow: hidden; text-decoration: none; color: inherit; transition: border-color 0.2s; }
+    .gallery-card:hover { border-color: #A3F500; }
+    .gallery-card img { width: 100%; height: 132px; object-fit: cover; display: block; background: #071426; }
+    .gallery-cap { padding: 10px 12px; font-size: 0.8rem; font-weight: 700; color: #FFFFFF; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 10px; }
+    .card-link { display: block; background: #101F33; border: 1px solid #30445F; border-radius: 12px; padding: 12px 14px; text-decoration: none; transition: border-color 0.18s, transform 0.18s; }
+    .card-link:hover { border-color: #A3F500; transform: translateY(-1px); }
+    .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+    .badge { font-size: 0.68rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #FFB020; background: rgba(255,176,32,0.14); padding: 2px 7px; border-radius: 6px; }
+    .freq { font-size: 0.68rem; color: #64748B; font-family: ui-monospace, monospace; }
+    .card-title { font-size: 0.88rem; font-weight: 700; color: #FFFFFF; margin-bottom: 3px; }
+    .card-url { font-size: 0.72rem; color: #00B8FF; word-break: break-all; font-family: ui-monospace, monospace; }
+    .stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+    .stat { background: #14243A; border: 1px solid #30445F; border-radius: 10px; padding: 8px 14px; font-size: 0.8rem; color: #AAB6C8; }
+    .stat strong { color: #A3F500; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="hero-brand">
+        <a href="/"><img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(siteName)} Official Logo" /></a>
+        <div>
+          <h1>${escapeHtml(siteName)} Directory</h1>
+          <p class="sub">Complete sportsbook, casino, virtuals, and jackpot directory — live sports, global leagues, country hubs, Aviator crash, jackpots, and VIP casino games.</p>
+          <div class="xml-links">
+            <a class="xml-pill" href="/">Home</a>
+            <a class="xml-pill" href="/sitemap.xml">sitemap.xml</a>
+            <a class="xml-pill" href="/sitemap-index.xml">sitemap-index.xml</a>
+            <a class="xml-pill" href="/sitemap-sports.xml">sitemap-sports.xml</a>
+            <a class="xml-pill" href="/sitemap-casino.xml">sitemap-casino.xml</a>
+          </div>
+          <div class="stats">
+            <div class="stat"><strong>${currentHostEntries.length}</strong> Indexed Pages</div>
+            <div class="stat"><strong>${CASINO_GAMES.length}</strong> Casino Games</div>
+            <div class="stat"><strong>${COUNTRY_OPTIONS.length}</strong> Country Hubs</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <h2 class="section-title">Worldwide Sports &amp; Jackpot Showcase</h2>
+    <div class="gallery">
+      ${SITEMAP_SPORTS_GALLERY.slice(0, 8)
+        .map(
+          (g) =>
+            `<a class="gallery-card" href="/sports">
+              <img src="${escapeHtml(g.path)}" alt="${escapeHtml(g.title)}" loading="lazy" />
+              <div class="gallery-cap">${escapeHtml(g.title)}</div>
+            </a>`
+        )
+        .join('')}
+    </div>
+
+    <h2 class="section-title">Casino, Aviator &amp; Slots Showcase</h2>
+    <div class="gallery">
+      ${SITEMAP_CASINO_GALLERY.slice(0, 8)
+        .map(
+          (g) =>
+            `<a class="gallery-card" href="/casino">
+              <img src="${escapeHtml(g.path)}" alt="${escapeHtml(g.title)}" loading="lazy" />
+              <div class="gallery-cap">${escapeHtml(g.title)}</div>
+            </a>`
+        )
+        .join('')}
+    </div>
+
+    <h2 class="section-title">Directory Links (${currentHostEntries.length})</h2>
+    <div class="grid">
+      ${renderLinkGrid(currentHostEntries, origin.replace(/^https?:\/\//, ''))}
+    </div>
+  </div>
+</body>
+</html>`;
+
+    res
+      .status(200)
+      .set({
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'public, max-age=1800',
+      })
+      .send(htmlPage);
   });
 
   app.all('/api/*', (_req, res) => {
@@ -14664,7 +19044,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
   const port = Number(process.env.PORT || 3000);
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`SwariBet server running on http://0.0.0.0:${port}`);
-    // Pre-warm sportsbook feed, Firestore siteConfig & Firebase signing certs immediately
+    // Pre-warm sportsbook feed, permanent Firestore admin configs/credentials & Firebase signing certs immediately
+    void hydratePermanentAdminConfigsFromFirestore().catch(() => {});
     void syncSiteConfigFromFirestore(true).catch(() => {});
     void getLiveSportsbookMatches().catch(() => {});
     void getGooglePublicCerts().catch(() => {});
@@ -14691,9 +19072,38 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     }, 15_000);
     realtimeWatcherTimer.unref?.();
 
-    // Autonomous Daily AI Auto-Post + Push + New-Clients Push + Gmail Scheduler (EAT)
+    // Autonomous Daily AI Auto-Post + Push + Periodic Text-Only Popups + New-Clients Push + Gmail Scheduler (EAT)
     const runScheduledAiCheck = async () => {
-      if (!aiAutomationState.enabled || aiAutoPostInFlight) return;
+      if (!aiAutomationState.enabled) return;
+
+      // 24/7 periodic AI text-only Sports & Casino popups (no image clutter)
+      if (
+        aiAutomationState.autoTextPopupsEnabled &&
+        (aiAutomationState.sportsTextAlertsEnabled || aiAutomationState.casinoTextAlertsEnabled) &&
+        !aiTextPopupsInFlight
+      ) {
+        const intervalMs = Math.max(15, aiAutomationState.autoPopupIntervalMinutes || 180) * 60_000;
+        if (Date.now() - (aiAutomationState.lastAutoPopupAtMs || 0) >= intervalMs) {
+          const { key: apiKey } = await resolveGeminiApiKey().catch(() => ({ key: '' }));
+          if (getFreeAiStatus(Boolean(apiKey)).anyConfigured) {
+            aiAutomationState.lastAutoPopupAtMs = Date.now();
+            persistAiAutomationSync();
+            const scope: 'both' | 'sports' | 'casino' =
+              aiAutomationState.sportsTextAlertsEnabled && aiAutomationState.casinoTextAlertsEnabled
+                ? 'both'
+                : aiAutomationState.sportsTextAlertsEnabled
+                ? 'sports'
+                : 'casino';
+            await runAiTextOnlyPopups({
+              scope,
+              actorEmail: 'system:ai-text-popups',
+              sendWebPush: true,
+            }).catch(() => {});
+          }
+        }
+      }
+
+      if (aiAutoPostInFlight) return;
       const { dateKey, hour } = getNairobiDateAndHour();
       if (hour < aiAutomationState.dailyScheduleHourEat) return;
 

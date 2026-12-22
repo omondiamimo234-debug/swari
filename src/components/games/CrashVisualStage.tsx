@@ -1,8 +1,12 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { ASSETS } from '../../data/sportsbookData';
 import { CasinoGame } from '../../types/sportsbook';
-import { CrashRoundPhase } from '../../utils/crashScheduleEngine';
+import {
+  CrashRoundPhase,
+  computeCrashStageKinematics,
+  getCrashRoundSnapshot,
+} from '../../utils/crashScheduleEngine';
 import { CrashStage3DCanvas } from './three/CrashStage3DCanvas';
 
 interface CrashVisualStageProps {
@@ -58,7 +62,7 @@ function getStageStyleFamily(id: string): StageStyleFamily {
   }
 }
 
-export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
+export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
   game,
   customImageUrl,
   phase,
@@ -67,10 +71,9 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
   waitProgress,
   elapsedFlightSec,
   animationEnabled = true,
-  onlinePlayerCount = 176,
+  onlinePlayerCount = 0,
 }) => {
   const safeMult = Math.max(1.0, multiplier);
-  const progress = phase === 'waiting' ? 0 : Math.min(1, Math.log(safeMult) / Math.log(12));
   const id = game.id;
   const family = getStageStyleFamily(id);
   const isAviatorSpribe = family === 'aviator';
@@ -80,124 +83,10 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
       ? 0
       : Math.max(0, elapsedFlightSec ?? Math.log(safeMult) / 0.14);
 
-  const computeAviatorKinematics = () => {
-    const originX = 4;
-    const originY = 92;
-
-    if (phase === 'waiting') {
-      return {
-        x: 11.5,
-        y: 85.5,
-        tailX: 4,
-        tailY: 92,
-        pitchDeg: -6,
-        originX,
-        originY,
-      };
-    }
-
-    if (phase === 'crashed') {
-      return {
-        x: 120,
-        y: -20,
-        tailX: 112,
-        tailY: -12,
-        pitchDeg: -26,
-        originX,
-        originY,
-      };
-    }
-
-    const climbNorm = Math.min(1, flightT / 4.5);
-    const easedClimb = 1 - Math.pow(1 - climbNorm, 2.15);
-
-    const cruiseBlend = Math.min(1, Math.max(0, (flightT - 2.6) / 2.2));
-    const waveY = Math.sin(Math.max(0, flightT - 2.4) * 1.85) * 4.8 * cruiseBlend;
-    const waveX = Math.cos(Math.max(0, flightT - 2.4) * 1.15) * 2.8 * cruiseBlend;
-
-    const highAltBoost = Math.min(4.5, Math.max(0, Math.log(safeMult) - 0.8) * 1.3);
-
-    const x = Math.min(82, Math.max(11.5, 11.5 + easedClimb * 64.5 + waveX));
-    const y = Math.max(13, Math.min(85.5, 85.5 - Math.pow(easedClimb, 0.94) * 62.5 - highAltBoost + waveY));
-
-    const tailX = Math.max(originX, x - 3.2);
-    const tailY = Math.min(originY, y + 2.4);
-
-    const pitchDeg =
-      -15 * (1 - cruiseBlend * 0.42) +
-      Math.cos(Math.max(0, flightT - 2.4) * 1.85) * 2.6 * cruiseBlend;
-
-    return { x, y, tailX, tailY, pitchDeg, originX, originY };
-  };
-
-  const computeOtherCoords = () => {
-    const climbNorm = Math.min(1, flightT / 5.0);
-    const eased = 1 - Math.pow(1 - climbNorm, 2.05);
-    const cruiseBlend = Math.min(1, Math.max(0, (flightT - 3.0) / 2.0));
-    const wave = Math.sin(Math.max(0, flightT - 2.8) * 1.9) * 3.6 * cruiseBlend;
-
-    if (phase === 'waiting') {
-      if (id === 'balloon') return { x: 50, y: 52, pitchDeg: 0 };
-      return { x: 13, y: 83, pitchDeg: -7 };
-    }
-    if (phase === 'crashed') {
-      if (id === 'balloon') return { x: 50, y: 48, pitchDeg: 0 };
-      if (id === 'footballx' || id === 'cricketx') {
-        return { x: 46 + progress * 36, y: 78 - Math.pow(progress, 0.85) * 52, pitchDeg: 0 };
-      }
-      if (id === 'spaceman') return { x: 64, y: -18, pitchDeg: -28 };
-      return { x: 122, y: -22, pitchDeg: -28 };
-    }
-    if (id === 'balloon') return { x: 50, y: 50 - eased * 6, pitchDeg: 0 };
-    if (id === 'footballx') {
-      const bounce = Math.abs(Math.sin(flightT * 3.6)) * 13;
-      return {
-        x: 13 + eased * 67,
-        y: Math.max(16, 78 - eased * 42 - bounce),
-        pitchDeg: 0,
-      };
-    }
-    if (id === 'cricketx') {
-      const arc = Math.sin(Math.min(1, eased) * Math.PI) * 24;
-      return {
-        x: 12 + eased * 69,
-        y: Math.max(14, 80 - eased * 38 - arc),
-        pitchDeg: 0,
-      };
-    }
-    if (id === 'helicopterx') {
-      return {
-        x: 15 + eased * 62,
-        y: Math.max(17, 80 - eased * 54 + wave),
-        pitchDeg: -5,
-      };
-    }
-    if (id === 'spaceman') {
-      return {
-        x: 15 + eased * 63,
-        y: Math.max(16, 82 - eased * 58 + wave * 1.1),
-        pitchDeg: -12,
-      };
-    }
-    if (id === 'bazooka' || id === 'pepeta') {
-      return {
-        x: 13 + eased * 65,
-        y: Math.max(15, 84 - Math.pow(eased, 1.12) * 62 + wave * 0.7),
-        pitchDeg: -26,
-      };
-    }
-    return {
-      x: 13 + eased * 65,
-      y: Math.max(15, 83 - Math.pow(eased, 0.95) * 61 + wave),
-      pitchDeg: -15,
-    };
-  };
-
-  const aviatorKin = isAviatorSpribe ? computeAviatorKinematics() : null;
-  const otherCoords = isAviatorSpribe ? null : computeOtherCoords();
-  const craftX = aviatorKin ? aviatorKin.x : otherCoords!.x;
-  const craftY = aviatorKin ? aviatorKin.y : otherCoords!.y;
-  const pitchDeg = aviatorKin ? aviatorKin.pitchDeg : otherCoords!.pitchDeg;
+  const kin = computeCrashStageKinematics(id, phase, safeMult, flightT);
+  const craftX = kin.x;
+  const craftY = kin.y;
+  const pitchDeg = kin.pitchDeg;
 
   const yRailShiftPx = phase === 'flying' ? (flightT * 26) % 28 : 0;
   const xRailShiftPx = phase === 'flying' ? (flightT * 34) % 36 : 0;
@@ -207,6 +96,94 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
   const liveMach = phase === 'waiting' ? '0.00' : Math.min(9.99, 0.82 + Math.log(safeMult) * 1.35).toFixed(2);
   const liveAirspeedKt = phase === 'waiting' ? 110 : Math.round(240 + Math.log(safeMult) * 310);
   const liveShotKmh = phase === 'waiting' ? 0 : Math.round(88 + Math.log(safeMult) * 58);
+
+  // Direct DOM refs for 60fps butter-smooth updates without triggering React tree reconciliation
+  const multDisplayRef = useRef<HTMLDivElement | null>(null);
+  const waitBarRef = useRef<HTMLDivElement | null>(null);
+  const yRailRef = useRef<HTMLDivElement | null>(null);
+  const xRailRef = useRef<HTMLDivElement | null>(null);
+  const avSailRef = useRef<SVGPathElement | null>(null);
+  const avDropRef = useRef<SVGLineElement | null>(null);
+  const avGlowRef = useRef<SVGPathElement | null>(null);
+  const avCoreRef = useRef<SVGPathElement | null>(null);
+  const othFillRef = useRef<SVGPathElement | null>(null);
+  const othMainRef = useRef<SVGPathElement | null>(null);
+  const othGlowRef = useRef<SVGPathElement | null>(null);
+
+  useEffect(() => {
+    let rafId = 0;
+    let cancelled = false;
+
+    const frame = () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        rafId = window.requestAnimationFrame(frame);
+        return;
+      }
+
+      const snap = getCrashRoundSnapshot(id);
+      const sMult = Math.max(1.0, snap.multiplier);
+
+      if (snap.phase === 'flying' && multDisplayRef.current) {
+        multDisplayRef.current.textContent = `${sMult.toFixed(2)}×`;
+      }
+
+      if (snap.phase === 'waiting' && waitBarRef.current) {
+        const pct = Math.max(0, Math.min(100, Math.round((1 - snap.waitProgress) * 100)));
+        waitBarRef.current.style.width = `${pct}%`;
+      }
+
+      if (animationEnabled && snap.phase === 'flying') {
+        const fT = Math.max(0, snap.elapsedFlightSec ?? Math.log(sMult) / 0.14);
+        const k = computeCrashStageKinematics(id, snap.phase, sMult, fT);
+
+        if (yRailRef.current) {
+          const yShift = (fT * 26) % 28;
+          yRailRef.current.style.transform = `translate3d(0, ${yShift - 28}px, 0)`;
+        }
+        if (xRailRef.current) {
+          const xShift = (fT * 34) % 36;
+          xRailRef.current.style.transform = `translate3d(${-xShift}px, 0, 0)`;
+        }
+
+        if (isAviatorSpribe) {
+          const oX = k.originX;
+          const oY = k.originY;
+          const eX = k.tailX;
+          const eY = k.tailY;
+          const cX = oX + (eX - oX) * 0.56;
+          const cY = oY - Math.max(0, (oY - eY) * 0.06);
+          const curveD = `M ${oX} ${oY} Q ${cX} ${cY}, ${eX} ${eY}`;
+          const sailD = `${curveD} L ${eX} ${oY} Z`;
+          avSailRef.current?.setAttribute('d', sailD);
+          if (avDropRef.current) {
+            avDropRef.current.setAttribute('x1', String(eX));
+            avDropRef.current.setAttribute('y1', String(eY));
+            avDropRef.current.setAttribute('x2', String(eX));
+            avDropRef.current.setAttribute('y2', String(oY));
+          }
+          avGlowRef.current?.setAttribute('d', curveD);
+          avCoreRef.current?.setAttribute('d', curveD);
+        } else if (id !== 'balloon' && id !== 'jetx3') {
+          const eX = k.tailX;
+          const eY = k.tailY;
+          const cX = (8 + eX) * 0.56;
+          const curveD = `M 8 86 Q ${cX} 85, ${eX} ${eY}`;
+          othFillRef.current?.setAttribute('d', `${curveD} L ${eX} 86 Z`);
+          othMainRef.current?.setAttribute('d', curveD);
+          othGlowRef.current?.setAttribute('d', curveD);
+        }
+      }
+
+      rafId = window.requestAnimationFrame(frame);
+    };
+
+    rafId = window.requestAnimationFrame(frame);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [id, animationEnabled, isAviatorSpribe]);
 
   const aviatorCenterGlow =
     phase === 'crashed'
@@ -249,6 +226,8 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
                   ? 'aviatorSunburstSpin 28s linear infinite'
                   : 'aviatorSunburstSpin 72s linear infinite',
               transformOrigin: '50% 50%',
+              willChange: 'transform',
+              transform: 'translateZ(0)',
             }}
           />
           <div
@@ -266,6 +245,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
           />
           <div className="absolute left-2 top-3 bottom-7 w-2.5 overflow-hidden pointer-events-none flex flex-col items-center">
             <div
+              ref={yRailRef}
               className="flex flex-col items-center gap-[22px] will-change-transform"
               style={{ transform: `translate3d(0, ${yRailShiftPx - 28}px, 0)` }}
             >
@@ -279,6 +259,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
           </div>
           <div className="absolute left-6 right-3 bottom-2 h-2.5 overflow-hidden pointer-events-none flex items-center">
             <div
+              ref={xRailRef}
               className="flex items-center gap-[30px] will-change-transform"
               style={{ transform: `translate3d(${-xRailShiftPx}px, 0, 0)` }}
             >
@@ -588,10 +569,10 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
   const curveStroke = isAviatorSpribe ? '#E50914' : game.accentColor;
   const formattedMult = `${safeMult.toFixed(2)}×`;
 
-  const avOriginX = aviatorKin?.originX ?? 4;
-  const avOriginY = aviatorKin?.originY ?? 92;
-  const avEndX = aviatorKin?.tailX ?? Math.max(8, craftX - 3);
-  const avEndY = aviatorKin?.tailY ?? Math.min(86, craftY + 2);
+  const avOriginX = kin.originX;
+  const avOriginY = kin.originY;
+  const avEndX = kin.tailX;
+  const avEndY = kin.tailY;
   const avCtrlX = avOriginX + (avEndX - avOriginX) * 0.56;
   const avCtrlY = avOriginY - Math.max(0, (avOriginY - avEndY) * 0.06);
 
@@ -670,10 +651,12 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
               </defs>
 
               <path
+                ref={avSailRef}
                 d={`M ${avOriginX} ${avOriginY} Q ${avCtrlX} ${avCtrlY}, ${avEndX} ${avEndY} L ${avEndX} ${avOriginY} Z`}
                 fill="url(#aviatorSailFill)"
               />
               <line
+                ref={avDropRef}
                 x1={avEndX}
                 y1={avEndY}
                 x2={avEndX}
@@ -682,6 +665,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
                 strokeWidth="0.45"
               />
               <path
+                ref={avGlowRef}
                 d={`M ${avOriginX} ${avOriginY} Q ${avCtrlX} ${avCtrlY}, ${avEndX} ${avEndY}`}
                 fill="none"
                 stroke="#FF1E2D"
@@ -690,6 +674,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
                 strokeLinecap="round"
               />
               <path
+                ref={avCoreRef}
                 d={`M ${avOriginX} ${avOriginY} Q ${avCtrlX} ${avCtrlY}, ${avEndX} ${avEndY}`}
                 fill="none"
                 stroke="#F0101D"
@@ -708,10 +693,12 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
                 </linearGradient>
               </defs>
               <path
+                ref={othFillRef}
                 d={`M 8 86 Q ${(8 + avEndX) * 0.56} 85, ${avEndX} ${avEndY} L ${avEndX} 86 Z`}
                 fill={`url(#curveGrad-${id})`}
               />
               <path
+                ref={othMainRef}
                 d={`M 8 86 Q ${(8 + avEndX) * 0.56} 85, ${avEndX} ${avEndY}`}
                 fill="none"
                 stroke={curveStroke}
@@ -719,6 +706,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
                 strokeLinecap="round"
               />
               <path
+                ref={othGlowRef}
                 d={`M 8 86 Q ${(8 + avEndX) * 0.56} 85, ${avEndX} ${avEndY}`}
                 fill="none"
                 stroke="#FFFFFF"
@@ -773,7 +761,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
                 <svg
                   viewBox="0 0 64 64"
                   className="relative w-14 h-14 text-[#E50914] drop-shadow-[0_0_12px_rgba(229,9,20,0.7)]"
-                  style={{ animation: 'aviatorSunburstSpin 1.35s linear infinite' }}
+                  style={{ animation: 'aviatorSunburstSpin 1.35s linear infinite', willChange: 'transform' }}
                 >
                   <circle cx="32" cy="32" r="5.5" fill="currentColor" />
                   <path
@@ -790,7 +778,8 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
 
             <div className="w-52 sm:w-64 h-1.5 rounded-full bg-white/15 overflow-hidden shadow-inner">
               <div
-                className="h-full rounded-full transition-all duration-75"
+                ref={waitBarRef}
+                className="h-full rounded-full"
                 style={{
                   width: `${Math.max(0, Math.min(100, Math.round((1 - waitProgress) * 100)))}%`,
                   backgroundColor: curveStroke,
@@ -827,6 +816,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
           </div>
         ) : (
           <div
+            ref={multDisplayRef}
             className="font-display text-6xl sm:text-7xl lg:text-[5.25rem] leading-none font-black text-white tabular-nums tracking-tight"
             style={{
               textShadow: isAviatorSpribe
@@ -840,7 +830,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
       </div>
 
       {/* Bottom-right live avatars pill matching reference */}
-      <div className="absolute bottom-2.5 right-3 z-30 inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm border border-white/10 pointer-events-none">
+      <div className="absolute bottom-2.5 right-3 z-30 inline-flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-full bg-black/55 border border-white/10 pointer-events-none">
         <div className="flex items-center -space-x-2">
           {[
             '/images/avatars/avatar_1.jpg',
@@ -860,7 +850,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
           ))}
         </div>
         <span className="text-xs font-semibold text-white tabular-nums leading-none">
-          {String(onlinePlayerCount).padStart(2, '0')}
+          {Math.max(0, Math.round(onlinePlayerCount)).toLocaleString('en-US')}
         </span>
       </div>
 
@@ -870,4 +860,6 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = ({
       </div>
     </div>
   );
-};
+});
+
+CrashVisualStage.displayName = 'CrashVisualStage';

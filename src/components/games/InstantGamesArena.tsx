@@ -678,7 +678,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-slate-700/70 bg-gradient-to-br from-[#0F172A] via-[#0B111B] to-[#111827] p-4 sm:p-6 shadow-2xl">
+    <div className="relative overflow-hidden rounded-2xl border border-[#30445F] bg-gradient-to-br from-[#14243A] via-[#071426] to-[#101F33] p-4 sm:p-6 shadow-2xl">
       {/* Living Animated Casino Stage Backdrop */}
       {stageBg && (
         <img
@@ -690,7 +690,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       )}
       <div
         aria-hidden="true"
-        className="absolute inset-0 pointer-events-none bg-gradient-to-br from-[#070B14]/90 via-[#0B111B]/80 to-[#090E1A]/92"
+        className="absolute inset-0 pointer-events-none bg-gradient-to-br from-[#071426]/92 via-[#071426]/82 to-[#071426]/94"
       />
       <div
         aria-hidden="true"
@@ -705,24 +705,24 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
           {game.engine === 'mines' ? (
-            <Gem className="w-5 h-5 text-emerald-400" />
+            <Gem className="w-5 h-5 text-[#A3F500]" />
           ) : game.engine === 'wheel' ? (
-            <CircleDot className="w-5 h-5 text-amber-400" />
+            <CircleDot className="w-5 h-5 text-[#FFB020]" />
           ) : game.engine === 'plinko' ? (
-            <Sparkles className="w-5 h-5 text-pink-400" />
+            <Sparkles className="w-5 h-5 text-[#A3F500]" />
           ) : (
-            <Dices className="w-5 h-5 text-sky-400" />
+            <Dices className="w-5 h-5 text-[#00B8FF]" />
           )}
           <div>
             <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
-            <div className="text-[11px] text-slate-400 mt-1">{game.tagline}</div>
+            <div className="text-[11px] text-[#AAB6C8] mt-1">{game.tagline}</div>
           </div>
         </div>
         <button
           type="button"
           onClick={toggleMute}
           aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
-          className="p-2 rounded-lg bg-slate-900 border border-slate-700 text-white cursor-pointer"
+          className="p-2 rounded-lg bg-[#101F33] border border-[#30445F] text-white cursor-pointer"
         >
           {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
         </button>
@@ -731,9 +731,9 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       {/* ================= MINES UI ================= */}
       {game.engine === 'mines' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-5 flex flex-col gap-4 rounded-xl bg-slate-900/90 border border-slate-800 p-4">
+          <div className="lg:col-span-5 flex flex-col gap-4 rounded-xl bg-[#101F33]/92 border border-[#30445F] p-4">
             <div>
-              <label className="text-xs font-bold text-slate-300">Bet Amount (KSh)</label>
+              <label className="text-xs font-bold text-[#AAB6C8]">Bet Amount (KSh)</label>
               <div className="grid grid-cols-4 gap-1.5 mt-2">
                 {[20, 50, 100, 500].map((v) => (
                   <button
@@ -743,8 +743,8 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     onClick={() => setStake(v)}
                     className={`py-2 rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-50 ${
                       stake === v
-                        ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                        : 'bg-slate-950 border-slate-700 text-white'
+                        ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
+                        : 'bg-[#071426] border-[#30445F] text-white'
                     }`}
                   >
                     {v}
@@ -754,8 +754,8 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
             </div>
 
             <div>
-              <label className="text-xs font-bold text-slate-300">
-                Mines on Grid: <span className="text-rose-400 font-mono">{minesCount}</span>
+              <label className="text-xs font-bold text-[#AAB6C8]">
+                Mines on Grid: <span className="text-[#EF4444] font-mono">{minesCount}</span>
               </label>
               <div className="grid grid-cols-5 gap-1.5 mt-2">
                 {[1, 3, 5, 10, 15].map((m) => (
@@ -766,8 +766,8 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     onClick={() => setMinesCount(m)}
                     className={`py-2 rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-50 ${
                       minesCount === m
-                        ? 'bg-rose-500 border-rose-400 text-white'
-                        : 'bg-slate-950 border-slate-700 text-slate-300'
+                        ? 'bg-[#EF4444] border-[#EF4444] text-white'
+                        : 'bg-[#071426] border-[#30445F] text-[#AAB6C8]'
                     }`}
                   >
                     {m}
@@ -776,9 +776,9 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
               </div>
             </div>
 
-            <div className="rounded-lg bg-slate-950 border border-slate-800 p-3 flex items-center justify-between text-xs">
-              <span className="text-slate-400">Current Multiplier</span>
-              <span className="font-mono text-base font-black text-emerald-400">
+            <div className="rounded-lg bg-[#071426] border border-[#30445F] p-3 flex items-center justify-between text-xs">
+              <span className="text-[#AAB6C8]">Current Multiplier</span>
+              <span className="font-mono text-base font-black text-[#A3F500]">
                 {currentMinesMult.toFixed(2)}x
               </span>
             </div>
@@ -788,7 +788,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                 type="button"
                 disabled={revealedTiles.size === 0}
                 onClick={cashOutMines}
-                className="w-full py-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 text-sm font-black cursor-pointer"
+                className="w-full py-3 rounded-xl sb-btn-amber disabled:opacity-40 text-sm font-black cursor-pointer"
               >
                 {revealedTiles.size === 0
                   ? 'Pick a tile on the grid...'
@@ -799,7 +799,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                 type="button"
                 disabled={isPaused}
                 onClick={() => void startMinesRound()}
-                className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-sm font-black cursor-pointer"
+                className="w-full py-3 rounded-xl sb-btn-lime disabled:opacity-50 text-sm font-black cursor-pointer"
               >
                 Bet &amp; Start · KSh {stake}
               </button>
@@ -807,7 +807,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
           </div>
 
           <div className="lg:col-span-7 flex flex-col items-center gap-3">
-            <div className="w-full max-w-md rounded-xl border border-emerald-500/20 bg-[#080E1A]/85 overflow-hidden">
+            <div className="w-full max-w-md rounded-xl border border-[#30445F] bg-[#071426]/90 overflow-hidden">
               <InstantHero3D
                 mode="mines"
                 active={minesActive}
@@ -826,25 +826,25 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     type="button"
                     disabled={!minesActive || isRevealed}
                     onClick={() => clickMineTile(i)}
-                    className={`aspect-square rounded-xl border-2 flex items-center justify-center transition-all duration-150 cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_4px_10px_rgba(0,0,0,0.45)] ${
+                    className={`aspect-square rounded-xl border-2 flex items-center justify-center transition-all duration-150 cursor-pointer shadow-[inset_0_1px_0_rgba(255,255,255,0.1),0_4px_10px_rgba(0,0,0,0.45)] ${
                       isRevealed && isBomb
-                        ? 'bg-rose-600/35 border-rose-400 text-rose-300 scale-95 shadow-lg shadow-rose-500/30'
+                        ? 'bg-[#EF4444]/30 border-[#EF4444] text-[#EF4444] scale-95'
                         : isRevealed
-                        ? 'bg-emerald-500/25 border-emerald-400 text-emerald-300 shadow-lg shadow-emerald-500/30'
+                        ? 'bg-[#A3F500]/20 border-[#A3F500] text-[#A3F500]'
                         : showAll && isBomb
-                        ? 'bg-rose-950/60 border-rose-500/40 text-rose-400/75'
+                        ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]/75'
                         : showAll
-                        ? 'bg-slate-900/70 border-slate-800 text-emerald-400/35'
+                        ? 'bg-[#101F33]/75 border-[#30445F] text-[#A3F500]/40'
                         : minesActive
-                        ? 'bg-gradient-to-b from-slate-700 to-slate-800 hover:from-slate-600 hover:to-slate-700 border-slate-500/80 hover:border-emerald-400/70 hover:-translate-y-0.5'
-                        : 'bg-slate-900/90 border-slate-800 opacity-75'
+                        ? 'bg-gradient-to-b from-[#172A42] to-[#101F33] hover:from-[#1E3552] hover:to-[#14243A] border-[#30445F] hover:border-[#A3F500]/70 hover:-translate-y-0.5'
+                        : 'bg-[#101F33]/90 border-[#30445F] opacity-75'
                     }`}
                   >
                     {(isRevealed || showAll) &&
                       (isBomb ? (
-                        <Bomb className="w-6 h-6 drop-shadow-[0_0_8px_rgba(244,63,94,0.8)]" />
+                        <Bomb className="w-6 h-6 drop-shadow-[0_0_8px_rgba(239,68,68,0.8)]" />
                       ) : (
-                        <Gem className="w-6 h-6 drop-shadow-[0_0_10px_rgba(16,185,129,0.85)]" />
+                        <Gem className="w-6 h-6 drop-shadow-[0_0_10px_rgba(163,245,0,0.75)]" />
                       ))}
                   </button>
                 );
@@ -857,9 +857,9 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       {/* ================= PLINKO UI ================= */}
       {game.engine === 'plinko' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
-          <div className="lg:col-span-4 flex flex-col gap-4 rounded-xl bg-slate-900/90 border border-slate-800 p-4">
+          <div className="lg:col-span-4 flex flex-col gap-4 rounded-xl bg-[#101F33]/92 border border-[#30445F] p-4">
             <div>
-              <label className="text-xs font-bold text-slate-300">Bet Amount (KSh)</label>
+              <label className="text-xs font-bold text-[#AAB6C8]">Bet Amount (KSh)</label>
               <div className="grid grid-cols-4 gap-1.5 mt-2">
                 {[20, 50, 100, 500].map((v) => (
                   <button
@@ -869,8 +869,8 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     onClick={() => setStake(v)}
                     className={`py-2 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
                       stake === v
-                        ? 'bg-pink-500 border-pink-400 text-white'
-                        : 'bg-slate-950 border-slate-700 text-white'
+                        ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
+                        : 'bg-[#071426] border-[#30445F] text-white'
                     }`}
                   >
                     {v}
@@ -880,7 +880,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
             </div>
 
             <div>
-              <label className="text-xs font-bold text-slate-300">Volatility / Risk</label>
+              <label className="text-xs font-bold text-[#AAB6C8]">Volatility / Risk</label>
               <div className="grid grid-cols-3 gap-1.5 mt-2">
                 {(['low', 'medium', 'high'] as const).map((r) => (
                   <button
@@ -890,8 +890,8 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     onClick={() => setPlinkoRisk(r)}
                     className={`py-2 rounded-lg text-xs font-bold capitalize border cursor-pointer ${
                       plinkoRisk === r
-                        ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                        : 'bg-slate-950 border-slate-700 text-slate-300'
+                        ? 'bg-[#00B8FF] border-[#00B8FF] text-[#071426]'
+                        : 'bg-[#071426] border-[#30445F] text-[#AAB6C8]'
                     }`}
                   >
                     {r}
@@ -904,7 +904,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
               type="button"
               disabled={droppingBall.active || isPaused}
               onClick={() => void dropPlinkoBall()}
-              className="w-full py-3 rounded-xl bg-pink-500 hover:bg-pink-400 disabled:opacity-60 text-white text-sm font-black cursor-pointer"
+              className="w-full py-3 rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black cursor-pointer"
             >
               {droppingBall.active ? 'Ball Dropping...' : `Drop Ball · KSh ${stake}`}
             </button>
@@ -916,10 +916,10 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     key={i}
                     className={`px-2 py-0.5 rounded font-mono text-[11px] font-bold ${
                       m >= 5
-                        ? 'bg-amber-500 text-slate-950'
+                        ? 'bg-[#FFB020] text-[#071426]'
                         : m >= 1
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-slate-800 text-slate-400'
+                        ? 'bg-[#22C55E]/20 text-[#22C55E]'
+                        : 'bg-[#14243A] text-[#AAB6C8]'
                     }`}
                   >
                     {m}x
@@ -929,7 +929,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
             )}
           </div>
 
-          <div className="lg:col-span-8 flex flex-col items-center rounded-xl bg-slate-950/90 border border-pink-500/25 p-4 overflow-x-auto shadow-[inset_0_0_40px_rgba(236,72,153,0.12)]">
+          <div className="lg:col-span-8 flex flex-col items-center rounded-xl bg-[#071426]/92 border border-[#30445F] p-4 overflow-x-auto shadow-[inset_0_0_40px_rgba(0,184,255,0.08)]">
             <svg viewBox="0 0 360 250" className="w-full max-w-md">
               <defs>
                 <radialGradient id="plinkoPegGrad" cx="35%" cy="30%" r="70%">
@@ -1034,7 +1034,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       {game.engine === 'wheel' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
           <div className="lg:col-span-5 flex flex-col items-center">
-            <div className="relative w-full max-w-[300px] rounded-2xl border border-amber-500/25 bg-[#090D18]/85 overflow-hidden">
+            <div className="relative w-full max-w-[300px] rounded-2xl border border-[#30445F] bg-[#071426]/90 overflow-hidden">
               <InstantHero3D
                 mode="wheel"
                 active={wheelSpinning}
@@ -1043,7 +1043,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                 heightClass="h-64 sm:h-72"
               />
               {wheelResult !== null && !wheelSpinning && (
-                <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-[#090D16] border border-amber-400/70 font-mono text-sm font-black text-amber-300 shadow-lg animate-win-pop">
+                <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-[#071426] border border-[#FFB020] font-mono text-sm font-black text-[#FFB020] shadow-lg animate-win-pop">
                   HIT {wheelResult}×
                 </div>
               )}
@@ -1052,7 +1052,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
 
           <div className="lg:col-span-7 flex flex-col gap-4">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs text-slate-300 font-semibold">Chip (KSh):</span>
+              <span className="text-xs text-[#AAB6C8] font-semibold">Chip (KSh):</span>
               {[20, 50, 100, 500].map((c) => (
                 <button
                   key={c}
@@ -1061,8 +1061,8 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                   onClick={() => setWheelChip(c)}
                   className={`px-3 py-1.5 rounded-full font-mono text-xs font-black border cursor-pointer ${
                     wheelChip === c
-                      ? 'bg-amber-400 border-amber-200 text-slate-950'
-                      : 'bg-slate-900 border-slate-700 text-white'
+                      ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
+                      : 'bg-[#071426] border-[#30445F] text-white'
                   }`}
                 >
                   {c}
@@ -1077,10 +1077,10 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                   type="button"
                   disabled={wheelSpinning}
                   onClick={() => toggleWheelWedgeBet(w)}
-                  className="rounded-xl border border-slate-700 bg-slate-900 hover:border-amber-400 p-3 text-center cursor-pointer"
+                  className="rounded-xl border border-[#30445F] bg-[#101F33] hover:border-[#A3F500] p-3 text-center cursor-pointer"
                 >
-                  <div className="font-mono text-lg font-black text-amber-400">{w}x</div>
-                  <div className="text-[11px] font-mono text-emerald-400 mt-1">
+                  <div className="font-mono text-lg font-black text-[#FFB020]">{w}x</div>
+                  <div className="text-[11px] font-mono text-[#A3F500] mt-1">
                     {wheelBets[w] ? `KSh ${wheelBets[w]}` : 'Tap to bet'}
                   </div>
                 </button>
@@ -1092,7 +1092,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                 type="button"
                 disabled={wheelSpinning}
                 onClick={() => setWheelBets({})}
-                className="px-4 py-2.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#14243A] border border-[#30445F] text-xs font-bold text-[#AAB6C8] inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" /> Clear
               </button>
@@ -1100,7 +1100,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                 type="button"
                 disabled={wheelSpinning || isPaused}
                 onClick={() => void spinMegaWheel()}
-                className="flex-1 py-2.5 px-6 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 text-sm font-black cursor-pointer"
+                className="flex-1 py-2.5 px-6 rounded-xl sb-btn-amber disabled:opacity-60 text-sm font-black cursor-pointer"
               >
                 {wheelSpinning ? 'Spinning Wheel...' : `Spin Wheel · KSh ${totalWheelBet}`}
               </button>
@@ -1112,8 +1112,8 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       {/* ================= DICE & LIMBO UI ================= */}
       {game.engine === 'dice' && (
         <div className="flex flex-col gap-5">
-          <div className="rounded-xl bg-[#070B14]/90 border border-slate-800 p-4 sm:p-6 flex flex-col items-center gap-4">
-            <div className="w-full max-w-md rounded-xl overflow-hidden bg-[#0A1020]/80 border border-white/10">
+          <div className="rounded-xl bg-[#071426]/92 border border-[#30445F] p-4 sm:p-6 flex flex-col items-center gap-4">
+            <div className="w-full max-w-md rounded-xl overflow-hidden bg-[#101F33]/85 border border-[#30445F]">
               <InstantHero3D
                 mode={isLimbo ? 'limbo' : 'dice'}
                 active={diceRolling}
@@ -1121,7 +1121,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                 heightClass="h-44 sm:h-48"
               />
             </div>
-            <div className="font-mono text-5xl font-black text-white tabular-nums drop-shadow-[0_4px_18px_rgba(56,189,248,0.35)]">
+            <div className="font-mono text-5xl font-black text-white tabular-nums drop-shadow-[0_4px_18px_rgba(0,184,255,0.35)]">
               {diceRollValue !== null
                 ? isLimbo
                   ? `${diceRollValue.toFixed(2)}×`
@@ -1141,14 +1141,14 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     onClick={() => setLimboTarget(t)}
                     className={`py-2 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
                       limboTarget === t
-                        ? 'bg-purple-500 border-purple-400 text-white'
-                        : 'bg-slate-900 border-slate-700 text-slate-300'
+                        ? 'bg-[#00B8FF] border-[#00B8FF] text-[#071426]'
+                        : 'bg-[#101F33] border-[#30445F] text-[#AAB6C8]'
                     }`}
                   >
                     Target {t.toFixed(1)}x
                   </button>
                 ))}
-                <div className="col-span-2 sm:col-span-4 flex items-center justify-between text-xs text-slate-400 px-1">
+                <div className="col-span-2 sm:col-span-4 flex items-center justify-between text-xs text-[#AAB6C8] px-1">
                   <span>Custom Target Multiplier:</span>
                   <div className="flex items-center gap-2">
                     <input
@@ -1158,9 +1158,9 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                       step="0.1"
                       value={limboTarget}
                       onChange={(e) => setLimboTarget(Math.max(1.1, Number(e.target.value) || 1.1))}
-                      className="w-24 px-2 py-1 rounded bg-slate-900 border border-slate-700 font-mono text-white text-right"
+                      className="w-24 px-2 py-1 rounded bg-[#101F33] border border-[#30445F] font-mono text-white text-right"
                     />
-                    <span className="font-mono text-emerald-400">Win Chance: {limboChance}%</span>
+                    <span className="font-mono text-[#A3F500]">Win Chance: {limboChance}%</span>
                   </div>
                 </div>
               </div>
@@ -1172,18 +1172,18 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                   max={94}
                   value={diceTarget}
                   onChange={(e) => setDiceTarget(Number(e.target.value))}
-                  className="w-full accent-sky-400 cursor-pointer"
+                  className="w-full accent-[#A3F500] cursor-pointer"
                 />
                 <div className="flex items-center justify-between text-xs font-mono">
                   <button
                     type="button"
                     onClick={() => setDiceMode((m) => (m === 'over' ? 'under' : 'over'))}
-                    className="px-3 py-1 rounded bg-sky-500/20 border border-sky-400/50 text-sky-300 font-bold cursor-pointer"
+                    className="px-3 py-1 rounded bg-[#00B8FF]/20 border border-[#00B8FF]/50 text-[#00B8FF] font-bold cursor-pointer"
                   >
                     {diceMode === 'over' ? `Roll Over ${diceTarget}` : `Roll Under ${diceTarget}`}
                   </button>
-                  <span className="text-slate-300">Chance: {diceWinChance}%</span>
-                  <span className="text-emerald-400 font-bold">Multiplier: {diceMultiplier}x</span>
+                  <span className="text-[#AAB6C8]">Chance: {diceWinChance}%</span>
+                  <span className="text-[#A3F500] font-bold">Multiplier: {diceMultiplier}x</span>
                 </div>
               </div>
             )}
@@ -1191,7 +1191,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs text-slate-300 font-semibold mr-1">Bet (KES):</span>
+              <span className="text-xs text-[#AAB6C8] font-semibold mr-1">Bet (KES):</span>
               {[10, 50, 100, 500, 1000].map((v) => (
                 <button
                   key={v}
@@ -1199,8 +1199,8 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                   onClick={() => setStake(v)}
                   className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
                     stake === v
-                      ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                      : 'bg-slate-900 border-slate-700 text-white'
+                      ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
+                      : 'bg-[#071426] border-[#30445F] text-white'
                   }`}
                 >
                   {v}
@@ -1211,7 +1211,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
               type="button"
               disabled={diceRolling || isPaused}
               onClick={() => void playDiceOrLimbo()}
-              className="px-8 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
+              className="px-8 py-2.5 rounded-xl sb-btn-lime disabled:opacity-50 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current" />
               {isLimbo ? `Strike · KSh ${stake}` : `Roll Dice · KSh ${stake}`}
@@ -1224,10 +1224,10 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
         <div
           className={`px-3.5 py-2.5 rounded-lg text-xs font-bold flex flex-wrap items-center gap-2 ${
             statusMsg.type === 'err'
-              ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
+              ? 'bg-[#EF4444]/20 border border-[#EF4444]/40 text-white'
               : statusMsg.type === 'ok'
-              ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
-              : 'bg-slate-800 border border-slate-700 text-slate-200'
+              ? 'bg-[#22C55E]/20 border border-[#22C55E]/45 text-white'
+              : 'bg-[#14243A] border border-[#30445F] text-[#AAB6C8]'
           }`}
         >
           <span>{statusMsg.text}</span>
@@ -1235,7 +1235,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
             <button
               type="button"
               onClick={onOpenWallet}
-              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+              className="px-2.5 py-1 rounded bg-[#A3F500] hover:bg-[#B7FF2E] text-[#071426] text-[11px] font-extrabold cursor-pointer"
             >
               Deposit M-Pesa
             </button>

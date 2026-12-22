@@ -21,6 +21,9 @@ export type SportId =
   | 'rugby'
   | 'cricket'
   | 'hockey'
+  | 'handball'
+  | 'table_tennis'
+  | 'esoccer'
   | 'baseball'
   | 'american_football'
   | 'volleyball'
@@ -396,6 +399,7 @@ export interface ManualDepositRequest {
   countryCode: string;
   currency: string;
   amount: number;
+  bonusAwarded?: number;
   referenceCode: string;
   senderPhoneOrName: string;
   status: 'pending' | 'approved' | 'rejected';
@@ -403,6 +407,16 @@ export interface ManualDepositRequest {
   creditedToWallet?: boolean;
   createdAtIso: string;
   updatedAtIso: string;
+}
+
+export interface WelcomeBonusStatus {
+  eligible: boolean;
+  claimed: boolean;
+  amount: number;
+  casinoWagerProgress: number;
+  casinoWagerRequired: number;
+  remainingWager: number;
+  withdrawalUnlocked: boolean;
 }
 
 export interface WalletTransaction {

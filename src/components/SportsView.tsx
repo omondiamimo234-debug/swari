@@ -82,6 +82,7 @@ interface SportsViewProps {
   matches: MatchItem[];
   availableLeagues?: string[];
   liveCount?: number;
+  sportCounts?: Record<string, number>;
   liveOnly?: boolean;
   isLoadingFeed?: boolean;
   lastUpdated?: string | null;
@@ -324,6 +325,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
   matches,
   availableLeagues,
   liveCount = 0,
+  sportCounts,
   liveOnly = false,
   isLoadingFeed = false,
   lastUpdated,
@@ -805,92 +807,104 @@ export const SportsView: React.FC<SportsViewProps> = ({
           ? 'SwariBet Live Betting Games — Real-Time In-Play Sports Odds'
           : 'SwariBet — Sports Betting Games, Live Odds, Jackpots & Aviator'}
       </h1>
-      {/* Top Horizontal Sports & Games Filter Bar (Phone & Laptop) */}
-      {!liveOnly && (
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+      {/* Top Horizontal Sports & Games Filter Bar (Phone & Laptop — Live & Pre-Match) */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+        {!liveOnly && (
           <button
             type="button"
             onClick={() => onNavigate('live')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-rose-500/40 bg-rose-500/10 text-rose-500 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-[#EF4444]/40 bg-[#EF4444]/10 text-[#EF4444] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
           >
-            <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-[#EF4444] animate-pulse" />
             <span>Live</span>
-            <span className="px-1.5 py-0.5 rounded bg-rose-500 text-white font-mono text-[10px] leading-none tabular-nums">
+            <span className="px-1.5 py-0.5 rounded bg-[#EF4444] text-white font-mono text-[10px] leading-none tabular-nums">
               {liveCount || liveMatches.length}
             </span>
           </button>
+        )}
 
-          {SPORTS_CATEGORIES.map((cat) => {
-            const active = selectedSport === cat.id;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => onSelectSport(cat.id)}
-                className={`px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer min-h-[38px] ${
-                  active
-                    ? 'bg-amber-500 text-slate-950 font-bold'
-                    : 'bg-white dark:bg-[#151E2E] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-amber-500/50'
-                }`}
-              >
-                {cat.label}
-              </button>
-            );
-          })}
+        {SPORTS_CATEGORIES.map((cat) => {
+          const active = selectedSport === cat.id;
+          const cnt = sportCounts?.[cat.id] ?? 0;
+          return (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => onSelectSport(cat.id)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer min-h-[38px] ${
+                active
+                  ? 'bg-[#A3F500] text-[#071426] font-extrabold shadow-[0_2px_10px_rgba(163,245,0,0.28)]'
+                  : 'bg-white dark:bg-[#14243A] border border-slate-200 dark:border-[#30445F] text-slate-700 dark:text-slate-200 hover:border-[#A3F500]/60'
+              }`}
+            >
+              <span>{cat.label}</span>
+              {sportCounts && (liveOnly || cnt > 0) && (
+                <span
+                  className={`font-mono text-[10px] tabular-nums ${
+                    active ? 'text-[#071426]/80 font-extrabold' : 'text-[#A3F500] font-bold'
+                  }`}
+                >
+                  {cnt}
+                </span>
+              )}
+            </button>
+          );
+        })}
 
-          <button
-            type="button"
-            onClick={() => onNavigate('virtual')}
-            className="px-3.5 py-2 rounded-full bg-white dark:bg-[#151E2E] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-amber-500/50 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
-          >
-            Virtuals
-          </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('virtual')}
+          className="px-3.5 py-2 rounded-full bg-white dark:bg-[#14243A] border border-slate-200 dark:border-[#30445F] text-slate-700 dark:text-slate-200 hover:border-[#A3F500]/60 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+        >
+          Virtuals
+        </button>
 
+        {!liveOnly && (
           <button
             type="button"
             onClick={() => onNavigate('aviator')}
-            className="px-3.5 py-2 rounded-full bg-white dark:bg-[#151E2E] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-amber-500/50 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+            className="px-3.5 py-2 rounded-full bg-white dark:bg-[#14243A] border border-slate-200 dark:border-[#30445F] text-slate-700 dark:text-slate-200 hover:border-[#A3F500]/60 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
           >
             Aviator
           </button>
+        )}
 
-          {onToggleTheme && (
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={darkMode ? 'Light mode' : 'Dark mode'}
-              className="ml-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-white dark:bg-[#151E2E] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
-            >
-              {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5" />}
-              <span>{darkMode ? 'Light mode' : 'Dark mode'}</span>
-            </button>
-          )}
-        </div>
-      )}
+        {!liveOnly && onToggleTheme && (
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={darkMode ? 'Light mode' : 'Dark mode'}
+            className="ml-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-white dark:bg-[#14243A] border border-slate-200 dark:border-[#30445F] text-slate-700 dark:text-slate-200 hover:border-[#A3F500]/50 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[38px]"
+          >
+            {darkMode ? <Sun className="w-3.5 h-3.5 text-[#FFB020]" /> : <Moon className="w-3.5 h-3.5" />}
+            <span>{darkMode ? 'Light mode' : 'Dark mode'}</span>
+          </button>
+        )}
+      </div>
 
       {/* Live In-Play Animated Pitch Radar (exclusively on /live) */}
       {liveOnly && spotlightLive && (
         <section
           aria-label="Live Match Center"
-          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-[#0B111B] overflow-hidden"
+          className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-[#071426] overflow-hidden shadow-lg"
         >
           <div className="p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
             <div className="lg:col-span-5 flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-rose-400">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#EF4444]">
                   <Activity className="w-4 h-4" />
                   <span>Live Match Tracker · {spotlightLive.league}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => onOpenMatch(spotlightLive)}
-                  className="text-xs font-semibold text-emerald-400 hover:underline cursor-pointer whitespace-nowrap"
+                  className="text-xs font-semibold text-[#00B8FF] hover:underline cursor-pointer whitespace-nowrap"
                 >
                   Open Markets
                 </button>
               </div>
 
-              <div className="flex items-center justify-between gap-3 py-2 border-y border-slate-800">
+              <div className="flex items-center justify-between gap-3 py-2 border-y border-[#30445F]">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <TeamCrest
                     name={spotlightLive.homeTeam}
@@ -901,7 +915,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     {spotlightLive.homeTeam}
                   </span>
                 </div>
-                <div className="px-3 py-1 rounded-lg bg-slate-900 border border-slate-700 font-mono text-lg font-extrabold text-emerald-400 tabular-nums shrink-0">
+                <div className="px-3 py-1 rounded-lg bg-[#14243A] border border-[#30445F] font-mono text-lg font-extrabold text-[#A3F500] tabular-nums shrink-0">
                   {spotlightLive.homeScore ?? 0} - {spotlightLive.awayScore ?? 0}
                 </div>
                 <div className="flex items-center gap-2.5 min-w-0 justify-end">
@@ -916,8 +930,8 @@ export const SportsView: React.FC<SportsViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span className="font-mono text-rose-400 font-semibold">
+              <div className="flex items-center justify-between text-xs text-[#AAB6C8]">
+                <span className="font-mono text-[#EF4444] font-semibold">
                   Clock: {spotlightLive.liveMinute || "12'"}
                 </span>
                 <span className="truncate">{ballPos.zone}</span>
@@ -932,8 +946,8 @@ export const SportsView: React.FC<SportsViewProps> = ({
                       onClick={() => setFeaturedLiveId(lm.id)}
                       className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                         lm.id === spotlightLive.id
-                          ? 'bg-emerald-600 text-white font-semibold'
-                          : 'bg-slate-900 text-slate-300 border border-slate-800 hover:border-slate-700'
+                          ? 'bg-[#A3F500] text-[#071426] font-bold'
+                          : 'bg-[#14243A] text-slate-200 border border-[#30445F] hover:border-[#A3F500]/50'
                       }`}
                     >
                       {lm.homeTeam} vs {lm.awayTeam}
@@ -986,10 +1000,10 @@ export const SportsView: React.FC<SportsViewProps> = ({
       {!liveOnly && activeSlide && (
         <section
           aria-label="Most Played Games, Jackpots and Featured Promotions"
-          className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#0F1724] min-h-[220px] sm:min-h-[268px]"
+          className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-[#30445F] bg-[#101F33] min-h-[220px] sm:min-h-[268px] shadow-xl"
         >
           {activeSlide.kind === 'game' ? (
-            <div className="relative min-h-[220px] sm:min-h-[268px] flex items-end bg-slate-950">
+            <div className="relative min-h-[220px] sm:min-h-[268px] flex items-end bg-[#071426]">
               {!heroImgFailed[activeSlide.id] ? (
                 <img
                   key={activeSlide.slide.imageUrl}
@@ -1007,29 +1021,29 @@ export const SportsView: React.FC<SportsViewProps> = ({
               ) : (
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-br from-emerald-950 via-slate-900 to-slate-950"
+                  className="absolute inset-0 bg-gradient-to-br from-[#14243A] via-[#101F33] to-[#071426]"
                 />
               )}
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-r from-[#070B14]/92 via-[#070B14]/65 to-[#070B14]/15"
+                className="absolute inset-0 bg-gradient-to-r from-[#071426]/95 via-[#071426]/70 to-[#071426]/20"
               />
               <div
                 aria-hidden="true"
-                className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#070B14]/90 to-transparent"
+                className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#071426]/95 to-transparent"
               />
               <div className="relative z-10 w-full p-4 sm:p-6 flex flex-col justify-between gap-4">
                 <div className="max-w-xl">
-                  <div className="text-[11px] font-bold tracking-wide text-amber-300">
+                  <div className="text-[11px] font-bold tracking-wide text-[#FFB020]">
                     {activeSlide.slide.kicker}
                   </div>
                   <h2 className="text-xl sm:text-3xl font-extrabold text-white mt-1 leading-tight tracking-tight [text-wrap:balance]">
                     {activeSlide.slide.title}
                   </h2>
-                  <p className="text-xs sm:text-sm text-slate-200 mt-1.5 line-clamp-2 max-w-lg">
+                  <p className="text-xs sm:text-sm text-[#AAB6C8] mt-1.5 line-clamp-2 max-w-lg">
                     {activeSlide.slide.subtitle}
                   </p>
-                  <div className="mt-2 text-[11px] font-medium text-emerald-300/95">
+                  <div className="mt-2 text-[11px] font-medium text-[#A3F500]">
                     {activeSlide.slide.meta}
                   </div>
                 </div>
@@ -1043,7 +1057,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         aria-label={`Slide ${idx + 1}`}
                         onClick={() => setHeroIndex(idx)}
                         className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                          idx === heroIndex ? 'w-7 bg-amber-400' : 'w-2 bg-white/35 hover:bg-white/60'
+                          idx === heroIndex ? 'w-7 bg-[#A3F500]' : 'w-2 bg-white/35 hover:bg-white/60'
                         }`}
                       />
                     ))}
@@ -1060,12 +1074,12 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         )
                       }
                       aria-label={`Copy real link for ${activeSlide.slide.title}`}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-black/60 hover:bg-black/80 border border-white/15 text-white text-xs font-semibold cursor-pointer min-h-[38px] whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#14243A]/90 hover:bg-[#172A42] border border-[#30445F] text-white text-xs font-semibold cursor-pointer min-h-[38px] whitespace-nowrap shrink-0"
                     >
                       {copiedShareKey === `slide-${activeSlide.id}` ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <Check className="w-3.5 h-3.5 text-[#22C55E]" />
                       ) : (
-                        <Share2 className="w-3.5 h-3.5" />
+                        <Share2 className="w-3.5 h-3.5 text-[#00B8FF]" />
                       )}
                       <span>{copiedShareKey === `slide-${activeSlide.id}` ? 'Link Copied' : 'Share Link'}</span>
                     </button>
@@ -1075,7 +1089,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         e.preventDefault();
                         openFeaturedGameSlide(activeSlide.slide);
                       }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs sm:text-sm font-extrabold transition-colors cursor-pointer min-h-[38px] whitespace-nowrap shrink-0 shadow-lg"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg sb-btn-lime text-xs sm:text-sm min-h-[38px] whitespace-nowrap shrink-0"
                     >
                       <span>{activeSlide.slide.ctaLabel}</span>
                       <ChevronRight className="w-4 h-4" />
@@ -1098,11 +1112,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
 
               return (
                 <div
-                  className={`relative overflow-hidden p-4 sm:p-6 min-h-[220px] sm:min-h-[268px] flex flex-col justify-between ${
-                    isAmber
-                      ? 'bg-gradient-to-br from-[#5B270A] via-[#2B170B] to-[#111827]'
-                      : 'bg-gradient-to-br from-[#064E3B] via-[#0B2E26] to-[#111827]'
-                  }`}
+                  className="relative overflow-hidden p-4 sm:p-6 min-h-[220px] sm:min-h-[268px] flex flex-col justify-between bg-gradient-to-br from-[#14243A] via-[#101F33] to-[#071426]"
                 >
                   {jpBgUrl && (
                     <>
@@ -1129,50 +1139,50 @@ export const SportsView: React.FC<SportsViewProps> = ({
                       )}
                       <div
                         aria-hidden="true"
-                        className="absolute inset-0 bg-gradient-to-r from-[#070B14]/90 via-[#070B14]/65 to-[#070B14]/35"
+                        className="absolute inset-0 bg-gradient-to-r from-[#071426]/95 via-[#071426]/70 to-[#071426]/35"
                       />
                     </>
                   )}
 
                   <div className="relative z-10 flex items-start justify-between gap-4">
                     <div className="min-w-0">
-                      <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                      <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#FFB020]">
                         <Trophy className="w-3.5 h-3.5" />
                         <span>{pool.title}</span>
                       </div>
                       <div className="mt-1.5 flex items-baseline gap-1.5 text-white">
-                        <span className="text-xs font-bold text-slate-300">KES</span>
-                        <span className="text-2xl sm:text-4xl font-black font-mono tabular-nums tracking-tight">
+                        <span className="text-xs font-bold text-[#AAB6C8]">KES</span>
+                        <span className="text-2xl sm:text-4xl font-black font-mono tabular-nums tracking-tight text-[#A3F500]">
                           {pool.prizeAmount.toLocaleString('en-KE')}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-300 mt-1.5">
+                      <p className="text-xs text-[#AAB6C8] mt-1.5">
                         {pool.fixtures.length} games · KES {pool.stakePerTicket} · {pool.bonusesNote}
                       </p>
                     </div>
 
                     <div className="shrink-0 text-right">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-300 mb-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-[#AAB6C8] mb-1">
                         Closes in
                       </div>
                       <div className="flex items-center gap-1 font-mono tabular-nums">
                         {cd.hasDays && (
-                          <div className="px-2 py-1 rounded-lg bg-black/45 border border-white/10 text-center">
+                          <div className="px-2 py-1 rounded-lg bg-[#071426]/80 border border-[#30445F] text-center">
                             <div className="text-sm sm:text-base font-black text-white leading-none">{cd.days}</div>
-                            <div className="text-[9px] text-slate-400">D</div>
+                            <div className="text-[9px] text-[#AAB6C8]">D</div>
                           </div>
                         )}
-                        <div className="px-2 py-1 rounded-lg bg-black/45 border border-white/10 text-center">
+                        <div className="px-2 py-1 rounded-lg bg-[#071426]/80 border border-[#30445F] text-center">
                           <div className="text-sm sm:text-base font-black text-white leading-none">{cd.hours}</div>
-                          <div className="text-[9px] text-slate-400">H</div>
+                          <div className="text-[9px] text-[#AAB6C8]">H</div>
                         </div>
-                        <div className="px-2 py-1 rounded-lg bg-black/45 border border-white/10 text-center">
+                        <div className="px-2 py-1 rounded-lg bg-[#071426]/80 border border-[#30445F] text-center">
                           <div className="text-sm sm:text-base font-black text-white leading-none">{cd.mins}</div>
-                          <div className="text-[9px] text-slate-400">M</div>
+                          <div className="text-[9px] text-[#AAB6C8]">M</div>
                         </div>
-                        <div className="px-2 py-1 rounded-lg bg-black/45 border border-white/10 text-center">
+                        <div className="px-2 py-1 rounded-lg bg-[#071426]/80 border border-[#30445F] text-center">
                           <div className="text-sm sm:text-base font-black text-white leading-none">{cd.secs}</div>
-                          <div className="text-[9px] text-slate-400">S</div>
+                          <div className="text-[9px] text-[#AAB6C8]">S</div>
                         </div>
                       </div>
                     </div>
@@ -1187,7 +1197,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                           aria-label={`Slide ${idx + 1}`}
                           onClick={() => setHeroIndex(idx)}
                           className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                            idx === heroIndex ? 'w-6 bg-amber-400' : 'w-2 bg-white/30 hover:bg-white/50'
+                            idx === heroIndex ? 'w-6 bg-[#A3F500]' : 'w-2 bg-white/30 hover:bg-white/50'
                           }`}
                         />
                       ))}
@@ -1199,7 +1209,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         e.preventDefault();
                         onNavigate('jackpots');
                       }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition-colors cursor-pointer min-h-[38px] whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg sb-btn-lime text-xs min-h-[38px] whitespace-nowrap shrink-0"
                     >
                       <span>Play · KES {pool.stakePerTicket}</span>
                       <ChevronRight className="w-3.5 h-3.5" />
@@ -1209,7 +1219,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
               );
             })()
           ) : (
-            <div className="relative aspect-[16/6] min-h-[175px] max-h-[275px] flex items-end bg-[#070B12] rounded-2xl overflow-hidden border border-slate-800/80">
+            <div className="relative aspect-[16/6] min-h-[175px] max-h-[275px] flex items-end bg-[#071426] rounded-2xl overflow-hidden border border-[#30445F]">
               {!heroImgFailed[activeSlide.id] && activeSlide.slide.imageUrl ? (
                 isVideoMedia(activeSlide.slide.imageUrl, activeSlide.slide.mediaType) ? (
                   <video
@@ -1243,17 +1253,17 @@ export const SportsView: React.FC<SportsViewProps> = ({
               )}
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-r from-[#06090F]/82 via-[#06090F]/35 to-transparent"
+                className="absolute inset-0 bg-gradient-to-r from-[#071426]/90 via-[#071426]/45 to-transparent"
               />
               <div
                 aria-hidden="true"
-                className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#06090F]/80 to-transparent"
+                className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#071426]/90 to-transparent"
               />
 
               <div className="relative z-10 w-full p-4 sm:p-6 flex flex-col justify-between gap-3">
                 <div className="max-w-lg">
                   {activeSlide.slide.kicker && (
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300 drop-shadow">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#FFB020] drop-shadow">
                       {activeSlide.slide.kicker}
                     </div>
                   )}
@@ -1261,7 +1271,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     {activeSlide.slide.title}
                   </h2>
                   {activeSlide.slide.subtitle && (
-                    <p className="text-xs sm:text-sm text-slate-100/90 mt-1 line-clamp-2 drop-shadow-sm">
+                    <p className="text-xs sm:text-sm text-[#AAB6C8] mt-1 line-clamp-2 drop-shadow-sm">
                       {activeSlide.slide.subtitle}
                     </p>
                   )}
@@ -1276,7 +1286,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         aria-label={`Slide ${idx + 1}`}
                         onClick={() => setHeroIndex(idx)}
                         className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                          idx === heroIndex ? 'w-7 bg-amber-400' : 'w-2 bg-white/40 hover:bg-white/70'
+                          idx === heroIndex ? 'w-7 bg-[#A3F500]' : 'w-2 bg-white/40 hover:bg-white/70'
                         }`}
                       />
                     ))}
@@ -1292,19 +1302,19 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         )
                       }
                       aria-label="Share poster"
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-full bg-black/55 hover:bg-black/75 border border-white/15 text-white text-xs font-semibold cursor-pointer min-h-[38px]"
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-full bg-[#14243A]/90 hover:bg-[#172A42] border border-[#30445F] text-white text-xs font-semibold cursor-pointer min-h-[38px]"
                     >
                       {copiedShareKey === `slide-${activeSlide.slide.id}` ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <Check className="w-3.5 h-3.5 text-[#22C55E]" />
                       ) : (
-                        <Share2 className="w-3.5 h-3.5" />
+                        <Share2 className="w-3.5 h-3.5 text-[#00B8FF]" />
                       )}
                       <span>{copiedShareKey === `slide-${activeSlide.slide.id}` ? 'Copied' : 'Share'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => navigateTarget(activeSlide.slide.target)}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold cursor-pointer min-h-[38px] shadow-md"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full sb-btn-lime text-xs min-h-[38px]"
                     >
                       <span>{activeSlide.slide.ctaLabel || 'Play Now'}</span>
                       <ChevronRight className="w-3.5 h-3.5" />
@@ -1343,11 +1353,11 @@ export const SportsView: React.FC<SportsViewProps> = ({
         <section aria-label="Top picks" className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between px-0.5">
             <div className="flex items-center gap-2">
-              <Flame className="w-4 h-4 text-amber-500" />
+              <Flame className="w-4 h-4 text-[#FFB020]" />
               <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
                 Top picks
               </h2>
-              <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-[#14243A] border border-transparent dark:border-[#30445F] text-[11px] font-semibold text-slate-600 dark:text-[#AAB6C8]">
                 Coming up
               </span>
             </div>
@@ -1357,7 +1367,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                 onClearFilters();
                 document.getElementById('match-odds-board')?.scrollIntoView({ behavior: 'smooth' });
               }}
-              className="text-xs font-bold text-amber-500 hover:underline cursor-pointer"
+              className="text-xs font-bold text-[#00B8FF] hover:underline cursor-pointer"
             >
               All matches
             </button>
@@ -1373,13 +1383,13 @@ export const SportsView: React.FC<SportsViewProps> = ({
               return (
                 <div
                   key={`pick-${m.id}`}
-                  className="snap-start w-[275px] sm:w-[300px] shrink-0 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3.5 flex flex-col justify-between gap-3"
+                  className="snap-start w-[275px] sm:w-[300px] shrink-0 rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-3.5 flex flex-col justify-between gap-3 shadow-sm"
                 >
                   <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 truncate">
+                    <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wide text-slate-600 dark:text-[#AAB6C8] truncate">
                       <span
                         className={`w-2 h-2 rounded-full shrink-0 ${
-                          m.isLive ? 'bg-rose-500 animate-pulse' : 'bg-violet-400'
+                          m.isLive ? 'bg-[#EF4444] animate-pulse' : 'bg-[#00B8FF]'
                         }`}
                       />
                       <span className="truncate">{m.league}</span>
@@ -1387,7 +1397,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenMatch(m)}
-                      className="font-mono font-semibold text-slate-500 dark:text-slate-400 hover:text-amber-500 inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
+                      className="font-mono font-semibold text-slate-500 dark:text-[#FFB020] hover:underline inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
                     >
                       <span>+{extra}</span>
                       <ChevronRight className="w-3 h-3" />
@@ -1408,12 +1418,12 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     <div className="flex flex-col items-center justify-center">
                       <span
                         className={`font-mono text-sm sm:text-base font-extrabold tabular-nums ${
-                          m.isLive ? 'text-rose-500' : 'text-slate-900 dark:text-white'
+                          m.isLive ? 'text-[#EF4444]' : 'text-slate-900 dark:text-white'
                         }`}
                       >
                         {clock.top}
                       </span>
-                      <span className="font-mono text-[10px] font-semibold text-slate-400 uppercase mt-0.5">
+                      <span className="font-mono text-[10px] font-semibold text-[#AAB6C8] uppercase mt-0.5">
                         {clock.bottom}
                       </span>
                     </div>
@@ -1440,13 +1450,13 @@ export const SportsView: React.FC<SportsViewProps> = ({
                           onClick={() => !lock.locked && onToggleSelection(m, opt)}
                           className={`min-h-[38px] px-2 rounded-lg border flex items-center justify-between text-xs transition-colors ${
                             lock.locked
-                              ? 'bg-slate-100 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800 text-slate-400 cursor-not-allowed'
+                              ? 'bg-slate-100 dark:bg-[#071426]/60 border-slate-200 dark:border-[#30445F] text-slate-400 cursor-not-allowed'
                               : active
-                              ? 'bg-emerald-600 border-emerald-500 text-white font-bold cursor-pointer'
-                              : 'bg-slate-50 dark:bg-[#192233] border-slate-200 dark:border-slate-700/70 text-slate-800 dark:text-slate-100 hover:border-amber-500/60 cursor-pointer'
+                              ? 'bg-[#A3F500] border-[#A3F500] text-[#071426] font-extrabold shadow-[0_2px_10px_rgba(163,245,0,0.28)] cursor-pointer'
+                              : 'bg-slate-50 dark:bg-[#172A42] border-slate-200 dark:border-[#30445F] text-slate-800 dark:text-white hover:border-[#A3F500]/70 cursor-pointer'
                           }`}
                         >
-                          <span className={active ? 'text-emerald-100' : 'text-slate-400'}>
+                          <span className={active ? 'text-[#071426]/80 font-bold' : 'text-[#AAB6C8]'}>
                             {opt.shortLabel}
                           </span>
                           <span className="font-mono font-bold tabular-nums">
@@ -1467,21 +1477,21 @@ export const SportsView: React.FC<SportsViewProps> = ({
       {!liveOnly && (
         <section
           aria-label="Instant Crash and Casino Games"
-          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3.5 sm:p-4 flex flex-col gap-3"
+          className="rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-3.5 sm:p-4 flex flex-col gap-3"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 flex-wrap">
               <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
                 Games
               </h2>
-              <div className="inline-flex items-center rounded-full p-0.5 bg-slate-100 dark:bg-[#0D131F] border border-slate-200 dark:border-slate-800">
+              <div className="inline-flex items-center rounded-full p-0.5 bg-slate-100 dark:bg-[#071426] border border-slate-200 dark:border-[#30445F]">
                 <button
                   type="button"
                   onClick={() => setGamesTab('crash')}
                   className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer ${
                     gamesTab === 'crash'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-600 dark:text-slate-300'
+                      ? 'bg-[#A3F500] text-[#071426]'
+                      : 'text-slate-600 dark:text-[#AAB6C8]'
                   }`}
                 >
                   <Flame className="w-3 h-3" />
@@ -1492,8 +1502,8 @@ export const SportsView: React.FC<SportsViewProps> = ({
                   onClick={() => setGamesTab('casino')}
                   className={`px-3 py-1 rounded-full text-xs font-bold transition-colors cursor-pointer ${
                     gamesTab === 'casino'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-600 dark:text-slate-300'
+                      ? 'bg-[#A3F500] text-[#071426]'
+                      : 'text-slate-600 dark:text-[#AAB6C8]'
                   }`}
                 >
                   Casino
@@ -1504,7 +1514,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('casino')}
-              className="text-xs font-bold text-amber-500 hover:underline cursor-pointer shrink-0"
+              className="text-xs font-bold text-[#00B8FF] hover:underline cursor-pointer shrink-0"
             >
               View all
             </button>
@@ -1522,15 +1532,15 @@ export const SportsView: React.FC<SportsViewProps> = ({
                 }
                 className="w-[100px] sm:w-[116px] shrink-0 flex flex-col gap-1.5 text-left group cursor-pointer"
               >
-                <div className="relative w-full aspect-square rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 group-hover:border-amber-400 transition-colors">
+                <div className="relative w-full aspect-square rounded-xl overflow-hidden border border-slate-200 dark:border-[#30445F] group-hover:border-[#A3F500] transition-colors">
                   <CasinoGameArtwork game={g} customImageUrl={casinoGameImages?.[g.id]} />
                   {g.featured && (
-                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[9px] font-black uppercase">
+                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#FFB020] text-[#071426] text-[9px] font-black uppercase">
                       NEW
                     </span>
                   )}
                 </div>
-                <span className="text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 truncate w-full group-hover:text-amber-500">
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 truncate w-full group-hover:text-[#A3F500]">
                   {g.title}
                 </span>
               </button>
@@ -1558,7 +1568,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                 navigateTarget(activeAdvert.target);
               }
             }}
-            className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-950 h-[135px] sm:h-[175px] text-left flex items-end p-3.5 sm:p-4 group cursor-pointer"
+            className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-[#30445F] bg-[#071426] h-[135px] sm:h-[175px] text-left flex items-end p-3.5 sm:p-4 group cursor-pointer"
           >
             {isVideoMedia(activeAdvert.imageUrl, activeAdvert.mediaType) ? (
               <video
@@ -1579,11 +1589,11 @@ export const SportsView: React.FC<SportsViewProps> = ({
             )}
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-r from-[#070B12]/90 via-[#070B12]/45 to-transparent"
+              className="absolute inset-0 bg-gradient-to-r from-[#071426]/90 via-[#071426]/50 to-transparent"
             />
             <div
               aria-hidden="true"
-              className="absolute inset-0 bg-gradient-to-t from-[#070B12]/80 via-transparent to-transparent"
+              className="absolute inset-0 bg-gradient-to-t from-[#071426]/85 via-transparent to-transparent"
             />
 
             <button
@@ -1597,12 +1607,12 @@ export const SportsView: React.FC<SportsViewProps> = ({
                   `adv-${activeAdvert.id}`
                 );
               }}
-              className="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 text-[11px] font-semibold text-white cursor-pointer backdrop-blur-sm"
+              className="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#14243A]/85 hover:bg-[#172A42] border border-[#30445F] text-[11px] font-semibold text-white cursor-pointer backdrop-blur-sm"
             >
               {copiedShareKey === `adv-${activeAdvert.id}` ? (
-                <Check className="w-3 h-3 text-emerald-400" />
+                <Check className="w-3 h-3 text-[#22C55E]" />
               ) : (
-                <Share2 className="w-3 h-3" />
+                <Share2 className="w-3 h-3 text-[#00B8FF]" />
               )}
               <span>{copiedShareKey === `adv-${activeAdvert.id}` ? 'Copied' : 'Share'}</span>
             </button>
@@ -1616,7 +1626,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     e.stopPropagation();
                     setAdvertSlideIdx((prev) => (prev - 1 + activeAdverts.length) % activeAdverts.length);
                   }}
-                  className="hidden sm:flex absolute left-2 top-1/2 -translate-y-1/2 z-20 w-7 h-7 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 text-white items-center justify-center cursor-pointer"
+                  className="hidden sm:flex absolute left-2 top-1/2 -translate-y-1/2 z-20 w-7 h-7 rounded-full bg-[#14243A]/85 hover:bg-[#172A42] border border-[#30445F] text-white items-center justify-center cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -1627,7 +1637,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     e.stopPropagation();
                     setAdvertSlideIdx((prev) => (prev + 1) % activeAdverts.length);
                   }}
-                  className="hidden sm:flex absolute right-2 top-1/2 -translate-y-1/2 z-20 w-7 h-7 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 text-white items-center justify-center cursor-pointer"
+                  className="hidden sm:flex absolute right-2 top-1/2 -translate-y-1/2 z-20 w-7 h-7 rounded-full bg-[#14243A]/85 hover:bg-[#172A42] border border-[#30445F] text-white items-center justify-center cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -1636,17 +1646,17 @@ export const SportsView: React.FC<SportsViewProps> = ({
 
             <div className="relative z-10 flex items-end justify-between gap-3 w-full">
               <div className="min-w-0 max-w-[75%]">
-                <span className="inline-block px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black uppercase">
+                <span className="inline-block px-2 py-0.5 rounded bg-[#FFB020] text-[#071426] text-[10px] font-black uppercase">
                   {activeAdvert.badge || 'Promo'}
                 </span>
                 <h3 className="text-sm sm:text-base font-extrabold text-white mt-1 truncate drop-shadow">
                   {activeAdvert.title}
                 </h3>
                 {activeAdvert.subtitle && (
-                  <p className="text-xs text-slate-200/90 truncate">{activeAdvert.subtitle}</p>
+                  <p className="text-xs text-[#AAB6C8] truncate">{activeAdvert.subtitle}</p>
                 )}
               </div>
-              <span className="px-3 py-1.5 rounded-full bg-white text-slate-950 text-xs font-extrabold shrink-0">
+              <span className="px-3 py-1.5 rounded-full bg-[#A3F500] text-[#071426] text-xs font-extrabold shrink-0 shadow">
                 {activeAdvert.ctaLabel || 'Open'}
               </span>
             </div>
@@ -1664,7 +1674,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     }}
                     className={`h-1.5 rounded-full transition-all cursor-pointer ${
                       idx === advertSlideIdx
-                        ? 'w-5 bg-amber-400'
+                        ? 'w-5 bg-[#A3F500]'
                         : 'w-1.5 bg-white/45 hover:bg-white/75'
                     }`}
                   />
@@ -1683,9 +1693,9 @@ export const SportsView: React.FC<SportsViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="flex items-center justify-between sm:justify-start gap-3">
             <div>
-              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-emerald-500">
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#A3F500]">
                 <span>{liveOnly ? 'In-Play Center' : 'Highlights'}</span>
-                <span className="text-slate-400 dark:text-slate-500 font-mono normal-case inline-flex items-center gap-1">
+                <span className="text-[#AAB6C8] font-mono normal-case inline-flex items-center gap-1">
                   <Clock className="w-3 h-3" />
                   {eatNowClock}
                 </span>
@@ -1699,14 +1709,14 @@ export const SportsView: React.FC<SportsViewProps> = ({
           <div className="flex items-center gap-2">
             {onSearchChange && (
               <div className="relative flex-1 sm:w-64">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-[#AAB6C8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => onSearchChange(e.target.value)}
                   placeholder="Search team or league"
                   aria-label="Search teams"
-                  className="w-full pl-9 pr-3 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151E2E] text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="w-full pl-9 pr-3 min-h-[40px] rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] text-xs text-slate-900 dark:text-white placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#A3F500]"
                 />
               </div>
             )}
@@ -1717,7 +1727,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                 onClick={onRefreshFeed}
                 disabled={isLoadingFeed}
                 aria-label="Sync odds"
-                className="inline-flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151E2E] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500/60 cursor-pointer disabled:opacity-60 shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#14243A] text-xs font-semibold text-slate-700 dark:text-white hover:border-[#00B8FF]/60 hover:text-[#00B8FF] cursor-pointer disabled:opacity-60 shrink-0"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoadingFeed ? 'animate-spin' : ''}`} />
                 <span className="hidden sm:inline">Sync</span>
@@ -1733,8 +1743,8 @@ export const SportsView: React.FC<SportsViewProps> = ({
             onClick={() => onSelectLeague?.(null)}
             className={`px-3 py-2 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[36px] ${
               !selectedLeague
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-white dark:bg-[#151E2E] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500/50'
+                ? 'bg-[#A3F500] text-[#071426] font-extrabold shadow-[0_2px_10px_rgba(163,245,0,0.25)]'
+                : 'bg-white dark:bg-[#14243A] border border-slate-200 dark:border-[#30445F] text-slate-700 dark:text-slate-200 hover:border-[#A3F500]/50'
             }`}
           >
             All Leagues
@@ -1753,8 +1763,8 @@ export const SportsView: React.FC<SportsViewProps> = ({
                 onClick={() => onSelectLeague?.(active ? null : lg)}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors min-h-[36px] ${
                   active
-                    ? 'bg-emerald-600 text-white font-bold'
-                    : 'bg-white dark:bg-[#151E2E] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500/50'
+                    ? 'bg-[#A3F500] text-[#071426] font-extrabold shadow-[0_2px_10px_rgba(163,245,0,0.25)]'
+                    : 'bg-white dark:bg-[#14243A] border border-slate-200 dark:border-[#30445F] text-slate-700 dark:text-slate-200 hover:border-[#A3F500]/50'
                 }`}
               >
                 {logo && (
@@ -1774,9 +1784,9 @@ export const SportsView: React.FC<SportsViewProps> = ({
           })}
         </div>
 
-        {/* Betika-style Primary Tabs (Highlights | Upcoming | Results | Tables & Scorers) */}
+        {/* SwariBet Primary Tabs (Highlights | Upcoming | Results | Tables & Scorers) */}
         {!liveOnly && (
-          <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-[#30445F]">
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
               <button
                 type="button"
@@ -1786,13 +1796,13 @@ export const SportsView: React.FC<SportsViewProps> = ({
                 }}
                 className={`relative px-3.5 py-2.5 text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors ${
                   effectiveBoardTab === 'highlights'
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'text-emerald-700 dark:text-[#A3F500]'
+                    : 'text-slate-500 dark:text-[#AAB6C8] hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 Highlights
                 {effectiveBoardTab === 'highlights' && (
-                  <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 bg-emerald-500 rounded-full" />
+                  <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 bg-[#A3F500] rounded-full" />
                 )}
               </button>
               <button
@@ -1803,13 +1813,13 @@ export const SportsView: React.FC<SportsViewProps> = ({
                 }}
                 className={`relative px-3.5 py-2.5 text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors ${
                   effectiveBoardTab === 'upcoming'
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'text-emerald-700 dark:text-[#A3F500]'
+                    : 'text-slate-500 dark:text-[#AAB6C8] hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 Upcoming
                 {effectiveBoardTab === 'upcoming' && (
-                  <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 bg-emerald-500 rounded-full" />
+                  <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 bg-[#A3F500] rounded-full" />
                 )}
               </button>
               {showFootballHubTabs && (
@@ -1819,13 +1829,13 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     onClick={() => setBoardTab('results')}
                     className={`relative px-3.5 py-2.5 text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors ${
                       effectiveBoardTab === 'results'
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        ? 'text-emerald-700 dark:text-[#A3F500]'
+                        : 'text-slate-500 dark:text-[#AAB6C8] hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     Results
                     {effectiveBoardTab === 'results' && (
-                      <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 bg-emerald-500 rounded-full" />
+                      <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 bg-[#A3F500] rounded-full" />
                     )}
                   </button>
                   <button
@@ -1833,21 +1843,21 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     onClick={() => setBoardTab('standings')}
                     className={`relative px-3.5 py-2.5 text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer transition-colors ${
                       effectiveBoardTab === 'standings'
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        ? 'text-emerald-700 dark:text-[#A3F500]'
+                        : 'text-slate-500 dark:text-[#AAB6C8] hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     Tables &amp; Scorers
                     {effectiveBoardTab === 'standings' && (
-                      <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 bg-emerald-500 rounded-full" />
+                      <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 bg-[#A3F500] rounded-full" />
                     )}
                   </button>
                 </>
               )}
             </div>
 
-            <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-400 shrink-0 pb-1">
-              <span className="font-mono tabular-nums font-semibold text-slate-500 dark:text-slate-300">
+            <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-[#AAB6C8] shrink-0 pb-1">
+              <span className="font-mono tabular-nums font-semibold text-slate-600 dark:text-white">
                 {filteredBoardMatches.length} games
               </span>
               {lastUpdated && <span className="font-mono">· {lastUpdated}</span>}
@@ -1855,56 +1865,56 @@ export const SportsView: React.FC<SportsViewProps> = ({
           </div>
         )}
 
-        {/* Betika-Style Compact Filter Strip: Day | Sort (Top leagues / Start time) | Market (1x2, DC, O/U 2.5...) */}
+        {/* Compact Filter Strip: Day | Sort (Top leagues / Start time) | Market (1x2, DC, O/U 2.5...) */}
         {(effectiveBoardTab === 'highlights' || effectiveBoardTab === 'upcoming') && (
           <div className="flex flex-col gap-2">
             <div className="grid grid-cols-3 gap-2">
               {!liveOnly ? (
-                <label className="relative flex items-center rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#151E2E] px-2.5 min-h-[38px] text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  <CalendarDays className="w-3.5 h-3.5 text-emerald-500 shrink-0 mr-1.5" />
+                <label className="relative flex items-center rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#14243A] px-2.5 min-h-[38px] text-xs font-semibold text-slate-700 dark:text-white">
+                  <CalendarDays className="w-3.5 h-3.5 text-[#A3F500] shrink-0 mr-1.5" />
                   <select
                     aria-label="Filter by day"
                     value={selectedDateKey}
                     onChange={(e) => setSelectedDateKey(e.target.value)}
-                    className="w-full bg-transparent text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer truncate"
+                    className="w-full bg-transparent text-xs font-semibold text-slate-800 dark:text-white focus:outline-none cursor-pointer truncate"
                   >
-                    <option value="all" className="bg-white dark:bg-slate-900">All Days</option>
+                    <option value="all" className="bg-white dark:bg-[#101F33]">All Days</option>
                     {dayTabs.map((d) => (
-                      <option key={d.id} value={d.id} className="bg-white dark:bg-slate-900">
+                      <option key={d.id} value={d.id} className="bg-white dark:bg-[#101F33]">
                         {d.label} ({d.sub})
                       </option>
                     ))}
                   </select>
                 </label>
               ) : (
-                <div className="flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 min-h-[38px] text-xs font-bold text-rose-500">
-                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                <div className="flex items-center gap-1.5 rounded-lg border border-[#EF4444]/30 bg-[#EF4444]/10 px-2.5 min-h-[38px] text-xs font-bold text-[#EF4444]">
+                  <span className="w-2 h-2 rounded-full bg-[#EF4444] animate-pulse" />
                   <span>Live Now</span>
                 </div>
               )}
 
-              <label className="relative flex items-center rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#151E2E] px-2.5 min-h-[38px] text-xs font-semibold text-slate-700 dark:text-slate-200">
-                <ArrowUpDown className="w-3.5 h-3.5 text-emerald-500 shrink-0 mr-1.5" />
+              <label className="relative flex items-center rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#14243A] px-2.5 min-h-[38px] text-xs font-semibold text-slate-700 dark:text-white">
+                <ArrowUpDown className="w-3.5 h-3.5 text-[#A3F500] shrink-0 mr-1.5" />
                 <select
                   aria-label="Sort matches"
                   value={sortMode}
                   onChange={(e) => setSortMode(e.target.value as 'top_leagues' | 'start_time')}
-                  className="w-full bg-transparent text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer truncate"
+                  className="w-full bg-transparent text-xs font-semibold text-slate-800 dark:text-white focus:outline-none cursor-pointer truncate"
                 >
-                  <option value="top_leagues" className="bg-white dark:bg-slate-900">Top leagues</option>
-                  <option value="start_time" className="bg-white dark:bg-slate-900">Start time</option>
+                  <option value="top_leagues" className="bg-white dark:bg-[#101F33]">Top leagues</option>
+                  <option value="start_time" className="bg-white dark:bg-[#101F33]">Start time</option>
                 </select>
               </label>
 
-              <label className="relative flex items-center rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#151E2E] px-2.5 min-h-[38px] text-xs font-semibold text-slate-700 dark:text-slate-200">
+              <label className="relative flex items-center rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#14243A] px-2.5 min-h-[38px] text-xs font-semibold text-slate-700 dark:text-white">
                 <select
                   aria-label="Select betting market"
                   value={marketGroup}
                   onChange={(e) => setMarketGroup(e.target.value as MarketGroup)}
-                  className="w-full bg-transparent text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer truncate"
+                  className="w-full bg-transparent text-xs font-semibold text-slate-800 dark:text-white focus:outline-none cursor-pointer truncate"
                 >
                   {MARKET_TABS.map((m) => (
-                    <option key={m.id} value={m.id} className="bg-white dark:bg-slate-900">
+                    <option key={m.id} value={m.id} className="bg-white dark:bg-[#101F33]">
                       {m.shortLabel} · {m.label}
                     </option>
                   ))}
@@ -1920,8 +1930,8 @@ export const SportsView: React.FC<SportsViewProps> = ({
                   onClick={() => setSelectedDateKey(todayEatKey)}
                   className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer min-h-[32px] ${
                     selectedDateKey === todayEatKey
-                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151E2E] text-slate-600 dark:text-slate-300'
+                      ? 'border-[#A3F500] bg-[#A3F500]/15 text-[#A3F500]'
+                      : 'border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#14243A] text-slate-600 dark:text-[#AAB6C8]'
                   }`}
                 >
                   Today · {dayTabs[0]?.sub}
@@ -1931,8 +1941,8 @@ export const SportsView: React.FC<SportsViewProps> = ({
                   onClick={() => setSelectedDateKey(dayTabs[1]?.id || 'all')}
                   className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer min-h-[32px] ${
                     selectedDateKey === dayTabs[1]?.id
-                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151E2E] text-slate-600 dark:text-slate-300'
+                      ? 'border-[#A3F500] bg-[#A3F500]/15 text-[#A3F500]'
+                      : 'border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#14243A] text-slate-600 dark:text-[#AAB6C8]'
                   }`}
                 >
                   Tomorrow · {dayTabs[1]?.sub}
@@ -1942,13 +1952,13 @@ export const SportsView: React.FC<SportsViewProps> = ({
                   onClick={() => setSelectedDateKey('all')}
                   className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer min-h-[32px] ${
                     selectedDateKey === 'all'
-                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151E2E] text-slate-600 dark:text-slate-300'
+                      ? 'border-[#A3F500] bg-[#A3F500]/15 text-[#A3F500]'
+                      : 'border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#14243A] text-slate-600 dark:text-[#AAB6C8]'
                   }`}
                 >
                   All Upcoming
                 </button>
-                <span className="h-4 w-px bg-slate-200 dark:bg-slate-800 mx-0.5 shrink-0" />
+                <span className="h-4 w-px bg-slate-200 dark:bg-[#30445F] mx-0.5 shrink-0" />
                 {MARKET_TABS.map((m) => {
                   const active = marketGroup === m.id;
                   return (
@@ -1958,8 +1968,8 @@ export const SportsView: React.FC<SportsViewProps> = ({
                       onClick={() => setMarketGroup(m.id)}
                       className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer min-h-[32px] transition-colors ${
                         active
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'bg-slate-100 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                          ? 'bg-[#A3F500] text-[#071426] font-extrabold'
+                          : 'bg-slate-100 dark:bg-[#14243A] text-slate-600 dark:text-[#AAB6C8] hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
                       {m.shortLabel}
@@ -1974,26 +1984,26 @@ export const SportsView: React.FC<SportsViewProps> = ({
 
       {/* Football Finished Results View */}
       {effectiveBoardTab === 'results' ? (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+        <div className="rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-[#30445F] flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-[#AAB6C8]">
             <span className="font-bold text-slate-900 dark:text-white">Recent Football Results</span>
             <span className="tabular-nums font-mono">{filteredRecentResults.length} finished</span>
           </div>
           {filteredRecentResults.length === 0 ? (
-            <div className="py-12 px-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            <div className="py-12 px-6 text-center text-xs text-slate-500 dark:text-[#AAB6C8]">
               No finished results matching this filter yet.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="divide-y divide-slate-100 dark:divide-[#30445F]/70">
               {filteredRecentResults.map((res) => (
                 <button
                   key={res.id}
                   type="button"
                   onClick={() => onOpenMatch(buildFinishedMatchItem(res))}
-                  className="w-full text-left px-3.5 sm:px-4 py-3 hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition-colors cursor-pointer flex items-center justify-between gap-3"
+                  className="w-full text-left px-3.5 sm:px-4 py-3 hover:bg-slate-50/80 dark:hover:bg-[#172A42]/60 transition-colors cursor-pointer flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0 flex-1 flex flex-col gap-1.5">
-                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-[#AAB6C8] truncate">
                       {res.leagueLogo && (
                         <img
                           src={res.leagueLogo}
@@ -2015,7 +2025,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <TeamCrest name={res.homeTeam} logo={res.homeLogo} size="sm" />
-                          <span className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          <span className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
                             {res.homeTeam}
                           </span>
                         </div>
@@ -2026,7 +2036,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <TeamCrest name={res.awayTeam} logo={res.awayLogo} size="sm" />
-                          <span className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          <span className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white truncate">
                             {res.awayTeam}
                           </span>
                         </div>
@@ -2036,11 +2046,11 @@ export const SportsView: React.FC<SportsViewProps> = ({
                       </div>
                     </div>
                   </div>
-                  <div className="shrink-0 flex flex-col items-end gap-1 pl-2 border-l border-slate-100 dark:border-slate-800">
-                    <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                  <div className="shrink-0 flex flex-col items-end gap-1 pl-2 border-l border-slate-100 dark:border-[#30445F]">
+                    <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-[#AAB6C8]">
                       {res.statusText}
                     </span>
-                    <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-amber-500">
+                    <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#00B8FF]">
                       <span>Match Center</span>
                       <ChevronRight className="w-3 h-3" />
                     </span>
@@ -2052,13 +2062,13 @@ export const SportsView: React.FC<SportsViewProps> = ({
         </div>
       ) : effectiveBoardTab === 'standings' ? (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          <div className="xl:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] overflow-hidden flex flex-col">
-            <div className="p-3 sm:p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3">
+          <div className="xl:col-span-8 rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] overflow-hidden flex flex-col">
+            <div className="p-3 sm:p-4 border-b border-slate-200 dark:border-[#30445F] flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   {standingsData?.competitionName || 'League Standings'}
                 </h3>
-                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                <span className="text-[11px] font-mono text-slate-500 dark:text-[#A3F500]">
                   Live Table
                 </span>
               </div>
@@ -2072,8 +2082,8 @@ export const SportsView: React.FC<SportsViewProps> = ({
                       onClick={() => setSelectedStandingsPath(comp.path)}
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer min-h-[36px] border transition-colors ${
                         active
-                          ? 'bg-amber-500 border-amber-500 text-slate-950 font-bold'
-                          : 'bg-slate-50 dark:bg-[#0D1420] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-amber-500/50'
+                          ? 'bg-[#A3F500] border-[#A3F500] text-[#071426] font-extrabold'
+                          : 'bg-slate-50 dark:bg-[#14243A] border-slate-200 dark:border-[#30445F] text-slate-700 dark:text-slate-200 hover:border-[#A3F500]/50'
                       }`}
                     >
                       {comp.logo && (
@@ -2095,18 +2105,18 @@ export const SportsView: React.FC<SportsViewProps> = ({
             </div>
 
             {standingsLoading ? (
-              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-[#AAB6C8]">
                 Loading competition standings...
               </div>
             ) : standingsError || !standingsData || standingsData.standings.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-[#AAB6C8]">
                 {standingsError || 'Standings table unavailable for knockout stages.'}
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/70 dark:bg-slate-900/50">
+                    <tr className="border-b border-slate-200 dark:border-[#30445F] text-[11px] font-semibold text-slate-500 dark:text-[#AAB6C8] bg-slate-50/70 dark:bg-[#14243A]">
                       <th className="py-2.5 px-3 w-8">#</th>
                       <th className="py-2.5 px-2">Team</th>
                       <th className="py-2.5 px-2 text-center font-mono">P</th>
@@ -2118,36 +2128,36 @@ export const SportsView: React.FC<SportsViewProps> = ({
                       <th className="py-2.5 px-3 hidden sm:table-cell text-right">Form</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  <tbody className="divide-y divide-slate-100 dark:divide-[#30445F]/70">
                     {standingsData.standings.map((row) => (
                       <tr
                         key={`${row.position}-${row.team}`}
-                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/25"
+                        className="hover:bg-slate-50/80 dark:hover:bg-[#172A42]/50"
                       >
-                        <td className="py-2.5 px-3 font-mono tabular-nums font-bold text-slate-500 dark:text-slate-400">
+                        <td className="py-2.5 px-3 font-mono tabular-nums font-bold text-slate-500 dark:text-[#AAB6C8]">
                           {row.position}
                         </td>
                         <td className="py-2.5 px-2">
                           <div className="flex items-center gap-2 min-w-0">
                             <TeamCrest name={row.team} logo={row.teamLogo} size="sm" />
-                            <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            <span className="font-semibold text-slate-900 dark:text-white truncate">
                               {row.team}
                             </span>
                           </div>
                         </td>
-                        <td className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        <td className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-600 dark:text-[#AAB6C8]">
                           {row.played}
                         </td>
-                        <td className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        <td className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-600 dark:text-[#22C55E]">
                           {row.won}
                         </td>
-                        <td className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        <td className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-600 dark:text-[#AAB6C8]">
                           {row.drawn}
                         </td>
-                        <td className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        <td className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-600 dark:text-[#EF4444]">
                           {row.lost}
                         </td>
-                        <td className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        <td className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-600 dark:text-[#AAB6C8]">
                           {row.gd}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums font-extrabold text-slate-900 dark:text-white">
@@ -2160,10 +2170,10 @@ export const SportsView: React.FC<SportsViewProps> = ({
                                 key={`${row.team}-f-${idx}`}
                                 className={`w-4 h-4 rounded flex items-center justify-center ${
                                   f === 'W'
-                                    ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
+                                    ? 'bg-[#22C55E]/20 text-[#22C55E]'
                                     : f === 'D'
-                                    ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
-                                    : 'bg-rose-500/20 text-rose-600 dark:text-rose-400'
+                                    ? 'bg-[#FFB020]/20 text-[#FFB020]'
+                                    : 'bg-[#EF4444]/20 text-[#EF4444]'
                                 }`}
                               >
                                 {f}
@@ -2179,14 +2189,14 @@ export const SportsView: React.FC<SportsViewProps> = ({
             )}
           </div>
 
-          <div className="xl:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-4 flex flex-col gap-3 self-start">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2.5">
+          <div className="xl:col-span-4 rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-4 flex flex-col gap-3 self-start">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#30445F] pb-2.5">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {standingsData?.topScorers?.length ? 'Competition Top Scorers' : 'Golden Shoe Leaders'}
               </h3>
-              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">Goals</span>
+              <span className="text-[11px] font-mono text-slate-500 dark:text-[#AAB6C8]">Goals</span>
             </div>
-            <div className="flex flex-col divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="flex flex-col divide-y divide-slate-100 dark:divide-[#30445F]/70">
               {(standingsData?.topScorers && standingsData.topScorers.length > 0
                 ? standingsData.topScorers
                 : footballHub?.topScorers || []
@@ -2196,7 +2206,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                   className="py-2.5 flex items-center justify-between gap-2.5 text-xs"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="w-5 font-mono font-bold tabular-nums text-slate-400">
+                    <span className="w-5 font-mono font-bold tabular-nums text-[#AAB6C8]">
                       {sc.rank}
                     </span>
                     {sc.playerLogo && (
@@ -2207,21 +2217,21 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         onError={(e) => {
                           (e.currentTarget as HTMLImageElement).style.display = 'none';
                         }}
-                        className="w-6 h-6 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                        className="w-6 h-6 rounded-full object-cover shrink-0 border border-slate-200 dark:border-[#30445F]"
                       />
                     )}
                     <div className="min-w-0">
-                      <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      <div className="font-semibold text-slate-900 dark:text-white truncate">
                         {sc.name}
                       </div>
                       {sc.team && (
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8] truncate">
                           {sc.team}
                         </div>
                       )}
                     </div>
                   </div>
-                  <span className="font-mono font-extrabold tabular-nums text-amber-500 shrink-0">
+                  <span className="font-mono font-extrabold tabular-nums text-[#FFB020] shrink-0">
                     {sc.goals}
                   </span>
                 </div>
@@ -2230,12 +2240,12 @@ export const SportsView: React.FC<SportsViewProps> = ({
           </div>
         </div>
       ) : (
-      /* Betika-Style Match Odds Board */
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] overflow-hidden">
-        <div className="grid grid-cols-12 items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D1421] text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+      /* Midnight Lime Match Odds Board */
+      <div className="rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] overflow-hidden shadow-lg">
+        <div className="grid grid-cols-12 items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2 border-b border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-[#AAB6C8]">
           <div className="col-span-5 sm:col-span-6">{liveOnly ? 'Teams' : 'Match'}</div>
           <div
-            className={`col-span-7 sm:col-span-5 grid gap-1.5 sm:gap-2 text-center ${
+            className={`col-span-7 sm:col-span-6 grid gap-1.5 sm:gap-2 text-center ${
               columnHeaders.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
             }`}
           >
@@ -2243,35 +2253,34 @@ export const SportsView: React.FC<SportsViewProps> = ({
               <span key={h}>{h}</span>
             ))}
           </div>
-          <div className="hidden sm:block sm:col-span-1 text-right">Markets</div>
         </div>
 
         {isLoadingFeed && filteredBoardMatches.length === 0 ? (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="divide-y divide-slate-100 dark:divide-[#30445F]/70">
             {[1, 2, 3, 4, 5].map((row) => (
               <div key={row} className="px-4 py-4 flex items-center justify-between gap-4 animate-pulse">
                 <div className="space-y-2 flex-1">
-                  <div className="h-3 w-40 rounded bg-slate-200 dark:bg-slate-800" />
-                  <div className="h-4 w-56 rounded bg-slate-200 dark:bg-slate-800" />
+                  <div className="h-3 w-40 rounded bg-slate-200 dark:bg-[#172A42]" />
+                  <div className="h-4 w-56 rounded bg-slate-200 dark:bg-[#172A42]" />
                 </div>
                 <div className="grid grid-cols-3 gap-2 w-48">
-                  <div className="h-11 rounded-lg bg-slate-200 dark:bg-slate-800" />
-                  <div className="h-11 rounded-lg bg-slate-200 dark:bg-slate-800" />
-                  <div className="h-11 rounded-lg bg-slate-200 dark:bg-slate-800" />
+                  <div className="h-11 rounded-lg bg-slate-200 dark:bg-[#172A42]" />
+                  <div className="h-11 rounded-lg bg-slate-200 dark:bg-[#172A42]" />
+                  <div className="h-11 rounded-lg bg-slate-200 dark:bg-[#172A42]" />
                 </div>
               </div>
             ))}
           </div>
         ) : filteredBoardMatches.length === 0 ? (
           <div className="py-14 px-6 flex flex-col items-center justify-center text-center gap-3">
-            <SearchX className="w-8 h-8 text-slate-400" />
+            <SearchX className="w-8 h-8 text-[#64748B]" />
             <div>
-              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+              <p className="text-sm font-semibold text-slate-800 dark:text-white">
                 {liveOnly
                   ? 'No active live matches matching your filter right now'
                   : 'No upcoming matches found for this date or league filter'}
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              <p className="text-xs text-slate-500 dark:text-[#AAB6C8] mt-1">
                 Try switching to All Days or clearing your league filter.
               </p>
             </div>
@@ -2283,13 +2292,13 @@ export const SportsView: React.FC<SportsViewProps> = ({
                 setSortMode('top_leagues');
                 onClearFilters();
               }}
-              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+              className="px-4 py-2 rounded-lg sb-btn-lime text-xs"
             >
               Show All Upcoming Matches
             </button>
           </div>
         ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+          <div className="divide-y divide-slate-100 dark:divide-[#30445F]/70">
             {filteredBoardMatches.map((match, matchIdx) => {
               const currentOptions = getOptionsForMarket(match, marketGroup);
               const lock = getMatchBetLock(match);
@@ -2335,10 +2344,10 @@ export const SportsView: React.FC<SportsViewProps> = ({
               return (
                 <div
                   key={`${match.id}-${match.league || ''}-${match.startTimeMs || matchIdx}`}
-                  className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/30 px-3 sm:px-4 py-3"
+                  className="transition-colors hover:bg-slate-50/80 dark:hover:bg-[#172A42]/40 px-3 sm:px-4 py-3"
                 >
                   {/* Top Meta Line: Left = Country • League, Right = Period + Live Clock (or EAT Kickoff) */}
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 mb-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-[#AAB6C8] mb-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       {match.leagueLogo && (
                         <img
@@ -2358,14 +2367,14 @@ export const SportsView: React.FC<SportsViewProps> = ({
                           : match.league}
                       </span>
                       {match.boosted && (
-                        <span className="hidden md:inline-flex items-center gap-0.5 text-amber-500 font-semibold shrink-0">
+                        <span className="hidden md:inline-flex items-center gap-0.5 text-[#FFB020] font-semibold shrink-0">
                           <Flame className="w-3 h-3" /> Hot
                         </span>
                       )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {lock.locked && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-500">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#EF4444]">
                           <Lock className="w-3 h-3" />
                           Locked
                         </span>
@@ -2373,16 +2382,16 @@ export const SportsView: React.FC<SportsViewProps> = ({
                       {match.isLive ? (
                         <span className="inline-flex items-center gap-2 shrink-0">
                           {livePeriodLabel && livePeriodLabel !== liveClockDisplay && (
-                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-300">
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-[#AAB6C8]">
                               {livePeriodLabel}
                             </span>
                           )}
-                          <span className="font-mono font-extrabold text-emerald-500 tabular-nums">
+                          <span className="font-mono font-extrabold text-[#A3F500] tabular-nums">
                             {liveClockDisplay}
                           </span>
                         </span>
                       ) : (
-                        <span className="font-mono font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                        <span className="font-mono font-semibold text-slate-600 dark:text-[#AAB6C8] tabular-nums">
                           {eatTimeLabel}
                         </span>
                       )}
@@ -2394,16 +2403,16 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenMatch(match)}
-                      className="col-span-5 sm:col-span-6 min-w-0 text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-lg"
+                      className="col-span-5 sm:col-span-6 min-w-0 text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A3F500] rounded-lg"
                     >
                       <div className="flex items-center gap-2">
                         {match.isLive && (
-                          <div className="flex flex-col gap-1.5 items-center justify-center font-mono tabular-nums text-[13px] sm:text-sm font-black text-emerald-500 shrink-0 min-w-[18px]">
+                          <div className="flex flex-col gap-1.5 items-center justify-center font-mono tabular-nums text-[13px] sm:text-sm font-black text-[#A3F500] shrink-0 min-w-[18px]">
                             <span>{match.homeScore ?? 0}</span>
                             <span>{match.awayScore ?? 0}</span>
                           </div>
                         )}
-                        <div className="flex flex-col gap-1.5 text-[13px] sm:text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-emerald-500 transition-colors min-w-0 flex-1">
+                        <div className="flex flex-col gap-1.5 text-[13px] sm:text-sm font-bold text-slate-900 dark:text-white group-hover:text-[#A3F500] transition-colors min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                             <TeamCrest name={match.homeTeam} logo={match.homeLogo} size="sm" />
                             <span className="truncate">{match.homeTeam}</span>
@@ -2417,7 +2426,7 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     </button>
 
                     <div
-                      className={`col-span-7 sm:col-span-5 grid gap-1.5 sm:gap-2 ${
+                      className={`col-span-7 sm:col-span-6 grid gap-1.5 sm:gap-2 ${
                         currentOptions.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
                       }`}
                     >
@@ -2430,29 +2439,29 @@ export const SportsView: React.FC<SportsViewProps> = ({
                             type="button"
                             disabled={lock.locked}
                             onClick={() => !lock.locked && onToggleSelection(match, opt)}
-                            className={`min-h-[44px] px-1.5 sm:px-2.5 rounded-lg border text-xs flex flex-col items-center justify-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                            className={`min-h-[44px] px-1.5 sm:px-2.5 rounded-lg border text-xs flex flex-col items-center justify-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A3F500] ${
                               lock.locked
-                                ? 'bg-slate-100 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-65'
+                                ? 'bg-slate-100 dark:bg-[#071426]/60 border-slate-200 dark:border-[#30445F] text-slate-400 dark:text-[#64748B] cursor-not-allowed opacity-65'
                                 : active
-                                ? 'bg-emerald-600 border-emerald-500 text-white font-bold shadow-sm cursor-pointer'
-                                : 'bg-slate-100/90 dark:bg-[#1C2638] border-slate-200/90 dark:border-slate-700/70 text-slate-900 dark:text-slate-100 hover:border-emerald-500/70 cursor-pointer'
+                                ? 'bg-[#A3F500] border-[#A3F500] text-[#071426] font-extrabold shadow-[0_2px_10px_rgba(163,245,0,0.28)] cursor-pointer'
+                                : 'bg-slate-100/90 dark:bg-[#172A42] border-slate-200/90 dark:border-[#30445F] text-slate-900 dark:text-white hover:border-[#A3F500]/70 cursor-pointer'
                             }`}
                           >
                             <span
                               className={`hidden sm:inline text-[10px] leading-none mb-1 ${
                                 active
-                                  ? 'text-emerald-100'
-                                  : 'text-slate-500 dark:text-slate-400'
+                                  ? 'text-[#071426]/80 font-bold'
+                                  : 'text-slate-500 dark:text-[#AAB6C8]'
                               }`}
                             >
                               {opt.shortLabel}
                             </span>
                             <span className="inline-flex items-center gap-0.5 font-mono font-extrabold tabular-nums text-xs sm:text-[13px] leading-none">
                               {dir === 'up' && !lock.locked && (
-                                <TrendingUp className="w-2.5 h-2.5 text-emerald-500" />
+                                <TrendingUp className={`w-2.5 h-2.5 ${active ? 'text-[#071426]' : 'text-[#22C55E]'}`} />
                               )}
                               {dir === 'down' && !lock.locked && (
-                                <TrendingDown className="w-2.5 h-2.5 text-rose-500" />
+                                <TrendingDown className={`w-2.5 h-2.5 ${active ? 'text-[#071426]' : 'text-[#EF4444]'}`} />
                               )}
                               <span>{lock.locked ? '—' : opt.odds.toFixed(2)}</span>
                             </span>
@@ -2460,24 +2469,13 @@ export const SportsView: React.FC<SportsViewProps> = ({
                         );
                       })}
                     </div>
-
-                    <div className="hidden sm:flex sm:col-span-1 items-center justify-end">
-                      <button
-                        type="button"
-                        onClick={() => onOpenMatch(match)}
-                        className="inline-flex items-center gap-0.5 px-2.5 py-2 rounded-lg text-xs font-mono font-bold tabular-nums text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors cursor-pointer min-h-[40px]"
-                      >
-                        <span>+{extraCount}</span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
                   </div>
 
                   {/* Bottom Micro-Row (Real Live Stats: Corners / Yellows / Reds + "+N Markets" & Share) */}
                   <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
                     <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
                       {liveStatParts.length > 0 && (
-                        <span className="text-slate-500 dark:text-slate-300 font-medium truncate">
+                        <span className="text-slate-500 dark:text-[#AAB6C8] font-medium truncate">
                           {liveStatParts.join(' • ')}
                         </span>
                       )}
@@ -2491,12 +2489,12 @@ export const SportsView: React.FC<SportsViewProps> = ({
                             `match-${match.id}`
                           )
                         }
-                        className="inline-flex items-center gap-1 text-slate-400 hover:text-emerald-500 cursor-pointer shrink-0"
+                        className="inline-flex items-center gap-1 text-[#AAB6C8] hover:text-[#00B8FF] cursor-pointer shrink-0"
                       >
                         {copiedShareKey === `match-${match.id}` ? (
                           <>
-                            <Check className="w-3 h-3 text-emerald-500" />
-                            <span className="text-emerald-500 font-semibold">Link copied</span>
+                            <Check className="w-3 h-3 text-[#22C55E]" />
+                            <span className="text-[#22C55E] font-semibold">Link copied</span>
                           </>
                         ) : (
                           <>
@@ -2510,10 +2508,10 @@ export const SportsView: React.FC<SportsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenMatch(match)}
-                      className="inline-flex items-center gap-0.5 font-mono font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-0.5 font-mono font-extrabold text-[#FFB020] hover:underline cursor-pointer shrink-0"
                     >
                       <span>+{extraCount} Markets</span>
-                      <ChevronRight className="w-3 h-3" />
+                      <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>

@@ -691,7 +691,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#0F5132] via-[#0B2E20] to-[#081512] p-4 sm:p-6 shadow-2xl">
+    <div className="relative overflow-hidden rounded-2xl border border-[#30445F] bg-gradient-to-br from-[#14243A] via-[#071426] to-[#101F33] p-4 sm:p-6 shadow-2xl">
       {/* Living Casino Studio Backdrop */}
       {stageBg && (
         <img
@@ -703,21 +703,21 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
       )}
       <div
         aria-hidden="true"
-        className="absolute inset-0 pointer-events-none bg-gradient-to-br from-[#062417]/88 via-[#071F15]/78 to-[#06100D]/92"
+        className="absolute inset-0 pointer-events-none bg-gradient-to-br from-[#071426]/90 via-[#071426]/80 to-[#071426]/94"
       />
       <div
         aria-hidden="true"
-        className="absolute inset-y-0 -left-1/3 w-1/2 pointer-events-none bg-gradient-to-r from-transparent via-amber-200/10 to-transparent animate-cinema-sheen"
+        className="absolute inset-y-0 -left-1/3 w-1/2 pointer-events-none bg-gradient-to-r from-transparent via-[#A3F500]/10 to-transparent animate-cinema-sheen"
       />
 
       <div className="relative z-10 flex flex-col gap-5">
       {/* Table Top Bar */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
-          <Layers className="w-5 h-5 text-amber-300" />
+          <Layers className="w-5 h-5 text-[#FFB020]" />
           <div>
             <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
-            <div className="text-[11px] text-emerald-100/80 mt-1">
+            <div className="text-[11px] text-[#AAB6C8] mt-1">
               {isBlackjack
                 ? 'Blackjack pays 3:2 · Dealer stands on all 17s · Instant KES settlement'
                 : isDragonTiger
@@ -730,7 +730,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
           type="button"
           onClick={toggleMute}
           aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
-          className="p-2 rounded-lg bg-black/35 border border-white/15 text-white cursor-pointer"
+          className="p-2 rounded-lg bg-[#101F33] border border-[#30445F] text-white cursor-pointer"
         >
           {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
         </button>
@@ -839,17 +839,17 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
                 {
                   id: 'sideA',
                   label: isDragonTiger ? 'Dragon (1:1)' : 'Player (1:1)',
-                  activeCls: 'bg-sky-600 border-sky-400 text-white',
+                  activeCls: 'bg-[#00B8FF] border-[#00B8FF] text-[#071426]',
                 },
                 {
                   id: 'tie',
                   label: isDragonTiger ? 'Tie (11:1)' : 'Tie (8:1)',
-                  activeCls: 'bg-emerald-600 border-emerald-400 text-white',
+                  activeCls: 'bg-[#A3F500] border-[#A3F500] text-[#071426]',
                 },
                 {
                   id: 'sideB',
                   label: isDragonTiger ? 'Tiger (1:1)' : 'Banker (0.95:1)',
-                  activeCls: 'bg-rose-600 border-rose-400 text-white',
+                  activeCls: 'bg-[#FFB020] border-[#FFB020] text-[#071426]',
                 },
               ] as const
             ).map((opt) => (
@@ -861,10 +861,10 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
                   casinoAudio.chip();
                   setBaccPick(opt.id);
                 }}
-                className={`py-2.5 px-2 rounded-xl border text-xs font-bold cursor-pointer disabled:opacity-60 ${
+                className={`py-2.5 px-2 rounded-xl border text-xs font-extrabold cursor-pointer disabled:opacity-60 ${
                   baccPick === opt.id
                     ? opt.activeCls
-                    : 'bg-black/35 border-white/15 text-slate-200 hover:bg-black/50'
+                    : 'bg-[#071426]/80 border-[#30445F] text-[#AAB6C8] hover:border-[#A3F500]/50'
                 }`}
               >
                 {opt.label}
@@ -878,10 +878,10 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
         <div
           className={`px-3.5 py-2.5 rounded-lg text-xs font-bold flex flex-wrap items-center gap-2 ${
             statusMsg.type === 'err'
-              ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
+              ? 'bg-[#EF4444]/20 border border-[#EF4444]/40 text-white'
               : statusMsg.type === 'ok'
-              ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
-              : 'bg-black/35 border border-white/15 text-slate-200'
+              ? 'bg-[#22C55E]/20 border border-[#22C55E]/45 text-white'
+              : 'bg-[#14243A] border border-[#30445F] text-[#AAB6C8]'
           }`}
         >
           <span>{statusMsg.text}</span>
@@ -889,7 +889,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
             <button
               type="button"
               onClick={onOpenWallet}
-              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+              className="px-2.5 py-1 rounded bg-[#A3F500] hover:bg-[#B7FF2E] text-[#071426] text-[11px] font-extrabold cursor-pointer"
             >
               Deposit M-Pesa
             </button>
@@ -898,9 +898,9 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
       )}
 
       {/* Action Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#30445F]">
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-xs text-emerald-100 font-semibold mr-1">Bet (KES):</span>
+          <span className="text-xs text-[#AAB6C8] font-semibold mr-1">Bet (KES):</span>
           {[50, 100, 250, 500, 1000].map((amt) => (
             <button
               key={amt}
@@ -912,8 +912,8 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
               }}
               className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-50 ${
                 stake === amt
-                  ? 'bg-amber-400 border-amber-300 text-slate-950'
-                  : 'bg-black/35 border-white/15 text-white'
+                  ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
+                  : 'bg-[#071426] border-[#30445F] text-white'
               }`}
             >
               {amt}
@@ -927,14 +927,14 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
               <button
                 type="button"
                 onClick={handleHit}
-                className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-black cursor-pointer"
+                className="px-5 py-2.5 rounded-xl sb-btn-lime text-sm font-black cursor-pointer"
               >
                 HIT
               </button>
               <button
                 type="button"
                 onClick={handleStand}
-                className="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-sm font-black cursor-pointer"
+                className="px-5 py-2.5 rounded-xl sb-btn-amber text-sm font-black cursor-pointer"
               >
                 STAND
               </button>
@@ -942,7 +942,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
                 <button
                   type="button"
                   onClick={handleDouble}
-                  className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-sm font-black cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl sb-btn-blue text-sm font-black cursor-pointer"
                 >
                   DOUBLE (2x)
                 </button>
@@ -953,7 +953,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
               type="button"
               disabled={bjPhase === 'dealer' || isPaused}
               onClick={() => void startBlackjackDeal()}
-              className="px-7 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
+              className="px-7 py-2.5 rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
             >
               {bjPhase === 'settled' ? (
                 <>
@@ -973,7 +973,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
             type="button"
             disabled={baccDealing || isPaused}
             onClick={() => void dealBaccaratOrDT()}
-            className="px-7 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
+            className="px-7 py-2.5 rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
           >
             <Play className="w-4 h-4 fill-current" />
             {baccDealing ? 'Dealing...' : `Deal · KSh ${stake}`}

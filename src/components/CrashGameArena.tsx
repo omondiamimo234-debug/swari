@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Banknote,
@@ -34,12 +34,17 @@ import {
 import {
   CrashRoundPhase,
   CrashRoundSnapshot,
+  getCrashLiveRoomSnapshot,
   getCrashRoundSnapshot,
   pollServerCrashState,
   syncServerClock,
 } from '../utils/crashScheduleEngine';
+import { sendCrashPresence, ServerCrashLiveRoom } from '../utils/casinoControlClient';
+import { auth } from '../firebase';
+import { safeParseJson } from '../utils/safeFetch';
 import { buildRoundNumber, formatRoundTimeHHMMSS } from '../utils/provablyFair';
-import { CrashMenuModal, CrashMenuModalType } from './games/CrashMenuModal';
+import { CrashChatPanel } from './games/CrashChatPanel';
+import { CrashFreeBetItem, CrashMenuModal, CrashMenuModalType } from './games/CrashMenuModal';
 import { CrashVisualStage } from './games/CrashVisualStage';
 import { ProvablyFairRoundModal } from './games/ProvablyFairRoundModal';
 
@@ -55,20 +60,6 @@ interface CrashGameArenaProps {
   onOpenWallet?: () => void;
 }
 
-interface LivePlayerRow {
-  id: string;
-  label: string;
-  subLabel: string;
-  stake: number;
-  target: number;
-  imgUrl: string;
-  joinProgress: number;
-  skin: string;
-  shirt: string;
-  bg: string;
-  accessory: 'none' | 'glasses' | 'headset' | 'cap';
-}
-
 const AVATAR_PALETTES = [
   { imgUrl: '/images/avatars/avatar_1.jpg', skin: '#8D5524', shirt: '#10B981', bg: '#064E3B', accessory: 'glasses' as const },
   { imgUrl: '/images/avatars/avatar_2.jpg', skin: '#6F4222', shirt: '#F59E0B', bg: '#78350F', accessory: 'headset' as const },
@@ -80,37 +71,6 @@ const AVATAR_PALETTES = [
   { imgUrl: '/images/avatars/avatar_8.jpg', skin: '#683D24', shirt: '#0EA5E9', bg: '#0C4A6E', accessory: 'cap' as const },
 ];
 
-const PLAYER_IDENTITIES: { label: string; subLabel: string }[] = [
-  { label: '254712***41', subLabel: 'Nairobi' },
-  { label: 'Kamau_254', subLabel: '0722***19' },
-  { label: '254724***98', subLabel: 'Mombasa' },
-  { label: 'WanjikuKE', subLabel: '0714***83' },
-  { label: '254798***03', subLabel: 'Kisumu' },
-  { label: 'KibetPro', subLabel: '0708***52' },
-  { label: '254701***77', subLabel: 'Nakuru' },
-  { label: 'Achieng_Bets', subLabel: '0745***11' },
-  { label: '254112***64', subLabel: 'Eldoret' },
-  { label: 'SimbaAviator', subLabel: '0729***74' },
-  { label: '254719***62', subLabel: 'Thika' },
-  { label: 'Omondi77', subLabel: '0791***05' },
-  { label: '254743***22', subLabel: 'Kiambu' },
-  { label: 'Chebet_KE', subLabel: '0720***36' },
-  { label: '254759***18', subLabel: 'Machakos' },
-  { label: 'OtienoVIP', subLabel: '0711***90' },
-  { label: '254716***84', subLabel: 'Nyeri' },
-  { label: 'MuthoniFly', subLabel: '0726***47' },
-  { label: '254114***09', subLabel: 'Kakamega' },
-  { label: 'HassanJet', subLabel: '0733***61' },
-  { label: '254790***55', subLabel: 'Meru' },
-  { label: 'NairobiHigh', subLabel: '0705***28' },
-  { label: '254728***13', subLabel: 'Kitale' },
-  { label: 'Kiprop_Win', subLabel: '0741***88' },
-  { label: '254768***30', subLabel: 'Naivasha' },
-  { label: 'Njeri254', subLabel: '0717***42' },
-];
-
-const STAKE_POOL = [50, 100, 150, 200, 300, 500, 750, 1000, 1500, 2000, 3500, 5000, 10000, 25000];
-
 function hashGameKey(id: string): number {
   let h = 0;
   for (let i = 0; i < id.length; i += 1) {
@@ -119,51 +79,101 @@ function hashGameKey(id: string): number {
   return h;
 }
 
-function buildRoundPlayers(gameId: string, roundIndex: number): LivePlayerRow[] {
-  const seedOffset = roundIndex + (hashGameKey(gameId) % 97);
-  return PLAYER_IDENTITIES.map((ident, idx) => {
-    const pal = AVATAR_PALETTES[(idx + seedOffset) % AVATAR_PALETTES.length];
-    const stake = STAKE_POOL[(idx * 5 + seedOffset * 3) % STAKE_POOL.length];
-    const selector = (idx * 7 + seedOffset * 5) % 10;
-    const rawTarget =
-      selector < 4
-        ? 1.1 + (((idx * 3 + seedOffset) % 9) * 0.01)
-        : 1.22 + (((idx * 17 + seedOffset * 11) % 62) / 10);
-    const joinOrder = (idx * 7 + seedOffset * 3) % PLAYER_IDENTITIES.length;
-    const joinProgress = Number((0.04 + (joinOrder / PLAYER_IDENTITIES.length) * 0.9).toFixed(3));
-    return {
-      id: `${seedOffset}-${idx}-${ident.label}`,
-      label: ident.label,
-      subLabel: ident.subLabel,
-      stake,
-      target: Number(rawTarget.toFixed(2)),
-      imgUrl: pal.imgUrl,
-      joinProgress,
-      skin: pal.skin,
-      shirt: pal.shirt,
-      bg: pal.bg,
-      accessory: pal.accessory,
-    };
-  }).sort((a, b) => b.stake - a.stake);
-}
-
-const TOP_WINS_DATA: {
+interface SimCrashBet {
   id: string;
   label: string;
-  subLabel: string;
+  avatarIdx: number;
+  stake: number;
+  entryThreshold: number;
+  targetMult: number;
+}
+
+interface SimTopWin {
+  id: string;
+  label: string;
+  avatarIdx: number;
   stake: number;
   mult: number;
-  palIdx: number;
-}[] = [
-  { id: 'tw-1', label: '254722***91', subLabel: 'Nairobi', stake: 20000, mult: 62.4, palIdx: 0 },
-  { id: 'tw-2', label: 'OtienoVIP', subLabel: '0711***90', stake: 15000, mult: 48.5, palIdx: 1 },
-  { id: 'tw-3', label: '254708***14', subLabel: 'Eldoret', stake: 10000, mult: 41.2, palIdx: 2 },
-  { id: 'tw-4', label: 'WanjikuKE', subLabel: '0714***83', stake: 5000, mult: 54.8, palIdx: 3 },
-  { id: 'tw-5', label: '254745***67', subLabel: 'Mombasa', stake: 12000, mult: 21.6, palIdx: 4 },
-  { id: 'tw-6', label: 'KibetPro', subLabel: '0708***52', stake: 8000, mult: 29.4, palIdx: 5 },
-  { id: 'tw-7', label: '254712***41', subLabel: 'Kisumu', stake: 5000, mult: 38.0, palIdx: 6 },
-  { id: 'tw-8', label: 'SimbaAviator', subLabel: '0729***74', stake: 4000, mult: 44.1, palIdx: 7 },
+  winAmount: number;
+}
+
+const SIM_HANDLE_PREFIXES = [
+  'kev_', 'bri_', 'faith_', 'den_', 'joy_', 'ali_', 'mike_', 'shiko_',
+  'omosh_', 'nanc_', 'tasha_', 'kibet_', 'manu_', 'vick_', 'zack_', 'wambu_',
+  'chege_', 'njeri_', 'otero_', 'lisa_', 'sam_', 'peter_', 'grace_', 'danny_',
 ];
+
+const SIM_STAKE_POOL = [
+  20, 30, 50, 50, 100, 100, 150, 200, 250, 300, 500, 500, 750, 1000, 1200, 1500, 2000, 2500, 3000, 5000, 7500, 10000,
+];
+
+function createSeededRng(seedNum: number): () => number {
+  let state = (seedNum ^ 0x9e3779b9) >>> 0 || 1;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildSimulatedRoundCrowd(gameId: string, roundSeed: string): {
+  bets: SimCrashBet[];
+  onlineCount: number;
+} {
+  const rng = createSeededRng(hashGameKey(`${gameId}:${roundSeed}`));
+  const totalBets = 185 + Math.floor(rng() * 165); // 185 - 349 active crowd bets
+  const onlineCount = totalBets + 75 + Math.floor(rng() * 140); // ~260 - 560 online
+  const bets: SimCrashBet[] = [];
+
+  for (let i = 0; i < totalBets; i += 1) {
+    const prefix = SIM_HANDLE_PREFIXES[Math.floor(rng() * SIM_HANDLE_PREFIXES.length)];
+    const digits = String(100 + Math.floor(rng() * 899));
+    const masked = `${prefix.slice(0, 2)}***${digits}`;
+    const stake = SIM_STAKE_POOL[Math.floor(rng() * SIM_STAKE_POOL.length)];
+    const roll = rng();
+    const targetMult =
+      roll < 0.35
+        ? Number((1.15 + rng() * 0.7).toFixed(2))
+        : roll < 0.72
+        ? Number((1.85 + rng() * 2.1).toFixed(2))
+        : roll < 0.92
+        ? Number((4.0 + rng() * 8.5).toFixed(2))
+        : Number((12.5 + rng() * 48.0).toFixed(2));
+    const entryThreshold = Number((rng() * 0.92).toFixed(3));
+    bets.push({
+      id: `sim_${roundSeed}_${i}`,
+      label: masked,
+      avatarIdx: Math.floor(rng() * AVATAR_PALETTES.length),
+      stake,
+      entryThreshold,
+      targetMult,
+    });
+  }
+  bets.sort((a, b) => b.stake - a.stake);
+  return { bets, onlineCount };
+}
+
+function buildSimulatedTopWins(gameId: string, anchorIndex: number): SimTopWin[] {
+  const rng = createSeededRng(hashGameKey(`${gameId}:top:${Math.floor(anchorIndex / 3)}`));
+  const rows: SimTopWin[] = [];
+  for (let i = 0; i < 18; i += 1) {
+    const prefix = SIM_HANDLE_PREFIXES[Math.floor(rng() * SIM_HANDLE_PREFIXES.length)];
+    const digits = String(100 + Math.floor(rng() * 899));
+    const stake = [500, 1000, 1500, 2000, 3000, 5000, 10000][Math.floor(rng() * 7)];
+    const mult = Number((12 + rng() * 140).toFixed(2));
+    rows.push({
+      id: `sim_top_${gameId}_${i}`,
+      label: `${prefix.slice(0, 2)}***${digits}`,
+      avatarIdx: Math.floor(rng() * AVATAR_PALETTES.length),
+      stake,
+      mult,
+      winAmount: Math.round(stake * mult),
+    });
+  }
+  rows.sort((a, b) => b.winAmount - a.winAmount);
+  return rows;
+}
 
 const PlayerAvatar: React.FC<{
   imgUrl?: string;
@@ -198,10 +208,13 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
   onOpenWallet,
 }) => {
   const crashBets = useCrashBets();
-  const inPlayStake = crashBets ? crashBets.getGameInPlayStake(game.id) : 0;
+  const balanceRef = useRef<number>(balance);
+  balanceRef.current = balance;
   const [snap, setSnap] = useState<CrashRoundSnapshot>(() => getCrashRoundSnapshot(game.id));
+  const [liveRoom, setLiveRoom] = useState<ServerCrashLiveRoom | null>(() =>
+    getCrashLiveRoomSnapshot(game.id)
+  );
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [liveOnlineCount, setLiveOnlineCount] = useState<number>(1482940);
   const [liveBetsTab, setLiveBetsTab] = useState<'all' | 'previous' | 'top'>('all');
   const [muted, setMuted] = useState<boolean>(() => isCasinoMuted());
   const [musicOn, setMusicOn] = useState<boolean>(() => isCrashMusicEnabled());
@@ -230,12 +243,46 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     1: 'bet',
     2: 'bet',
   });
+  const [stakeDraft, setStakeDraft] = useState<{ 1: string | null; 2: string | null }>({
+    1: null,
+    2: null,
+  });
+  const effectiveMinStake = Math.max(10, game.minBet);
   const [selectedFairRound, setSelectedFairRound] = useState<{
     roundNumber: number;
     multiplier: number;
     timestamp: string;
     mode: 'round' | 'info';
   } | null>(null);
+  const [freeBets, setFreeBets] = useState<CrashFreeBetItem[]>([]);
+  const [usingFreeBetId, setUsingFreeBetId] = useState<string | null>(null);
+
+  const fetchFreeBets = useCallback(async () => {
+    if (!isLoggedIn || !auth.currentUser) {
+      setFreeBets([]);
+      return;
+    }
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const res = await fetch(`/api/crash/free-bets?gameId=${encodeURIComponent(game.id)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      const json = await safeParseJson<{ ok?: boolean; freeBets?: CrashFreeBetItem[] }>(res);
+      if (res.ok && json?.ok && Array.isArray(json.freeBets)) {
+        setFreeBets(json.freeBets);
+      }
+    } catch {
+      // ignore transient error
+    }
+  }, [isLoggedIn, game.id]);
+
+  useEffect(() => {
+    void fetchFreeBets();
+    const onRefresh = () => void fetchFreeBets();
+    window.addEventListener('swaribet:crash-free-bets', onRefresh);
+    return () => window.removeEventListener('swaribet:crash-free-bets', onRefresh);
+  }, [fetchFreeBets]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -305,20 +352,51 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     phase: snap.phase,
   });
 
-  // Calibrate global server time & poll live server crash state (never exposing future crashPoint)
+  // Calibrate global server time & poll live server crash state + real multi-user room counts
   useEffect(() => {
     syncServerClock();
-    void pollServerCrashState(game.id);
+    setLiveRoom(getCrashLiveRoomSnapshot(game.id));
+    sendCrashPresence(game.id, false);
+    void pollServerCrashState(game.id, true);
+
     const interval = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void pollServerCrashState(game.id);
-    }, 130);
+    }, 450);
+
     const onControlUpdate = () => {
       void pollServerCrashState(game.id, true);
     };
+    const onLiveRoomEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ gameId?: string; liveRoom?: ServerCrashLiveRoom }>).detail;
+      if (detail?.gameId === game.id && detail.liveRoom) {
+        setLiveRoom(detail.liveRoom);
+      }
+    };
+    const onLiveRoomPing = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ gameId?: string }>).detail;
+      if (!detail?.gameId || detail.gameId === game.id) {
+        void pollServerCrashState(game.id, true);
+      }
+    };
+    const onPageHide = () => {
+      sendCrashPresence(game.id, true);
+    };
+
     window.addEventListener('swaribet:casino-control-updated', onControlUpdate);
+    window.addEventListener('swaribet:crash-live-room', onLiveRoomEvent);
+    window.addEventListener('swaribet:crash-live-room-ping', onLiveRoomPing);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+
     return () => {
       window.clearInterval(interval);
       window.removeEventListener('swaribet:casino-control-updated', onControlUpdate);
+      window.removeEventListener('swaribet:crash-live-room', onLiveRoomEvent);
+      window.removeEventListener('swaribet:crash-live-room-ping', onLiveRoomPing);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+      sendCrashPresence(game.id, true);
     };
   }, [game.id]);
 
@@ -342,7 +420,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     };
   }, [game.id, musicOn, muted]);
 
-  // 60fps global deterministic timeline loop for active game
+  // Global deterministic timeline loop: audio & auto-settlement run at full frame cadence while heavy React list/panel re-renders stay throttled (60fps visual stage updates directly via refs & WebGL)
   useEffect(() => {
     let rafId = 0;
 
@@ -355,9 +433,33 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
       phase: initial.phase,
     };
 
+    let lastSetSnapMs = 0;
+    let lastAudioMs = 0;
+    let lastSnapKey = `${initial.roundKey}:${initial.phase}:${initial.multiplier.toFixed(2)}:${initial.countdown}`;
+
     const tick = () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
       const current = getCrashRoundSnapshot(game.id);
-      setSnap(current);
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const nextKey = `${current.roundKey}:${current.phase}:${current.multiplier.toFixed(2)}:${current.countdown}`;
+      const phaseChanged =
+        prevRoundPhaseRef.current.roundKey !== current.roundKey ||
+        prevRoundPhaseRef.current.phase !== current.phase;
+      const countdownChanged =
+        current.phase === 'waiting' && Number(lastSnapKey.split(':')[3]) !== current.countdown;
+      const minIntervalMs = current.phase === 'flying' ? 240 : 300;
+      if (
+        phaseChanged ||
+        countdownChanged ||
+        (nextKey !== lastSnapKey && nowMs - lastSetSnapMs >= minIntervalMs)
+      ) {
+        lastSetSnapMs = nowMs;
+        lastSnapKey = nextKey;
+        setSnap(current);
+      }
 
       const prev = prevRoundPhaseRef.current;
       if (prev.gameId === game.id && prev.roundKey === current.roundKey && prev.phase !== current.phase) {
@@ -367,9 +469,12 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
           playCrashBoom(game.id);
         }
       }
-      // Smooth continuous in-flight SFX (Aviator propeller/turbine, HelicopterX rotor chop, JetX afterburner, etc.)
+      // Smooth continuous in-flight SFX throttled cleanly (~15Hz audio param updates)
       if (!muted && current.phase === 'flying') {
-        updateCrashFlightLoop(game.id, current.multiplier, true);
+        if (nowMs - lastAudioMs >= 65) {
+          lastAudioMs = nowMs;
+          updateCrashFlightLoop(game.id, current.multiplier, true);
+        }
       } else {
         stopCrashFlightLoop();
       }
@@ -394,24 +499,6 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     };
   }, [game.id, game.title, crashBets, onWalletDelta, muted]);
 
-  // Subtle social crowd counter
-  useEffect(() => {
-    const tick = window.setInterval(() => {
-      setLiveOnlineCount((prev) => prev + Math.floor(Math.random() * 680) - 310);
-    }, 2800);
-    return () => window.clearInterval(tick);
-  }, []);
-
-  const roundPlayers = useMemo(
-    () => buildRoundPlayers(game.id, snap.roundIndex),
-    [game.id, snap.roundIndex]
-  );
-
-  const prevRoundPlayers = useMemo(
-    () => buildRoundPlayers(game.id, Math.max(0, snap.roundIndex - 1)),
-    [game.id, snap.roundIndex]
-  );
-
   // Reactive panels pair from global CrashBetContext (persists when switching games!)
   const pair =
     (crashBets && crashBets.panelsByGame[game.id]) ||
@@ -431,84 +518,219 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
   const panel1 = pair?.panel1 || fallbackPanel;
   const panel2 = pair?.panel2 || { ...fallbackPanel, stake: Math.max(game.minBet, 200), autoCashOut: true, autoTarget: 1.75 };
 
-  const roundBetCapacity = 280 + ((snap.roundIndex * 17 + hashGameKey(game.id)) % 80);
-  const waitElapsed = snap.phase === 'waiting' ? Math.max(0, Math.min(1, 1 - snap.waitProgress)) : 1;
-  const userPlacedCount =
-    (panel1.placedRoundKey === snap.roundKey ? 1 : 0) +
-    (panel2.placedRoundKey === snap.roundKey ? 1 : 0);
-  const activeRoundBetCount =
-    snap.phase === 'waiting'
-      ? Math.min(roundBetCapacity, Math.round(roundBetCapacity * Math.pow(waitElapsed, 1.05)) + userPlacedCount)
-      : Math.min(roundBetCapacity, roundBetCapacity - (10 + ((snap.roundIndex * 7) % 28)) + userPlacedCount);
+  // 100% Real multi-user room metrics (scales from 0 to 1,000+ or more real players)
+  const serverBets = liveRoom?.bets || [];
+  const serverMineBets = useMemo(() => serverBets.filter((b) => b.isYou), [serverBets]);
+  const serverOtherBets = useMemo(() => serverBets.filter((b) => !b.isYou), [serverBets]);
 
-  const visibleRoundPlayers = useMemo(() => {
-    if (snap.phase === 'waiting') {
-      return roundPlayers.filter((row) => row.joinProgress <= waitElapsed);
-    }
-    return roundPlayers;
-  }, [snap.phase, roundPlayers, waitElapsed]);
+  const hasLocalP1 = panel1.placedRoundKey === snap.roundKey;
+  const hasLocalP2 = panel2.placedRoundKey === snap.roundKey;
+  const localMineCount = (hasLocalP1 ? 1 : 0) + (hasLocalP2 ? 1 : 0);
+  const localMineCashedCount =
+    (hasLocalP1 && panel1.cashedOutAt !== null ? 1 : 0) +
+    (hasLocalP2 && panel2.cashedOutAt !== null ? 1 : 0);
+  const localMineWinKes =
+    (hasLocalP1 && panel1.cashedOutAt !== null ? Math.round(panel1.stake * panel1.cashedOutAt) : 0) +
+    (hasLocalP2 && panel2.cashedOutAt !== null ? Math.round(panel2.stake * panel2.cashedOutAt) : 0);
 
-  const totalRoundWinKes = useMemo(() => {
-    if (snap.phase === 'waiting') return 0;
-    let total = 0;
-    if (panel1.placedRoundKey === snap.roundKey && panel1.cashedOutAt !== null) {
-      total += panel1.stake * panel1.cashedOutAt;
-    }
-    if (panel2.placedRoundKey === snap.roundKey && panel2.cashedOutAt !== null) {
-      total += panel2.stake * panel2.cashedOutAt;
-    }
-    for (const row of roundPlayers) {
-      const hit =
-        snap.phase === 'flying'
-          ? snap.multiplier >= row.target
-          : snap.crashPoint !== null && row.target <= snap.crashPoint;
-      if (hit) total += row.stake * row.target;
-    }
-    return total;
-  }, [snap.phase, snap.multiplier, snap.crashPoint, snap.roundKey, roundPlayers, panel1.placedRoundKey, panel1.cashedOutAt, panel1.stake, panel2.placedRoundKey, panel2.cashedOutAt, panel2.stake]);
-
-  const cashedPlayersCount = useMemo(() => {
-    if (snap.phase === 'waiting') return 0;
-    let count =
-      (panel1.placedRoundKey === snap.roundKey && panel1.cashedOutAt !== null ? 1 : 0) +
-      (panel2.placedRoundKey === snap.roundKey && panel2.cashedOutAt !== null ? 1 : 0);
-    count += roundPlayers.filter((row) =>
-      snap.phase === 'flying'
-        ? snap.multiplier >= row.target
-        : snap.crashPoint !== null && row.target <= snap.crashPoint
-    ).length;
-    return count;
-  }, [snap.phase, snap.multiplier, snap.crashPoint, snap.roundKey, roundPlayers, panel1.placedRoundKey, panel1.cashedOutAt, panel2.placedRoundKey, panel2.cashedOutAt]);
-
-  const prevRoundMult = snap.history[0] ?? 1.85;
-  const prevRoundWonCount = useMemo(
-    () => prevRoundPlayers.filter((row) => row.target <= prevRoundMult).length,
-    [prevRoundPlayers, prevRoundMult]
+  const serverMineCashedCount = serverMineBets.filter((b) => b.cashedOutAt !== null).length;
+  const serverMineWinKes = serverMineBets.reduce(
+    (acc, b) =>
+      acc +
+      (b.cashedOutAt !== null ? Number(b.winAmount ?? Math.round(b.stake * b.cashedOutAt)) || 0 : 0),
+    0
   );
 
-  const stagePlayerCount =
-    snap.phase === 'waiting'
-      ? activeRoundBetCount
-      : Math.max(0, activeRoundBetCount + (liveOnlineCount > 0 ? liveOnlineCount % 7 : 0));
+  const realTotalBets =
+    Math.max(0, (liveRoom?.totalBets ?? 0) - serverMineBets.length) + localMineCount;
+  const realCashedOutCount =
+    Math.max(0, (liveRoom?.cashedOutCount ?? 0) - serverMineCashedCount) + localMineCashedCount;
+  const realTotalWinKes =
+    Math.max(0, (liveRoom?.totalWinKes ?? 0) - serverMineWinKes) + localMineWinKes;
+  const realOnlineCount = Math.max(
+    liveRoom?.onlineCount ?? 0,
+    localMineCount > 0 ? 1 : 0
+  );
+
+  // Visual simulated crowd combined alongside real multi-user bets (zero balance/server impact)
+  const simRoundCrowd = useMemo(
+    () => buildSimulatedRoundCrowd(game.id, snap.roundKey),
+    [game.id, snap.roundKey]
+  );
+  const simPrevRoundCrowd = useMemo(() => {
+    const prevKey = `${game.id}:prev:${Math.max(0, snap.roundIndex - 1)}`;
+    return buildSimulatedRoundCrowd(game.id, prevKey);
+  }, [game.id, snap.roundIndex]);
+  const simTopWins = useMemo(
+    () => buildSimulatedTopWins(game.id, snap.roundIndex),
+    [game.id, snap.roundIndex]
+  );
+
+  const activeSimBets = useMemo(() => {
+    if (snap.phase === 'waiting') {
+      return simRoundCrowd.bets.filter((b) => b.entryThreshold <= snap.waitProgress);
+    }
+    return simRoundCrowd.bets;
+  }, [simRoundCrowd.bets, snap.phase, snap.waitProgress]);
+
+  const simCashedStats = useMemo(() => {
+    if (snap.phase === 'waiting') {
+      return { cashedCount: 0, totalWinKes: 0 };
+    }
+    let cashedCount = 0;
+    let totalWinKes = 0;
+    const capMult = snap.multiplier;
+    for (const b of simRoundCrowd.bets) {
+      if (capMult >= b.targetMult) {
+        cashedCount += 1;
+        totalWinKes += Math.round(b.stake * b.targetMult);
+      }
+    }
+    return { cashedCount, totalWinKes };
+  }, [simRoundCrowd.bets, snap.phase, snap.multiplier]);
+
+  const displayTotalBets = realTotalBets + activeSimBets.length;
+  const displayMaxBetsInRound = realTotalBets + simRoundCrowd.bets.length;
+  const displayCashedOutCount = realCashedOutCount + simCashedStats.cashedCount;
+  const displayTotalWinKes = realTotalWinKes + simCashedStats.totalWinKes;
+  const displayOnlineCount = realOnlineCount + simRoundCrowd.onlineCount;
+
+  const prevCrashMultiplier = snap.history[0] ?? 2.15;
+  const simPrevRoundStats = useMemo(() => {
+    let cashedCount = 0;
+    let totalWinKes = 0;
+    for (const b of simPrevRoundCrowd.bets) {
+      if (prevCrashMultiplier >= b.targetMult) {
+        cashedCount += 1;
+        totalWinKes += Math.round(b.stake * b.targetMult);
+      }
+    }
+    return {
+      totalBets: simPrevRoundCrowd.bets.length,
+      cashedCount,
+      totalWinKes,
+    };
+  }, [simPrevRoundCrowd.bets, prevCrashMultiplier]);
+
+  const prevRoundSummary = liveRoom?.previousRound ?? null;
+  const prevRoundTotalBets = (prevRoundSummary?.totalBets ?? 0) + simPrevRoundStats.totalBets;
+  const prevRoundCashedCount = (prevRoundSummary?.cashedOutCount ?? 0) + simPrevRoundStats.cashedCount;
+  const prevRoundTotalWinKes = (prevRoundSummary?.totalWinKes ?? 0) + simPrevRoundStats.totalWinKes;
+  const prevRoundRealBets = prevRoundSummary?.bets ?? [];
+  const realTopWins = liveRoom?.topWins ?? [];
+  const mergedTopWins = useMemo(() => {
+    const combined = [
+      ...realTopWins.map((r) => ({ ...r })),
+      ...simTopWins.map((r) => ({ ...r })),
+    ];
+    combined.sort((a, b) => b.winAmount - a.winAmount);
+    return combined.slice(0, 30);
+  }, [realTopWins, simTopWins]);
+
+  const stagePlayerCount = displayOnlineCount;
 
   const playerAvatarPal = AVATAR_PALETTES[avatarIdx % AVATAR_PALETTES.length];
   const playerHandle = isLoggedIn ? `swari_${String(10400 + (hashGameKey(game.id) % 88000)).slice(-5)}` : `guest_${String(65248)}`;
 
-  const handlePlaceOrCashout = (which: 1 | 2) => {
+  const handleUseFreeBet = async (voucher: CrashFreeBetItem) => {
+    if (!crashBets || !isLoggedIn || !auth.currentUser) {
+      setStatusMessage('Sign in to use your Free Bets.');
+      return;
+    }
+    const pairNow = crashBets.getPanels(game.id, game.minBet);
+    const p1Busy = pairNow.panel1.placedRoundKey === snap.roundKey || pairNow.panel1.queuedForNextRound;
+    const p2Busy = pairNow.panel2.placedRoundKey === snap.roundKey || pairNow.panel2.queuedForNextRound;
+    const targetPanel: 1 | 2 | null = !p1Busy ? 1 : !p2Busy ? 2 : null;
+    if (!targetPanel) {
+      setStatusMessage('Both bet panels already have an active or queued bet.');
+      return;
+    }
+    setUsingFreeBetId(voucher.id);
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const res = await fetch('/api/crash/free-bets/use', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ voucherId: voucher.id, gameId: game.id }),
+      });
+      const json = await safeParseJson<{ ok?: boolean; voucher?: CrashFreeBetItem; error?: string }>(res);
+      if (res.ok && json?.ok && json.voucher) {
+        setFreeBets((prev) => prev.filter((f) => f.id !== voucher.id));
+        const msg = crashBets.placeFreeBet(
+          game.id,
+          game.title,
+          game.minBet,
+          targetPanel,
+          json.voucher.id,
+          json.voucher.amount
+        );
+        setStatusMessage(msg);
+      } else {
+        setStatusMessage(json?.error || 'Could not apply free bet.');
+        void fetchFreeBets();
+      }
+    } catch {
+      setStatusMessage('Network error applying free bet.');
+    } finally {
+      setUsingFreeBetId(null);
+    }
+  };
+
+  const handlePlaceOrCashout = (which: 1 | 2, intent?: 'cashout' | 'place' | 'cancel') => {
     unlockCrashAudio();
     if (musicOn && !muted) {
       startCrashMusic(game.id);
     }
     if (!crashBets) return;
+    const currentPanel = which === 1 ? panel1 : panel2;
+    const draftStr = stakeDraft[which];
+    if (draftStr !== null && intent !== 'cashout' && intent !== 'cancel') {
+      const parsed = Number(draftStr);
+      if (!draftStr.trim() || !Number.isFinite(parsed) || parsed < effectiveMinStake) {
+        setStatusMessage(`Minimum bet is KSh ${effectiveMinStake}.`);
+        return;
+      }
+      const cleanStake = Math.floor(parsed * 100) / 100;
+      crashBets.updatePanel(game.id, game.minBet, which, (p) => ({ ...p, stake: cleanStake }));
+      setStakeDraft((prev) => ({ ...prev, [which]: null }));
+    }
+    const refundVoucherId =
+      (intent === 'cancel' || (!intent && (currentPanel.queuedForNextRound || (snap.phase === 'waiting' && currentPanel.placedRoundKey === snap.roundKey)))) &&
+      currentPanel.freeBetVoucherId
+        ? currentPanel.freeBetVoucherId
+        : null;
     const msg = crashBets.placeOrCashout(
       game.id,
       game.title,
       game.minBet,
       which,
-      balance,
+      balanceRef.current,
       isLoggedIn,
-      onWalletDelta
+      onWalletDelta,
+      intent
     );
+    if (refundVoucherId && auth.currentUser) {
+      void (async () => {
+        try {
+          const token = await auth.currentUser?.getIdToken();
+          if (!token) return;
+          await fetch('/api/crash/free-bets/refund', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ voucherId: refundVoucherId }),
+          });
+          void fetchFreeBets();
+        } catch {
+          // ignore
+        }
+      })();
+    }
     if (msg !== null) {
       setStatusMessage(msg);
     } else {
@@ -567,6 +789,11 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
             </div>
 
             <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums">
+              {panel.freeBetVoucherId && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/50 text-amber-300 font-extrabold text-[10px]">
+                  FREE BET
+                </span>
+              )}
               {panel.autoCashOut && activeTab === 'bet' && (
                 <span className="text-[#94A3B8]">
                   Auto {panel.autoTarget.toFixed(2)}×
@@ -587,40 +814,58 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                 <button
                   type="button"
                   disabled={isLocked}
-                  onClick={() =>
+                  onClick={() => {
+                    setStakeDraft((prev) => ({ ...prev, [which]: null }));
                     update((p) => ({
                       ...p,
-                      stake: Math.max(game.minBet, p.stake - stakeStep),
-                    }))
-                  }
+                      stake: Math.max(effectiveMinStake, p.stake - stakeStep),
+                    }));
+                  }}
                   aria-label="Decrease stake"
                   className="w-7 h-7 rounded-full border border-[#3B3D44] bg-[#1C1D21] hover:bg-[#2A2C32] font-bold text-sm text-white/90 disabled:opacity-40 cursor-pointer shrink-0 flex items-center justify-center"
                 >
                   -
                 </button>
                 <input
-                  type="number"
-                  min={game.minBet}
-                  step={10}
+                  type="text"
+                  inputMode="decimal"
+                  aria-label={`Bet amount deck ${which}`}
                   disabled={isLocked}
-                  value={panel.stake}
-                  onChange={(e) =>
-                    update((p) => ({
-                      ...p,
-                      stake: Math.max(game.minBet, Number(e.target.value) || game.minBet),
-                    }))
-                  }
+                  value={stakeDraft[which] !== null ? stakeDraft[which]! : String(panel.stake)}
+                  placeholder={String(effectiveMinStake)}
+                  onChange={(e) => {
+                    const raw = e.target.value.replace(/[^0-9.]/g, '');
+                    const sanitized = raw.split('.').slice(0, 2).join('.');
+                    setStakeDraft((prev) => ({ ...prev, [which]: sanitized }));
+                    const num = Number(sanitized);
+                    if (sanitized !== '' && Number.isFinite(num) && num >= effectiveMinStake) {
+                      update((p) => ({ ...p, stake: Math.floor(num * 100) / 100 }));
+                    }
+                  }}
+                  onBlur={() => {
+                    const draft = stakeDraft[which];
+                    if (draft !== null) {
+                      const num = Number(draft);
+                      const nextStake =
+                        draft.trim() === '' || !Number.isFinite(num) || num < effectiveMinStake
+                          ? effectiveMinStake
+                          : Math.floor(num * 100) / 100;
+                      update((p) => ({ ...p, stake: nextStake }));
+                      setStakeDraft((prev) => ({ ...prev, [which]: null }));
+                    }
+                  }}
                   className="w-full bg-transparent text-sm sm:text-base font-display font-bold tabular-nums text-white focus:outline-none disabled:opacity-60 min-w-0 text-center"
                 />
                 <button
                   type="button"
                   disabled={isLocked}
-                  onClick={() =>
+                  onClick={() => {
+                    setStakeDraft((prev) => ({ ...prev, [which]: null }));
                     update((p) => ({
                       ...p,
                       stake: p.stake + stakeStep,
-                    }))
-                  }
+                    }));
+                  }}
                   aria-label="Increase stake"
                   className="w-7 h-7 rounded-full border border-[#3B3D44] bg-[#1C1D21] hover:bg-[#2A2C32] font-bold text-sm text-white/90 disabled:opacity-40 cursor-pointer shrink-0 flex items-center justify-center"
                 >
@@ -634,7 +879,10 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                     key={amt}
                     type="button"
                     disabled={isLocked}
-                    onClick={() => update((p) => ({ ...p, stake: amt }))}
+                    onClick={() => {
+                      setStakeDraft((prev) => ({ ...prev, [which]: null }));
+                      update((p) => ({ ...p, stake: amt }));
+                    }}
                     className={`py-1 rounded-full text-[11px] font-mono font-semibold tabular-nums transition-colors disabled:opacity-45 cursor-pointer ${
                       panel.stake === amt
                         ? 'bg-[#2E3037] text-white border border-white/15'
@@ -650,8 +898,17 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
             {/* Right Tall Vibrant Spribe Bet / Cash Out / Cancel CTA */}
             <button
               type="button"
-              onClick={() => handlePlaceOrCashout(which)}
-              className={`col-span-6 sm:col-span-7 rounded-2xl font-display font-extrabold flex flex-col items-center justify-center px-3 py-3 transition-all active:scale-[0.985] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              onClick={() =>
+                handlePlaceOrCashout(
+                  which,
+                  canCashOut
+                    ? 'cashout'
+                    : panel.queuedForNextRound || (snap.phase === 'waiting' && isActiveThisRound)
+                    ? 'cancel'
+                    : 'place'
+                )
+              }
+              className={`col-span-6 sm:col-span-7 rounded-2xl font-display font-extrabold flex flex-col items-center justify-center px-3 py-3 transition-all active:scale-[0.985] cursor-pointer touch-manipulation select-none disabled:opacity-50 disabled:cursor-not-allowed ${
                 canCashOut
                   ? 'bg-gradient-to-b from-[#EB8C09] to-[#CC6B00] hover:from-[#F69814] hover:to-[#DC7604] border border-[#FCD34D]/65 text-white shadow-[0_6px_22px_rgba(235,140,9,0.42),inset_0_1px_0_rgba(255,255,255,0.35)]'
                   : panel.queuedForNextRound || (snap.phase === 'waiting' && isActiveThisRound)
@@ -736,11 +993,11 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
 
     return (
       <div
-        className="rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3 bg-gradient-to-b from-[#131A26] to-[#0D131D] border shadow-xl"
+        className="rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3 bg-gradient-to-b from-[#14243A] to-[#101F33] border shadow-xl"
         style={{ borderColor: `${game.accentColor}40` }}
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center rounded-full bg-[#090D14] p-0.5 border border-white/10">
+          <div className="inline-flex items-center rounded-full bg-[#071426] p-0.5 border border-[#30445F]">
             {(['bet', 'auto'] as const).map((tab) => (
               <button
                 key={tab}
@@ -748,8 +1005,8 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                 onClick={() => setPanelTab((prev) => ({ ...prev, [which]: tab }))}
                 className={`px-4 py-1 rounded-full text-xs font-bold capitalize transition-colors cursor-pointer ${
                   activeTab === tab
-                    ? 'text-slate-950 shadow'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'text-[#071426] shadow'
+                    : 'text-[#AAB6C8] hover:text-white'
                 }`}
                 style={activeTab === tab ? { backgroundColor: game.accentColor } : undefined}
               >
@@ -757,7 +1014,11 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
               </button>
             ))}
           </div>
-          {panel.cashedOutAt !== null && panel.lastWinAmount !== null ? (
+          {panel.freeBetVoucherId ? (
+            <span className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/50 text-amber-300 font-mono font-extrabold text-[10px]">
+              FREE BET
+            </span>
+          ) : panel.cashedOutAt !== null && panel.lastWinAmount !== null ? (
             <span className="text-[11px] font-mono font-bold text-emerald-400 tabular-nums">
               +KSh {panel.lastWinAmount.toLocaleString()} ({panel.cashedOutAt.toFixed(2)}×)
             </span>
@@ -774,40 +1035,58 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
               <button
                 type="button"
                 disabled={isLocked}
-                onClick={() =>
+                onClick={() => {
+                  setStakeDraft((prev) => ({ ...prev, [which]: null }));
                   update((p) => ({
                     ...p,
-                    stake: Math.max(game.minBet, p.stake - 50),
-                  }))
-                }
+                    stake: Math.max(effectiveMinStake, p.stake - 50),
+                  }));
+                }}
                 aria-label="Decrease stake"
                 className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/15 font-bold text-sm text-white disabled:opacity-40 cursor-pointer shrink-0"
               >
                 −
               </button>
               <input
-                type="number"
-                min={game.minBet}
-                step={10}
+                type="text"
+                inputMode="decimal"
+                aria-label={`Bet amount deck ${which}`}
                 disabled={isLocked}
-                value={panel.stake}
-                onChange={(e) =>
-                  update((p) => ({
-                    ...p,
-                    stake: Math.max(game.minBet, Number(e.target.value) || game.minBet),
-                  }))
-                }
+                value={stakeDraft[which] !== null ? stakeDraft[which]! : String(panel.stake)}
+                placeholder={String(effectiveMinStake)}
+                onChange={(e) => {
+                  const raw = e.target.value.replace(/[^0-9.]/g, '');
+                  const sanitized = raw.split('.').slice(0, 2).join('.');
+                  setStakeDraft((prev) => ({ ...prev, [which]: sanitized }));
+                  const num = Number(sanitized);
+                  if (sanitized !== '' && Number.isFinite(num) && num >= effectiveMinStake) {
+                    update((p) => ({ ...p, stake: Math.floor(num * 100) / 100 }));
+                  }
+                }}
+                onBlur={() => {
+                  const draft = stakeDraft[which];
+                  if (draft !== null) {
+                    const num = Number(draft);
+                    const nextStake =
+                      draft.trim() === '' || !Number.isFinite(num) || num < effectiveMinStake
+                        ? effectiveMinStake
+                        : Math.floor(num * 100) / 100;
+                    update((p) => ({ ...p, stake: nextStake }));
+                    setStakeDraft((prev) => ({ ...prev, [which]: null }));
+                  }
+                }}
                 className="w-full bg-transparent text-sm font-mono font-black tabular-nums text-white focus:outline-none disabled:opacity-60 min-w-0 text-center"
               />
               <button
                 type="button"
                 disabled={isLocked}
-                onClick={() =>
+                onClick={() => {
+                  setStakeDraft((prev) => ({ ...prev, [which]: null }));
                   update((p) => ({
                     ...p,
                     stake: p.stake + 50,
-                  }))
-                }
+                  }));
+                }}
                 aria-label="Increase stake"
                 className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/15 font-bold text-sm text-white disabled:opacity-40 cursor-pointer shrink-0"
               >
@@ -820,7 +1099,10 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                   key={amt}
                   type="button"
                   disabled={isLocked}
-                  onClick={() => update((p) => ({ ...p, stake: amt }))}
+                  onClick={() => {
+                    setStakeDraft((prev) => ({ ...prev, [which]: null }));
+                    update((p) => ({ ...p, stake: amt }));
+                  }}
                   className={`py-1 rounded-lg text-[11px] font-mono font-bold tabular-nums border transition-colors disabled:opacity-45 cursor-pointer ${
                     panel.stake === amt
                       ? 'bg-white/15 border-white/30 text-white'
@@ -835,8 +1117,17 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
 
           <button
             type="button"
-            onClick={() => handlePlaceOrCashout(which)}
-            className={`col-span-6 sm:col-span-7 rounded-2xl font-display font-black text-sm flex flex-col items-center justify-center px-3 py-3 transition-all active:scale-[0.985] cursor-pointer shadow-lg ${
+            onClick={() =>
+              handlePlaceOrCashout(
+                which,
+                canCashOut
+                  ? 'cashout'
+                  : panel.queuedForNextRound || (snap.phase === 'waiting' && isActiveThisRound)
+                  ? 'cancel'
+                  : 'place'
+              )
+            }
+            className={`col-span-6 sm:col-span-7 rounded-2xl font-display font-black text-sm flex flex-col items-center justify-center px-3 py-3 transition-all active:scale-[0.985] cursor-pointer touch-manipulation select-none shadow-lg ${
               canCashOut
                 ? 'bg-gradient-to-b from-amber-400 to-amber-600 hover:from-amber-300 hover:to-amber-500 text-slate-950 border border-amber-200/70'
                 : panel.queuedForNextRound || (snap.phase === 'waiting' && isActiveThisRound)
@@ -921,13 +1212,13 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
       }}
     >
       {/* Compact Dark Header Bar with Live Balance & Slide-Down Menu */}
-      <div className="rounded-xl border border-[#282A2F] bg-[#16171A] text-white overflow-visible flex flex-col">
+      <div className="rounded-xl border border-[#30445F] bg-[#101F33] text-white overflow-visible flex flex-col">
         <div className="px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={onBackToCasino}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/10 bg-[#222429] hover:bg-[#2B2E35] text-xs font-medium text-slate-200 cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#30445F] bg-[#071426] hover:bg-[#172A42] text-xs font-medium text-white cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Casino</span>
@@ -945,8 +1236,8 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
               <div
                 className={`hidden md:flex items-center gap-1.5 text-[11px] font-semibold ml-2 ${
                   statusMessage.includes('Insufficient') || statusMessage.includes('Minimum')
-                    ? 'text-rose-400'
-                    : 'text-[#4ADE80]'
+                    ? 'text-[#EF4444]'
+                    : 'text-[#A3F500]'
                 }`}
               >
                 <span className="truncate max-w-[260px]">{statusMessage}</span>
@@ -954,7 +1245,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                   <button
                     type="button"
                     onClick={onOpenWallet}
-                    className="underline text-[#4ADE80] cursor-pointer shrink-0"
+                    className="underline text-[#A3F500] cursor-pointer shrink-0"
                   >
                     Deposit
                   </button>
@@ -972,13 +1263,13 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
               className="text-right font-mono tabular-nums cursor-pointer hover:opacity-90 transition-opacity"
               title="Open Wallet"
             >
-              <span className="text-sm sm:text-base font-extrabold text-[#28D11A]">
+              <span className="text-sm sm:text-base font-extrabold text-[#A3F500]">
                 {balance.toLocaleString('en-US', {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
                 })}
               </span>
-              <span className="ml-1 text-[11px] font-semibold text-slate-400">KES</span>
+              <span className="ml-1 text-[11px] font-semibold text-[#AAB6C8]">KES</span>
             </button>
 
             <button
@@ -1165,7 +1456,12 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                         className="w-full px-4 py-2.5 flex items-center gap-2.5 text-xs font-semibold text-slate-100 hover:bg-white/5 cursor-pointer text-left transition-colors"
                       >
                         <Icon className="w-4 h-4 text-slate-400" />
-                        <span>{label}</span>
+                        <span className="flex-1">{label}</span>
+                        {key === 'free_bets' && freeBets.length > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-mono text-[10px] font-extrabold">
+                            {freeBets.length}
+                          </span>
+                        )}
                       </button>
                     ))}
                     <button
@@ -1227,7 +1523,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
         )}
 
         {/* Synchronized Recent Multipliers */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-[#26282E] bg-[#0E1014] px-3.5 sm:px-4 py-2 rounded-b-xl">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-[#30445F] bg-[#071426] px-3.5 sm:px-4 py-2 rounded-b-xl">
           <button
             type="button"
             onClick={() => {
@@ -1242,9 +1538,9 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
             }}
             title="What is Provably Fair?"
             aria-label="What is Provably Fair?"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-[#38D11A]/40 bg-[#1B3316] hover:bg-[#24441D] text-[10px] font-bold text-[#86EFAC] shrink-0 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-[#A3F500]/45 bg-[#A3F500]/15 hover:bg-[#A3F500]/25 text-[10px] font-bold text-[#A3F500] shrink-0 cursor-pointer transition-colors"
           >
-            <ShieldCheck className="w-3.5 h-3.5 text-[#4ADE80]" />
+            <ShieldCheck className="w-3.5 h-3.5 text-[#A3F500]" />
             <span className="hidden sm:inline">Fair</span>
           </button>
 
@@ -1264,12 +1560,12 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                   })
                 }
                 title={`Round ${roundNum} — Click to view SHA512 hash`}
-                className={`px-2 py-0.5 rounded-full font-mono text-xs font-bold tabular-nums shrink-0 cursor-pointer border border-transparent hover:border-white/25 hover:bg-white/10 active:scale-95 transition-all ${
+                className={`px-2 py-0.5 rounded-full font-mono text-xs font-bold tabular-nums shrink-0 cursor-pointer border border-transparent hover:border-[#30445F] hover:bg-[#172A42] active:scale-95 transition-all ${
                   val >= 10
-                    ? 'text-[#F472B6]'
+                    ? 'text-[#FFB020]'
                     : val >= 2
-                    ? 'text-[#B48EFF]'
-                    : 'text-[#34B4FF]'
+                    ? 'text-[#A3F500]'
+                    : 'text-[#00B8FF]'
                 }`}
               >
                 {val.toFixed(2)}×
@@ -1295,18 +1591,59 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
             onlinePlayerCount={stagePlayerCount}
           />
 
+          {/* Quick-Use Free Bets Strip */}
+          {freeBets.length > 0 && (
+            <div className="rounded-xl border border-amber-400/40 bg-[#1F1A10] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-amber-300 font-bold">
+                <Star className="w-4 h-4 fill-amber-400 text-amber-400 shrink-0" />
+                <span>
+                  You have {freeBets.length} Free Bet{freeBets.length === 1 ? '' : 's'} (Next: KES{' '}
+                  {freeBets[0].amount.toLocaleString()})
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={usingFreeBetId !== null}
+                  onClick={() => void handleUseFreeBet(freeBets[0])}
+                  className="px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 font-extrabold cursor-pointer"
+                >
+                  {usingFreeBetId === freeBets[0].id ? 'Applying...' : 'Play Free Bet'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveMenuModal('free_bets')}
+                  className="text-amber-200/80 hover:text-white underline cursor-pointer text-[11px]"
+                >
+                  View all
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Dual Bet Panels */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {renderPanel(1, panel1)}
             {renderPanel(2, panel2)}
           </div>
+
+          {/* Live Player Chat & Free Bet Rain Area */}
+          <CrashChatPanel
+            isLoggedIn={isLoggedIn}
+            avatarIdx={avatarIdx}
+            avatarUrls={AVATAR_PALETTES.map((p) => p.imgUrl)}
+            onClaimedFreeBet={(amt) => {
+              setStatusMessage(`Claimed KES ${amt.toLocaleString()} Free Bet from Rain!`);
+              void fetchFreeBets();
+            }}
+          />
         </div>
 
         {/* Left / Bottom Unified Live Bets Panel */}
-        <div className="xl:col-span-4 xl:order-1 rounded-2xl border border-[#282A2F] bg-[#16171A] text-white overflow-hidden flex flex-col min-h-[420px]">
+        <div className="xl:col-span-4 xl:order-1 rounded-2xl border border-[#30445F] bg-[#101F33] text-white overflow-hidden flex flex-col min-h-[420px]">
           {/* Segmented Top Tabs: All Bets | Previous | Top */}
           <div className="p-2.5">
-            <div className="grid grid-cols-3 rounded-full bg-[#0C0D10] border border-[#26282E] p-0.5 text-xs font-semibold">
+            <div className="grid grid-cols-3 rounded-full bg-[#071426] border border-[#30445F] p-0.5 text-xs font-semibold">
               {(
                 [
                   { id: 'all' as const, label: 'All Bets' },
@@ -1320,8 +1657,8 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                   onClick={() => setLiveBetsTab(tab.id)}
                   className={`py-1.5 rounded-full cursor-pointer transition-colors ${
                     liveBetsTab === tab.id
-                      ? 'bg-[#2C2E34] text-white shadow-sm'
-                      : 'text-[#8C9099] hover:text-slate-200'
+                      ? 'bg-[#A3F500] text-[#071426] font-extrabold shadow-sm'
+                      : 'text-[#AAB6C8] hover:text-white'
                   }`}
                 >
                   {tab.label}
@@ -1330,8 +1667,8 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
             </div>
           </div>
 
-          {/* Summary Card with overlapping avatars, bet ratio, live total win & progress bar */}
-          <div className="mx-2.5 mb-2 rounded-xl bg-[#0F1013] border border-[#24262B] px-3 py-2.5 flex flex-col gap-2">
+          {/* Summary Card with overlapping avatars, real bet ratio (0 to 1000+ players), live total win & progress bar */}
+          <div className="mx-2.5 mb-2 rounded-xl bg-[#071426] border border-[#30445F] px-3 py-2.5 flex flex-col gap-2">
             <div className="flex items-start justify-between gap-2">
               <div className="flex flex-col gap-1">
                 <div className="flex items-center -space-x-2">
@@ -1345,32 +1682,48 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                     </div>
                   ))}
                 </div>
-                <div className="text-xs leading-tight tabular-nums">
-                  <span className="font-bold text-white">
-                    {liveBetsTab === 'previous'
-                      ? `${Math.max(0, roundBetCapacity - 12)}/${roundBetCapacity}`
-                      : `${String(activeRoundBetCount).padStart(2, '0')}/${roundBetCapacity}`}
-                  </span>{' '}
-                  <span className="text-[#8C9099]">Bets</span>
+                <div className="text-xs leading-tight tabular-nums flex items-center gap-2 flex-wrap">
+                  <span>
+                    <span className="font-bold text-white">
+                      {liveBetsTab === 'previous'
+                        ? `${prevRoundCashedCount.toLocaleString('en-US')}/${prevRoundTotalBets.toLocaleString('en-US')}`
+                        : liveBetsTab === 'top'
+                        ? `${mergedTopWins.length.toLocaleString('en-US')}`
+                        : snap.phase === 'waiting'
+                        ? `${displayTotalBets.toLocaleString('en-US')}/${Math.max(displayMaxBetsInRound, displayOnlineCount).toLocaleString('en-US')}`
+                        : `${displayCashedOutCount.toLocaleString('en-US')}/${displayTotalBets.toLocaleString('en-US')}`}
+                    </span>{' '}
+                    <span className="text-[#8C9099]">
+                      {liveBetsTab === 'top' ? 'Top Wins' : 'Bets'}
+                    </span>
+                  </span>
+                  <span className="text-[10px] font-mono text-[#00B8FF]">
+                    · {displayOnlineCount.toLocaleString('en-US')} online
+                  </span>
                 </div>
               </div>
 
               <div className="text-right tabular-nums">
                 <div className="text-lg font-extrabold text-white leading-tight font-mono">
                   {liveBetsTab === 'previous'
-                    ? (prevRoundMult * 14250).toLocaleString('en-US', {
+                    ? prevRoundTotalWinKes.toLocaleString('en-US', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })
-                    : totalRoundWinKes > 0
-                    ? totalRoundWinKes.toLocaleString('en-US', {
+                    : liveBetsTab === 'top'
+                    ? (mergedTopWins[0]?.winAmount ?? 0).toLocaleString('en-US', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })
-                    : '00.00'}
+                    : displayTotalWinKes > 0
+                    ? displayTotalWinKes.toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })
+                    : '0.00'}
                 </div>
                 <div className="text-[11px] text-[#8C9099] leading-tight">
-                  Total win KES
+                  {liveBetsTab === 'top' ? 'Biggest win KES' : 'Total win KES'}
                 </div>
               </div>
             </div>
@@ -1381,10 +1734,23 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                 style={{
                   width: `${
                     liveBetsTab === 'previous'
-                      ? Math.round((prevRoundWonCount / Math.max(1, prevRoundPlayers.length)) * 100)
+                      ? prevRoundTotalBets > 0
+                        ? Math.min(100, Math.round((prevRoundCashedCount / prevRoundTotalBets) * 100))
+                        : 0
+                      : liveBetsTab === 'top'
+                      ? mergedTopWins.length > 0
+                        ? 100
+                        : 0
                       : snap.phase === 'waiting'
-                      ? Math.min(100, Math.round((activeRoundBetCount / Math.max(1, roundBetCapacity)) * 100))
-                      : Math.min(100, Math.round((cashedPlayersCount / Math.max(1, roundPlayers.length + userPlacedCount)) * 100))
+                      ? Math.max(displayMaxBetsInRound, displayOnlineCount) > 0
+                        ? Math.min(
+                            100,
+                            Math.round((displayTotalBets / Math.max(displayMaxBetsInRound, displayOnlineCount)) * 100)
+                          )
+                        : 0
+                      : displayTotalBets > 0
+                      ? Math.min(100, Math.round((displayCashedOutCount / displayTotalBets) * 100))
+                      : 0
                   }%`,
                 }}
               />
@@ -1457,94 +1823,154 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                     </span>
                   </div>
                 )}
-                {snap.phase === 'waiting' &&
-                visibleRoundPlayers.length === 0 &&
-                userPlacedCount === 0 &&
-                !panel1.queuedForNextRound &&
-                !panel2.queuedForNextRound ? (
-                  <div className="py-12 text-center text-xs text-[#6F747F] font-mono tabular-nums">
-                    00 bets placed — waiting for players...
-                  </div>
-                ) : (
-                  visibleRoundPlayers.map((row) => {
-                    const hit =
-                      snap.phase === 'flying'
-                        ? snap.multiplier >= row.target
-                        : snap.phase === 'crashed' &&
-                          snap.crashPoint !== null &&
-                          snap.multiplier >= row.target &&
-                          row.target <= snap.crashPoint;
-                    const winAmt = Math.round(row.stake * row.target);
-                    return (
-                      <div
-                        key={row.id}
-                        className={`grid grid-cols-12 items-center px-2 py-1.5 rounded-md ${
-                          hit ? 'bg-[#132613] text-white' : 'text-slate-300'
-                        }`}
-                      >
-                        <div className="col-span-5 flex items-center gap-2 min-w-0">
-                          <PlayerAvatar imgUrl={row.imgUrl} sizeClass="w-7 h-7" bg={row.bg} />
-                          <span className="font-mono text-[11px] truncate text-slate-200">
-                            {row.label}
-                          </span>
-                        </div>
-                        <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
-                          {row.stake.toFixed(2)}
-                        </span>
-                        <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
-                          {hit ? (
-                            <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
-                              {row.target.toFixed(2)}x
-                            </span>
-                          ) : (
-                            ''
-                          )}
-                        </span>
-                        <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
-                          {hit ? winAmt.toLocaleString() : ''}
+                {serverOtherBets.map((row) => {
+                  const pal = AVATAR_PALETTES[row.avatarIdx % AVATAR_PALETTES.length];
+                  const hit = row.cashedOutAt !== null;
+                  const winAmt = Math.round(
+                    row.winAmount ?? (hit && row.cashedOutAt ? row.stake * row.cashedOutAt : 0)
+                  );
+                  return (
+                    <div
+                      key={row.id}
+                      className={`grid grid-cols-12 items-center px-2 py-1.5 rounded-md ${
+                        hit ? 'bg-[#132613] text-white' : 'text-slate-300'
+                      }`}
+                    >
+                      <div className="col-span-5 flex items-center gap-2 min-w-0">
+                        <PlayerAvatar imgUrl={pal.imgUrl} sizeClass="w-7 h-7" bg={pal.bg} />
+                        <span className="font-mono text-[11px] truncate text-slate-200">
+                          {row.label}
                         </span>
                       </div>
-                    );
-                  })
-                )}
+                      <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
+                        {row.stake.toFixed(2)}
+                      </span>
+                      <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
+                        {hit && row.cashedOutAt !== null ? (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
+                            {row.cashedOutAt.toFixed(2)}x
+                          </span>
+                        ) : (
+                          ''
+                        )}
+                      </span>
+                      <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
+                        {hit ? winAmt.toLocaleString() : ''}
+                      </span>
+                    </div>
+                  );
+                })}
+                {activeSimBets.slice(0, 75).map((row) => {
+                  const pal = AVATAR_PALETTES[row.avatarIdx % AVATAR_PALETTES.length];
+                  const hit = snap.phase !== 'waiting' && snap.multiplier >= row.targetMult;
+                  const winAmt = hit ? Math.round(row.stake * row.targetMult) : 0;
+                  return (
+                    <div
+                      key={row.id}
+                      className={`grid grid-cols-12 items-center px-2 py-1.5 rounded-md ${
+                        hit ? 'bg-[#132613] text-white' : 'text-slate-300'
+                      }`}
+                    >
+                      <div className="col-span-5 flex items-center gap-2 min-w-0">
+                        <PlayerAvatar imgUrl={pal.imgUrl} sizeClass="w-7 h-7" bg={pal.bg} />
+                        <span className="font-mono text-[11px] truncate text-slate-200">
+                          {row.label}
+                        </span>
+                      </div>
+                      <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
+                        {row.stake.toFixed(2)}
+                      </span>
+                      <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
+                        {hit ? (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
+                            {row.targetMult.toFixed(2)}x
+                          </span>
+                        ) : (
+                          ''
+                        )}
+                      </span>
+                      <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
+                        {hit ? winAmt.toLocaleString() : ''}
+                      </span>
+                    </div>
+                  );
+                })}
               </>
             ) : liveBetsTab === 'previous' ? (
-              prevRoundPlayers.map((row) => {
-                const wonPrev = row.target <= prevRoundMult;
-                const winAmt = Math.round(row.stake * row.target);
-                return (
-                  <div
-                    key={`prev-${row.id}`}
-                    className={`grid grid-cols-12 items-center px-2 py-1.5 rounded-md ${
-                      wonPrev ? 'bg-[#132613] text-white' : 'text-slate-400'
-                    }`}
-                  >
-                    <div className="col-span-5 flex items-center gap-2 min-w-0">
-                      <PlayerAvatar imgUrl={row.imgUrl} sizeClass="w-7 h-7" bg={row.bg} />
-                      <span className="font-mono text-[11px] truncate">{row.label}</span>
+              <>
+                {prevRoundRealBets.map((row) => {
+                  const pal = AVATAR_PALETTES[row.avatarIdx % AVATAR_PALETTES.length];
+                  const wonPrev = row.cashedOutAt !== null;
+                  const winAmt = Math.round(
+                    row.winAmount ?? (wonPrev && row.cashedOutAt ? row.stake * row.cashedOutAt : 0)
+                  );
+                  return (
+                    <div
+                      key={`prev-${row.id}`}
+                      className={`grid grid-cols-12 items-center px-2 py-1.5 rounded-md ${
+                        wonPrev ? 'bg-[#132613] text-white' : 'text-slate-400'
+                      }`}
+                    >
+                      <div className="col-span-5 flex items-center gap-2 min-w-0">
+                        <PlayerAvatar imgUrl={pal.imgUrl} sizeClass="w-7 h-7" bg={pal.bg} />
+                        <span className="font-mono text-[11px] truncate">{row.label}</span>
+                      </div>
+                      <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
+                        {row.stake.toFixed(2)}
+                      </span>
+                      <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
+                        {wonPrev && row.cashedOutAt !== null ? (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
+                            {row.cashedOutAt.toFixed(2)}x
+                          </span>
+                        ) : (
+                          ''
+                        )}
+                      </span>
+                      <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
+                        {wonPrev ? winAmt.toLocaleString() : ''}
+                      </span>
                     </div>
-                    <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
-                      {row.stake.toFixed(2)}
-                    </span>
-                    <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
-                      {wonPrev ? (
-                        <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
-                          {row.target.toFixed(2)}x
-                        </span>
-                      ) : (
-                        ''
-                      )}
-                    </span>
-                    <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
-                      {wonPrev ? winAmt.toLocaleString() : ''}
-                    </span>
-                  </div>
-                );
-              })
+                  );
+                })}
+                {simPrevRoundCrowd.bets.slice(0, 75).map((row) => {
+                  const pal = AVATAR_PALETTES[row.avatarIdx % AVATAR_PALETTES.length];
+                  const wonPrev = prevCrashMultiplier >= row.targetMult;
+                  const winAmt = wonPrev ? Math.round(row.stake * row.targetMult) : 0;
+                  return (
+                    <div
+                      key={`prev-${row.id}`}
+                      className={`grid grid-cols-12 items-center px-2 py-1.5 rounded-md ${
+                        wonPrev ? 'bg-[#132613] text-white' : 'text-slate-400'
+                      }`}
+                    >
+                      <div className="col-span-5 flex items-center gap-2 min-w-0">
+                        <PlayerAvatar imgUrl={pal.imgUrl} sizeClass="w-7 h-7" bg={pal.bg} />
+                        <span className="font-mono text-[11px] truncate">{row.label}</span>
+                      </div>
+                      <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
+                        {row.stake.toFixed(2)}
+                      </span>
+                      <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
+                        {wonPrev ? (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
+                            {row.targetMult.toFixed(2)}x
+                          </span>
+                        ) : (
+                          ''
+                        )}
+                      </span>
+                      <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
+                        {wonPrev ? winAmt.toLocaleString() : ''}
+                      </span>
+                    </div>
+                  );
+                })}
+              </>
             ) : (
-              TOP_WINS_DATA.map((row) => {
-                const pal = AVATAR_PALETTES[row.palIdx % AVATAR_PALETTES.length];
-                const winAmt = Math.round(row.stake * row.mult);
+              mergedTopWins.map((row) => {
+                const pal = AVATAR_PALETTES[row.avatarIdx % AVATAR_PALETTES.length];
+                const winAmt = Math.round(row.winAmount);
                 return (
                   <div
                     key={row.id}
@@ -1561,14 +1987,14 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                       <span
                         className={`px-1.5 py-0.5 rounded-full font-bold ${
                           row.mult >= 40
-                            ? 'bg-[#F472B6]/20 text-[#F472B6]'
-                            : 'bg-[#B48EFF]/20 text-[#B48EFF]'
+                            ? 'bg-[#FFB020]/20 text-[#FFB020]'
+                            : 'bg-[#00B8FF]/20 text-[#00B8FF]'
                         }`}
                       >
                         {row.mult.toFixed(2)}x
                       </span>
                     </span>
-                    <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
+                    <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#22C55E]">
                       {winAmt.toLocaleString()}
                     </span>
                   </div>
@@ -1578,7 +2004,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
           </div>
 
           {/* Pinned Footer: Provably Fair Game | Powered by SwariBet */}
-          <div className="px-3.5 py-2.5 border-t border-[#26282E] bg-[#121316] flex items-center justify-between gap-2 text-[11px]">
+          <div className="px-3.5 py-2.5 border-t border-[#30445F] bg-[#071426] flex items-center justify-between gap-2 text-[11px]">
             <button
               type="button"
               onClick={() => {
@@ -1590,13 +2016,13 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                   mode: 'info',
                 });
               }}
-              className="inline-flex items-center gap-1.5 text-slate-300 hover:text-white cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-[#AAB6C8] hover:text-white cursor-pointer"
             >
-              <ShieldCheck className="w-3.5 h-3.5 text-[#4ADE80]" />
+              <ShieldCheck className="w-3.5 h-3.5 text-[#A3F500]" />
               <span>Provably Fair Game</span>
             </button>
-            <span className="text-[#6F747F]">
-              Powered by <span className="font-extrabold tracking-tight text-slate-300">SwariBet</span>
+            <span className="text-[#64748B]">
+              Powered by <span className="font-extrabold tracking-tight text-white">SwariBet</span>
             </span>
           </div>
         </div>
@@ -1607,6 +2033,8 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
         type={activeMenuModal}
         game={game}
         walletLedger={walletLedger}
+        freeBets={freeBets}
+        onSelectFreeBet={(voucher) => void handleUseFreeBet(voucher)}
         onClose={() => setActiveMenuModal(null)}
       />
 

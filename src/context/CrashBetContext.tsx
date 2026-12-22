@@ -2,7 +2,12 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { CASINO_GAMES } from '../data/sportsbookData';
 import { casinoAudio } from '../utils/casinoAudio';
 import { playCrashCashout } from '../utils/crashAudio';
-import { subscribePublicCasinoConfig } from '../utils/casinoControlClient';
+import {
+  publishCrashLiveBet,
+  publishCrashLiveBetCancel,
+  publishCrashLiveCashout,
+  subscribePublicCasinoConfig,
+} from '../utils/casinoControlClient';
 import {
   getCrashRoundSnapshot,
   getRoundCrashPointStatus,
@@ -19,6 +24,8 @@ export interface CrashPanelState {
   lastWinAmount: number | null;
   autoCashOut: boolean;
   autoTarget: number;
+  freeBetVoucherId?: string | null;
+  freeBetAmount?: number | null;
 }
 
 export interface GamePanelsPair {
@@ -102,7 +109,16 @@ interface CrashBetContextValue {
     which: 1 | 2,
     balance: number,
     isLoggedIn: boolean,
-    onWalletDelta: (delta: number, label: string) => boolean
+    onWalletDelta: (delta: number, label: string) => boolean,
+    intent?: 'cashout' | 'place' | 'cancel'
+  ) => string | null;
+  placeFreeBet: (
+    gameId: string,
+    gameTitle: string,
+    minBet: number,
+    which: 1 | 2,
+    voucherId: string,
+    amount: number
   ) => string | null;
   tickAutoSettlement: (
     gameId: string,
@@ -118,7 +134,8 @@ export const CrashBetProvider: React.FC<{
   userId?: string | null;
   walletReady?: boolean;
   onWalletDelta: (delta: number, label: string) => boolean;
-}> = ({ children, userId = null, walletReady = true, onWalletDelta }) => {
+  onLossSettled?: (stake: number, betId: string, reason: string) => void;
+}> = ({ children, userId = null, walletReady = true, onWalletDelta, onLossSettled }) => {
   const [panelsByGame, setPanelsByGame] = useState<Record<string, GamePanelsPair>>(() =>
     readStoredPanels(userId)
   );
@@ -130,6 +147,11 @@ export const CrashBetProvider: React.FC<{
 
   const walletDeltaRef = useRef(onWalletDelta);
   walletDeltaRef.current = onWalletDelta;
+
+  const lossSettledRef = useRef(onLossSettled);
+  lossSettledRef.current = onLossSettled;
+
+  const lastPlaceTapRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     syncServerClock();
@@ -200,7 +222,7 @@ export const CrashBetProvider: React.FC<{
       let changed = false;
       let toastMsg: string | null = null;
 
-      const processPanel = (p: CrashPanelState): CrashPanelState => {
+      const processPanel = (p: CrashPanelState, panelNum: 1 | 2): CrashPanelState => {
         // 1. Promote queued next-round bet once the round advances
         if (p.queuedForNextRound && p.queuedFromRoundKey && snap.roundKey !== p.queuedFromRoundKey) {
           const expectedNextKey = nextRoundKeyFor(p.queuedFromRoundKey);
@@ -227,6 +249,13 @@ export const CrashBetProvider: React.FC<{
                 };
               }
             }
+            if (!p.freeBetVoucherId && p.stake > 0) {
+              lossSettledRef.current?.(
+                p.stake,
+                `crash_loss_${expectedNextKey}_p${panelNum}`,
+                `${gameTitle} Round ${expectedNextKey} crashed — stake lost`
+              );
+            }
             changed = true;
             return {
               ...p,
@@ -237,6 +266,13 @@ export const CrashBetProvider: React.FC<{
           }
 
           changed = true;
+          void publishCrashLiveBet({
+            gameId,
+            roundKey: snap.roundKey,
+            panel: panelNum,
+            stake: p.stake,
+            isFreeBet: Boolean(p.freeBetVoucherId),
+          });
           return {
             ...p,
             placedRoundKey: snap.roundKey,
@@ -266,6 +302,14 @@ export const CrashBetProvider: React.FC<{
             if (ok) {
               changed = true;
               playCrashCashout(gameId, safeMult >= 4);
+              void publishCrashLiveCashout({
+                gameId,
+                roundKey: snap.roundKey,
+                panel: panelNum,
+                mult: safeMult,
+                stake: p.stake,
+                winAmount: payout,
+              });
               toastMsg = `${gameTitle}: Cashed out KSh ${payout.toLocaleString()} at ${safeMult.toFixed(2)}x`;
               return {
                 ...p,
@@ -300,6 +344,13 @@ export const CrashBetProvider: React.FC<{
               }
             }
           }
+          if (p.cashedOutAt === null && !p.freeBetVoucherId && p.stake > 0) {
+            lossSettledRef.current?.(
+              p.stake,
+              `crash_loss_${p.placedRoundKey}_p${panelNum}`,
+              `${gameTitle} Round ${p.placedRoundKey} crashed — stake lost`
+            );
+          }
           changed = true;
           return {
             ...p,
@@ -309,18 +360,27 @@ export const CrashBetProvider: React.FC<{
 
         // 4. Clear active bet after current round crashes
         if (p.placedRoundKey === snap.roundKey && snap.phase === 'crashed') {
+          if (p.cashedOutAt === null && !p.freeBetVoucherId && p.stake > 0) {
+            lossSettledRef.current?.(
+              p.stake,
+              `crash_loss_${snap.roundKey}_p${panelNum}`,
+              `${gameTitle} crashed at ${(snap.crashPoint ?? snap.multiplier).toFixed(2)}x — stake lost`
+            );
+          }
           changed = true;
           return {
             ...p,
             placedRoundKey: null,
+            freeBetVoucherId: null,
+            freeBetAmount: null,
           };
         }
 
         return p;
       };
 
-      const next1 = processPanel(pair.panel1);
-      const next2 = processPanel(pair.panel2);
+      const next1 = processPanel(pair.panel1, 1);
+      const next2 = processPanel(pair.panel2, 2);
 
       if (changed) {
         setPanelsByGame((prev) => {
@@ -344,9 +404,25 @@ export const CrashBetProvider: React.FC<{
     if (!walletReady) return;
     let tickCounter = 0;
     const id = window.setInterval(() => {
-      tickCounter += 1;
+      if (typeof document !== 'undefined' && document.hidden) return;
       const entries = Object.keys(panelsRef.current);
       if (entries.length === 0) return;
+      let anyOpen = false;
+      for (const gid of entries) {
+        const pair = panelsRef.current[gid];
+        if (
+          pair &&
+          ((pair.panel1.placedRoundKey && pair.panel1.cashedOutAt === null) ||
+            pair.panel1.queuedForNextRound ||
+            (pair.panel2.placedRoundKey && pair.panel2.cashedOutAt === null) ||
+            pair.panel2.queuedForNextRound)
+        ) {
+          anyOpen = true;
+          break;
+        }
+      }
+      if (!anyOpen) return;
+      tickCounter += 1;
       for (const gid of entries) {
         const pair = panelsRef.current[gid];
         const hasOpen =
@@ -355,13 +431,14 @@ export const CrashBetProvider: React.FC<{
             pair.panel1.queuedForNextRound ||
             (pair.panel2.placedRoundKey && pair.panel2.cashedOutAt === null) ||
             pair.panel2.queuedForNextRound);
-        if (hasOpen && tickCounter % 8 === 0) {
+        if (!hasOpen) continue;
+        if (tickCounter % 6 === 0) {
           void pollServerCrashState(gid);
         }
         const g = CASINO_GAMES.find((item) => item.id === gid);
         settleSingleGame(gid, g?.title || gid, walletDeltaRef.current);
       }
-    }, 180);
+    }, 260);
     return () => window.clearInterval(id);
   }, [settleSingleGame, walletReady]);
 
@@ -373,15 +450,19 @@ export const CrashBetProvider: React.FC<{
       which: 1 | 2,
       balance: number,
       isLoggedIn: boolean,
-      walletFn: (delta: number, label: string) => boolean
+      walletFn: (delta: number, label: string) => boolean,
+      intent?: 'cashout' | 'place' | 'cancel'
     ): string | null => {
       const snap = getCrashRoundSnapshot(gameId);
       const pair = panelsRef.current[gameId] || defaultPair(minBet);
       const p = which === 1 ? pair.panel1 : pair.panel2;
       const isActiveThisRound = p.placedRoundKey === snap.roundKey;
+      const panelKey = `${gameId}:${which}`;
+      const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-      // 1. Active in flight & not cashed out -> Cash Out immediately at live global multiplier
+      // 1. Active in flight & not cashed out -> Cash Out immediately at live global multiplier (zero debounce!)
       if (snap.phase === 'flying' && isActiveThisRound && p.cashedOutAt === null) {
+        if (intent === 'place' || intent === 'cancel') return null;
         const safeMult = Math.max(1.01, Number(snap.multiplier.toFixed(2)));
         const payout = Math.round(p.stake * safeMult);
         // Synchronous guard before wallet delta
@@ -389,6 +470,8 @@ export const CrashBetProvider: React.FC<{
           ...prev,
           cashedOutAt: safeMult,
           lastWinAmount: payout,
+          freeBetVoucherId: null,
+          freeBetAmount: null,
         }));
         const ok = walletFn(payout, `${gameTitle} Cashout (${safeMult.toFixed(2)}x)`);
         if (!ok) {
@@ -400,20 +483,53 @@ export const CrashBetProvider: React.FC<{
           return 'Sign in to collect real cashout winnings.';
         }
         playCrashCashout(gameId, safeMult >= 4);
+        void publishCrashLiveCashout({
+          gameId,
+          roundKey: snap.roundKey,
+          panel: which,
+          mult: safeMult,
+          stake: p.stake,
+          winAmount: payout,
+        });
         return `Cashed out KSh ${payout.toLocaleString()} at ${safeMult.toFixed(2)}x`;
       }
+
+      // CRITICAL SAFETY GUARD: If player tapped Cash Out just as the plane crashed or already cashed out,
+      // NEVER fall through to placing/queueing a new next-round bet or deducting money!
+      if (intent === 'cashout') {
+        if (p.cashedOutAt !== null) return null;
+        return 'Round ended before cashout completed. No new bet was placed.';
+      }
+
+      // Double-tap guard for bet placement / cancellation (350ms) so fast mobile taps cannot double-act
+      const prevTap = lastPlaceTapRef.current.get(panelKey) || 0;
+      if (nowPerf - prevTap < 350) {
+        return null;
+      }
+      lastPlaceTapRef.current.set(panelKey, nowPerf);
 
       // 2. While waiting before takeoff -> place or cancel current-round bet
       if (snap.phase === 'waiting') {
         if (isActiveThisRound) {
-          walletFn(p.stake, `${gameTitle} Bet Cancelled`);
+          if (intent === 'place') return null;
+          if (!p.freeBetVoucherId) {
+            walletFn(p.stake, `${gameTitle} Bet Cancelled`);
+          }
+          void publishCrashLiveBetCancel({
+            gameId,
+            roundKey: snap.roundKey,
+            panel: which,
+          });
           updatePanel(gameId, minBet, which, (prev) => ({
             ...prev,
             placedRoundKey: null,
             lastWinAmount: null,
+            freeBetVoucherId: null,
+            freeBetAmount: null,
           }));
           return null;
         }
+        if (intent === 'cancel') return null;
         if (p.stake < minBet) {
           return `Minimum ${gameTitle} stake is KSh ${minBet}.`;
         }
@@ -427,6 +543,13 @@ export const CrashBetProvider: React.FC<{
         const ok = walletFn(-p.stake, `${gameTitle} Bet (Panel ${which})`);
         if (ok) {
           casinoAudio.chip();
+          void publishCrashLiveBet({
+            gameId,
+            roundKey: snap.roundKey,
+            panel: which,
+            stake: p.stake,
+            isFreeBet: Boolean(p.freeBetVoucherId),
+          });
           updatePanel(gameId, minBet, which, (prev) => ({
             ...prev,
             placedRoundKey: snap.roundKey,
@@ -441,13 +564,21 @@ export const CrashBetProvider: React.FC<{
 
       // 3. While flying (with no open ticket) or crashed -> queue/cancel for next round
       if (p.queuedForNextRound) {
-        walletFn(p.stake, `${gameTitle} Next-Round Bet Cancelled`);
+        if (intent === 'place') return null;
+        if (!p.freeBetVoucherId) {
+          walletFn(p.stake, `${gameTitle} Next-Round Bet Cancelled`);
+        }
         updatePanel(gameId, minBet, which, (prev) => ({
           ...prev,
           queuedForNextRound: false,
           queuedFromRoundKey: null,
+          freeBetVoucherId: null,
+          freeBetAmount: null,
         }));
         return null;
+      }
+      if (intent === 'cancel') {
+        return 'Flight already started — active bet could not be cancelled.';
       }
       if (p.stake < minBet) {
         return `Minimum ${gameTitle} stake is KSh ${minBet}.`;
@@ -474,12 +605,61 @@ export const CrashBetProvider: React.FC<{
     [updatePanel]
   );
 
+  const placeFreeBet = useCallback(
+    (
+      gameId: string,
+      gameTitle: string,
+      minBet: number,
+      which: 1 | 2,
+      voucherId: string,
+      amount: number
+    ): string | null => {
+      const snap = getCrashRoundSnapshot(gameId);
+      const safeAmt = Math.max(minBet, Number(amount) || minBet);
+      casinoAudio.chip();
+      if (snap.phase === 'waiting') {
+        void publishCrashLiveBet({
+          gameId,
+          roundKey: snap.roundKey,
+          panel: which,
+          stake: safeAmt,
+          isFreeBet: true,
+        });
+        updatePanel(gameId, minBet, which, (prev) => ({
+          ...prev,
+          stake: safeAmt,
+          placedRoundKey: snap.roundKey,
+          cashedOutAt: null,
+          lastWinAmount: null,
+          queuedForNextRound: false,
+          queuedFromRoundKey: null,
+          freeBetVoucherId: voucherId,
+          freeBetAmount: safeAmt,
+        }));
+        return `Free Bet KES ${safeAmt.toLocaleString()} placed on ${gameTitle}!`;
+      }
+      updatePanel(gameId, minBet, which, (prev) => ({
+        ...prev,
+        stake: safeAmt,
+        queuedForNextRound: true,
+        queuedFromRoundKey: snap.roundKey,
+        cashedOutAt: null,
+        lastWinAmount: null,
+        freeBetVoucherId: voucherId,
+        freeBetAmount: safeAmt,
+      }));
+      return `Free Bet KES ${safeAmt.toLocaleString()} queued for next round!`;
+    },
+    [updatePanel]
+  );
+
   const getGameInPlayStake = useCallback(
     (gameId: string): number => {
       const pair = panelsByGame[gameId];
       if (!pair) return 0;
       let sum = 0;
       for (const p of [pair.panel1, pair.panel2]) {
+        if (p.freeBetVoucherId) continue;
         const isLiveBet = Boolean(p.placedRoundKey && p.cashedOutAt === null);
         if (isLiveBet || p.queuedForNextRound) {
           sum += p.stake;
@@ -494,6 +674,7 @@ export const CrashBetProvider: React.FC<{
     let total = 0;
     for (const pair of Object.values(panelsByGame)) {
       for (const p of [pair.panel1, pair.panel2]) {
+        if (p.freeBetVoucherId) continue;
         const isLiveBet = Boolean(p.placedRoundKey && p.cashedOutAt === null);
         if (isLiveBet || p.queuedForNextRound) {
           total += p.stake;
@@ -512,6 +693,7 @@ export const CrashBetProvider: React.FC<{
         getPanels,
         updatePanel,
         placeOrCashout,
+        placeFreeBet,
         tickAutoSettlement: settleSingleGame,
       }}
     >

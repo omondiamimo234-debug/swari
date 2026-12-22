@@ -447,10 +447,10 @@ function classifyFirestoreError(err: unknown): { status: 'permission_denied' | '
   };
 }
 
-export const DEFAULT_PRIMARY_PROJECT_ID = 'swaribet';
-export const DEFAULT_PRIMARY_DATABASE_ID = 'ai-studio-swaribet-58365b92-b48a-4b2a-b5fd-24f12cf8c6fd';
-export const DEFAULT_SECONDARY_PROJECT_ID = 'gen-lang-client-0944318272';
-export const DEFAULT_SECONDARY_DATABASE_ID = 'ai-studio-8ca8d73f-d019-4a23-bafc-1364be878146';
+export const DEFAULT_PRIMARY_PROJECT_ID = 'gen-lang-client-0944318272';
+export const DEFAULT_PRIMARY_DATABASE_ID = 'ai-studio-8ca8d73f-d019-4a23-bafc-1364be878146';
+export const DEFAULT_SECONDARY_PROJECT_ID = '';
+export const DEFAULT_SECONDARY_DATABASE_ID = '';
 
 function readStoredFirebaseEnv(): StoredFirebaseEnv {
   try {

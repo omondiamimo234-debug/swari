@@ -1,6 +1,10 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { CrashRoundPhase } from '../../../utils/crashScheduleEngine';
+import {
+  CrashRoundPhase,
+  computeCrashStageKinematics,
+  getCrashRoundSnapshot,
+} from '../../../utils/crashScheduleEngine';
 import { createCrashModel3D } from './crashModels3D';
 import { createLoopScheduler, createStudioWebGL } from './threeUtils';
 
@@ -17,7 +21,7 @@ interface CrashStage3DCanvasProps {
 const PARTICLE_COUNT = 44;
 const _dummyObj = new THREE.Object3D();
 
-export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = ({
+export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = React.memo(({
   gameId,
   accentColor,
   phase,
@@ -28,15 +32,15 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = ({
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
-  // Store reactive flight telemetry in a ref so React updates NEVER tear down WebGL
-  const stateRef = useRef({
+  // Fallback props ref (live 60fps loop samples getCrashRoundSnapshot directly for zero React-lag)
+  const fallbackRef = useRef({
     phase,
     multiplier,
     craftX,
     craftY,
     pitchDeg,
   });
-  stateRef.current = { phase, multiplier, craftX, craftY, pitchDeg };
+  fallbackRef.current = { phase, multiplier, craftX, craftY, pitchDeg };
 
   useEffect(() => {
     const container = mountRef.current;
@@ -84,10 +88,12 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = ({
     const pVX = new Float32Array(PARTICLE_COUNT);
     const pVY = new Float32Array(PARTICLE_COUNT);
     const pLife = new Float32Array(PARTICLE_COUNT);
+    const pParked = new Uint8Array(PARTICLE_COUNT);
     let spawnCursor = 0;
 
     for (let i = 0; i < PARTICLE_COUNT; i++) {
       pLife[i] = 0;
+      pParked[i] = 1;
       _dummyObj.position.set(0, -100, 0);
       _dummyObj.scale.setScalar(0.0001);
       _dummyObj.updateMatrix();
@@ -100,7 +106,7 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = ({
     let smoothY = -2.4;
     let smoothPitch = 0.1;
     let smoothRoll = 0.24;
-    let prevPhase: CrashRoundPhase = stateRef.current.phase;
+    let prevPhase: CrashRoundPhase = fallbackRef.current.phase;
     let lastTime = performance.now();
     let elapsed = 0;
 
@@ -128,7 +134,15 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = ({
       lastTime = now;
       elapsed += dt;
 
-      const cur = stateRef.current;
+      const snap = getCrashRoundSnapshot(gameId);
+      const kin = computeCrashStageKinematics(
+        gameId,
+        snap.phase,
+        snap.multiplier,
+        snap.elapsedFlightSec
+      );
+      const curPhase = snap.phase;
+      const curMult = Math.max(1.0, snap.multiplier);
 
       // Compute visible frustum dimensions at z = 0 so (craftX%, craftY%) maps 1:1 with the 2D curve!
       const vFovRad = THREE.MathUtils.degToRad(camera.fov);
@@ -136,17 +150,17 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = ({
       const visibleW = visibleH * camera.aspect;
 
       const isBalloon = gameId === 'balloon';
-      const targetWorldX = isBalloon ? 0 : ((cur.craftX / 100) - 0.5) * visibleW;
-      const targetWorldY = isBalloon ? -0.15 : (0.5 - (cur.craftY / 100)) * visibleH;
+      const targetWorldX = isBalloon ? 0 : ((kin.x / 100) - 0.5) * visibleW;
+      const targetWorldY = isBalloon ? -0.15 : (0.5 - (kin.y / 100)) * visibleH;
 
       // Snap cleanly when resetting to waiting so the plane doesn't slide backward across the stage
-      if (cur.phase === 'waiting' && prevPhase !== 'waiting') {
+      if (curPhase === 'waiting' && prevPhase !== 'waiting') {
         smoothX = targetWorldX;
         smoothY = targetWorldY;
       }
 
       // Burst explosion particles when balloon pops or missile/jet crashes
-      if (cur.phase === 'crashed' && prevPhase === 'flying' && (isBalloon || gameId === 'bazooka' || gameId === 'jetx')) {
+      if (curPhase === 'crashed' && prevPhase === 'flying' && (isBalloon || gameId === 'bazooka' || gameId === 'jetx')) {
         for (let i = 0; i < PARTICLE_COUNT; i++) {
           const ang = (i / PARTICLE_COUNT) * Math.PI * 2;
           const spd = 2.4 + (i % 5) * 0.9;
@@ -156,11 +170,12 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = ({
           pVX[i] = Math.cos(ang) * spd;
           pVY[i] = Math.sin(ang) * spd;
           pLife[i] = 1.0;
+          pParked[i] = 0;
         }
       }
-      prevPhase = cur.phase;
+      prevPhase = curPhase;
 
-      const dampSpeed = cur.phase === 'crashed' ? 7.5 : 14;
+      const dampSpeed = curPhase === 'crashed' ? 7.5 : 14;
       smoothX = THREE.MathUtils.damp(smoothX, targetWorldX, dampSpeed, dt);
       smoothY = THREE.MathUtils.damp(smoothY, targetWorldY, dampSpeed, dt);
 
@@ -175,9 +190,9 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = ({
       pivot.scale.setScalar(baseScale);
 
       // Realistic 3D camera-angled perspective + banking roll
-      const targetPitch = -THREE.MathUtils.degToRad(cur.pitchDeg);
+      const targetPitch = -THREE.MathUtils.degToRad(kin.pitchDeg);
       const targetRoll =
-        cur.phase === 'flying'
+        curPhase === 'flying'
           ? 0.28 + Math.sin(elapsed * 2.2) * 0.14
           : 0.22;
       smoothPitch = THREE.MathUtils.damp(smoothPitch, targetPitch, 9, dt);
@@ -190,10 +205,10 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = ({
         pivot.rotation.set(smoothRoll, -0.34, smoothPitch);
       }
 
-      model.update(elapsed, dt, cur.phase, cur.multiplier);
+      model.update(elapsed, dt, curPhase, curMult);
 
       // Emit exhaust / slipstream sparks during flight
-      if (cur.phase === 'flying' && !isBalloon) {
+      if (curPhase === 'flying' && !isBalloon) {
         for (let k = 0; k < 2; k++) {
           const idx = spawnCursor % PARTICLE_COUNT;
           spawnCursor += 1;
@@ -203,10 +218,12 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = ({
           pVX[idx] = -2.4 - Math.random() * 1.8;
           pVY[idx] = -0.55 + (Math.random() - 0.5) * 0.7;
           pLife[idx] = 0.75 + Math.random() * 0.35;
+          pParked[idx] = 0;
         }
       }
 
-      // Advance particle trail instances (zero allocations)
+      // Advance particle trail instances (skip matrix upload when all parked)
+      let matrixDirty = false;
       for (let i = 0; i < PARTICLE_COUNT; i++) {
         if (pLife[i] > 0) {
           pLife[i] -= dt * 1.65;
@@ -217,14 +234,20 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = ({
           _dummyObj.scale.setScalar(s);
           _dummyObj.updateMatrix();
           trailMesh.setMatrixAt(i, _dummyObj.matrix);
-        } else {
+          pParked[i] = 0;
+          matrixDirty = true;
+        } else if (pParked[i] === 0) {
+          pParked[i] = 1;
           _dummyObj.position.set(0, -100, 0);
           _dummyObj.scale.setScalar(0.0001);
           _dummyObj.updateMatrix();
           trailMesh.setMatrixAt(i, _dummyObj.matrix);
+          matrixDirty = true;
         }
       }
-      trailMesh.instanceMatrix.needsUpdate = true;
+      if (matrixDirty) {
+        trailMesh.instanceMatrix.needsUpdate = true;
+      }
 
       // Subtle living camera breathing for video-like cinema depth
       camera.position.x = Math.sin(elapsed * 0.55) * 0.14;
@@ -251,4 +274,6 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = ({
       className="absolute inset-0 z-20 pointer-events-none"
     />
   );
-};
+});
+
+CrashStage3DCanvas.displayName = 'CrashStage3DCanvas';

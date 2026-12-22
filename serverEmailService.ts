@@ -1,3 +1,6 @@
+import dns from 'node:dns';
+import fs from 'node:fs';
+import path from 'node:path';
 import nodemailer, { type Transporter } from 'nodemailer';
 
 export interface GmailConfigStatus {
@@ -57,10 +60,105 @@ function sanitizeSafeUrl(rawUrl?: string): string {
   return 'https://swaribet.shop/';
 }
 
+const PRIVATE_DIR = path.resolve(process.cwd(), 'private');
+const GMAIL_CONFIG_PATH = path.join(PRIVATE_DIR, 'gmail-config.json');
+
+interface StoredGmailConfig {
+  user: string;
+  pass: string;
+  fromName?: string;
+  updatedAtIso?: string;
+}
+
+function readStoredGmailConfig(): StoredGmailConfig | null {
+  try {
+    if (!fs.existsSync(GMAIL_CONFIG_PATH)) return null;
+    const raw = JSON.parse(fs.readFileSync(GMAIL_CONFIG_PATH, 'utf8')) as Partial<StoredGmailConfig>;
+    const user = String(raw?.user || '').trim();
+    const pass = String(raw?.pass || '').replace(/\s+/g, '').trim();
+    if (!user && !pass) return null;
+    return {
+      user,
+      pass,
+      fromName: typeof raw?.fromName === 'string' ? raw.fromName.trim() : undefined,
+      updatedAtIso: typeof raw?.updatedAtIso === 'string' ? raw.updatedAtIso : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveGmailCredentials(input: {
+  user?: string;
+  pass?: string;
+  fromName?: string;
+}): { ok: boolean; status?: GmailConfigStatus; error?: string } {
+  const prev = readStoredGmailConfig();
+  const nextUser =
+    input.user !== undefined && input.user.trim()
+      ? input.user.trim().toLowerCase()
+      : prev?.user || String(process.env.GMAIL_USER || '').trim().toLowerCase();
+  const nextPass =
+    input.pass !== undefined && input.pass.replace(/\s+/g, '').trim()
+      ? input.pass.replace(/\s+/g, '').trim()
+      : prev?.pass || String(process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '').trim();
+  const nextFromName =
+    input.fromName !== undefined && input.fromName.trim()
+      ? input.fromName.trim().slice(0, 60)
+      : prev?.fromName || String(process.env.GMAIL_FROM_NAME || 'SwariBet').trim() || 'SwariBet';
+
+  if (nextUser && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(nextUser)) {
+    return { ok: false, error: 'Enter a valid sender Gmail address (e.g. name@gmail.com).' };
+  }
+  if (nextPass && (nextPass.length < 12 || nextPass.length > 32)) {
+    return { ok: false, error: 'Gmail App Password must be 16 characters (spaces optional).' };
+  }
+  if (!nextUser && !nextPass) {
+    return { ok: false, error: 'Enter your sender Gmail address and 16-char App Password.' };
+  }
+
+  try {
+    if (!fs.existsSync(PRIVATE_DIR)) {
+      fs.mkdirSync(PRIVATE_DIR, { recursive: true, mode: 0o700 });
+    }
+    const payload: StoredGmailConfig = {
+      user: nextUser,
+      pass: nextPass,
+      fromName: nextFromName,
+      updatedAtIso: new Date().toISOString(),
+    };
+    fs.writeFileSync(GMAIL_CONFIG_PATH, JSON.stringify(payload, null, 2), { mode: 0o600 });
+    cachedTransporter = null;
+    cachedTransporterKey = '';
+    cachedModeIndex = -1;
+    return { ok: true, status: getGmailConfigStatus() };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message.slice(0, 140) : 'Failed to save Gmail credentials.',
+    };
+  }
+}
+
+export function clearGmailCredentials(): { ok: boolean; status: GmailConfigStatus } {
+  try {
+    if (fs.existsSync(GMAIL_CONFIG_PATH)) {
+      fs.unlinkSync(GMAIL_CONFIG_PATH);
+    }
+  } catch {
+    // ignore unlink failure
+  }
+  cachedTransporter = null;
+  cachedTransporterKey = '';
+  cachedModeIndex = -1;
+  return { ok: true, status: getGmailConfigStatus() };
+}
+
 export function getGmailCredentials(): { user: string; pass: string; fromName: string } {
-  const user = String(process.env.GMAIL_USER || '').trim();
-  const pass = String(process.env.GMAIL_APP_PASSWORD || '').replace(/\s+/g, '').trim();
-  const fromName = String(process.env.GMAIL_FROM_NAME || 'SwariBet').trim() || 'SwariBet';
+  const stored = readStoredGmailConfig();
+  const user = (stored?.user || String(process.env.GMAIL_USER || '')).trim();
+  const pass = (stored?.pass || String(process.env.GMAIL_APP_PASSWORD || '')).replace(/\s+/g, '').trim();
+  const fromName = (stored?.fromName || String(process.env.GMAIL_FROM_NAME || 'SwariBet')).trim() || 'SwariBet';
   return { user, pass, fromName };
 }
 
@@ -70,8 +168,8 @@ export function getGmailConfigStatus(): GmailConfigStatus {
     return {
       configured: false,
       fromName,
-      maskedUser: '',
-      reason: 'Set GMAIL_USER and GMAIL_APP_PASSWORD in server environment variables to send live Gmail emails.',
+      maskedUser: user ? `${user.slice(0, 2)}***` : '',
+      reason: 'Save your Gmail address and 16-char App Password inside Admin Studio or set server env vars.',
     };
   }
   const [local, domain] = user.split('@');
@@ -97,22 +195,89 @@ export function isDeliverablePlayerEmail(email?: string | null): boolean {
   return true;
 }
 
+const SMTP_GMAIL_HOST = 'smtp.gmail.com';
+const SMTP_TIMEOUT_MS = {
+  connectionTimeout: 10_000,
+  greetingTimeout: 10_000,
+  socketTimeout: 15_000,
+};
+
 let cachedTransporterKey = '';
 let cachedTransporter: Transporter | null = null;
+let cachedModeIndex = -1;
 
-function getGmailTransporter(): Transporter | null {
-  const { user, pass } = getGmailCredentials();
-  if (!user || !pass) return null;
-  const key = `${user}:${pass.length}`;
-  if (cachedTransporter && cachedTransporterKey === key) {
-    return cachedTransporter;
+interface GmailTransportMode {
+  label: string;
+  port: number;
+  secure: boolean;
+  requireTLS?: boolean;
+  preferIpv4: boolean;
+}
+
+const GMAIL_TRANSPORT_MODES: GmailTransportMode[] = [
+  { label: 'SMTPS 465 (IPv4)', port: 465, secure: true, preferIpv4: true },
+  { label: 'STARTTLS 587 (IPv4)', port: 587, secure: false, requireTLS: true, preferIpv4: true },
+  { label: 'SMTPS 465 (Auto DNS)', port: 465, secure: true, preferIpv4: false },
+  { label: 'STARTTLS 587 (Auto DNS)', port: 587, secure: false, requireTLS: true, preferIpv4: false },
+];
+
+async function resolveSmtpHost(preferIpv4: boolean): Promise<string> {
+  if (!preferIpv4) return SMTP_GMAIL_HOST;
+  try {
+    const res = await dns.promises.lookup(SMTP_GMAIL_HOST, { family: 4 });
+    if (res?.address) return res.address;
+  } catch {
+    // Fall back to hostname if IPv4 lookup fails
   }
-  cachedTransporterKey = key;
-  cachedTransporter = nodemailer.createTransport({
-    service: 'gmail',
+  return SMTP_GMAIL_HOST;
+}
+
+function isRetryableSmtpError(err: unknown): boolean {
+  const e = err as { code?: string; message?: string; responseCode?: number } | null;
+  if (!e) return true;
+  if (e.code === 'EAUTH' || e.responseCode === 535 || e.responseCode === 534) return false;
+  const msg = String(e.message || '');
+  if (/invalid login|username and password not accepted|app password/i.test(msg)) return false;
+  const code = String(e.code || '');
+  if (/^(ETIMEDOUT|ESOCKET|ECONNECTION|ECONNREFUSED|ECONNRESET|ENETUNREACH|EHOSTUNREACH|EAI_AGAIN)$/.test(code)) {
+    return true;
+  }
+  if (/timeout|timed out|greeting never received|connection closed|socket hang up/i.test(msg)) {
+    return true;
+  }
+  return false;
+}
+
+function formatGmailError(err: unknown): string {
+  const e = err as { code?: string; message?: string; responseCode?: number } | null;
+  const msg = String(e?.message || 'Failed to send Gmail message.');
+  if (e?.code === 'EAUTH' || e?.responseCode === 535 || /invalid login|not accepted/i.test(msg)) {
+    return 'Gmail login rejected. Turn on 2-Step Verification and paste a fresh 16-character Google App Password (not your regular Gmail password).';
+  }
+  if (isRetryableSmtpError(err)) {
+    return 'Connection timeout reaching smtp.gmail.com on both ports 465 and 587 (IPv4 & IPv6). Check firewall/outbound SMTP rules — some cloud hosts (such as Render Free) block outbound SMTP ports 465 and 587.';
+  }
+  return msg.slice(0, 240);
+}
+
+async function createGmailTransporterForMode(
+  mode: GmailTransportMode,
+  user: string,
+  pass: string
+): Promise<Transporter> {
+  const host = await resolveSmtpHost(mode.preferIpv4);
+  return nodemailer.createTransport({
+    host,
+    port: mode.port,
+    secure: mode.secure,
+    ...(mode.requireTLS ? { requireTLS: true } : {}),
     auth: { user, pass },
+    ...SMTP_TIMEOUT_MS,
+    tls: {
+      servername: SMTP_GMAIL_HOST,
+      minVersion: 'TLSv1.2',
+    },
   });
-  return cachedTransporter;
 }
 
 function resolveDefaultLogoUrl(): string {
@@ -187,37 +352,71 @@ export async function sendSwariBetEmail(params: SendEmailParams): Promise<SendEm
   if (!isDeliverablePlayerEmail(params.to)) {
     return { ok: false, sent: false, error: 'Recipient email is not deliverable.' };
   }
-  const transporter = getGmailTransporter();
-  if (!transporter) {
+  const { user, pass, fromName } = getGmailCredentials();
+  if (!user || !pass) {
     return {
       ok: false,
       sent: false,
-      error: 'Gmail is not configured. Set GMAIL_USER and GMAIL_APP_PASSWORD on the server.',
+      error: 'Gmail is not configured. Save your Gmail address and 16-char App Password inside Admin Studio or set server env vars.',
     };
   }
-  const { user, fromName } = getGmailCredentials();
   const safeUrl = sanitizeSafeUrl(params.ctaUrl);
   const textBody = `${params.headline}\n\n${params.body}\n\n${params.ctaLabel || 'Open SwariBet'}: ${safeUrl}\n\nSwariBet (18+ Play Responsibly)`;
+  const mailOptions = {
+    from: `"${fromName.replace(/"/g, '')}" <${user}>`,
+    to: params.to.trim(),
+    subject: String(params.subject || params.headline).slice(0, 140),
+    priority: 'high' as const,
+    headers: {
+      'X-Priority': '1 (Highest)',
+      'X-MSMail-Priority': 'High',
+      Importance: 'High',
+    },
+    text: textBody,
+    html: buildSwariBetEmailHtml(params),
+  };
 
-  try {
-    const info = await transporter.sendMail({
-      from: `"${fromName.replace(/"/g, '')}" <${user}>`,
-      to: params.to.trim(),
-      subject: String(params.subject || params.headline).slice(0, 140),
-      priority: 'high',
-      headers: {
-        'X-Priority': '1 (Highest)',
-        'X-MSMail-Priority': 'High',
-        Importance: 'High',
-      },
-      text: textBody,
-      html: buildSwariBetEmailHtml(params),
-    });
-    return { ok: true, sent: true, messageId: info.messageId };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to send Gmail message.';
-    return { ok: false, sent: false, error: msg.slice(0, 240) };
+  const key = `${user}:${pass}`;
+  if (cachedTransporterKey !== key) {
+    cachedTransporter = null;
+    cachedModeIndex = -1;
+    cachedTransporterKey = key;
   }
+
+  // Try the last known working mode first, then automatically fail over across 465/587 & IPv4/Auto DNS
+  const attemptOrder: number[] = [];
+  if (cachedModeIndex >= 0 && cachedModeIndex < GMAIL_TRANSPORT_MODES.length) {
+    attemptOrder.push(cachedModeIndex);
+  }
+  for (let i = 0; i < GMAIL_TRANSPORT_MODES.length; i += 1) {
+    if (!attemptOrder.includes(i)) attemptOrder.push(i);
+  }
+
+  let lastErr: unknown = null;
+  for (const modeIdx of attemptOrder) {
+    const mode = GMAIL_TRANSPORT_MODES[modeIdx];
+    try {
+      const transporter =
+        cachedTransporter && cachedModeIndex === modeIdx
+          ? cachedTransporter
+          : await createGmailTransporterForMode(mode, user, pass);
+      const info = await transporter.sendMail(mailOptions);
+      cachedTransporter = transporter;
+      cachedModeIndex = modeIdx;
+      return { ok: true, sent: true, messageId: info.messageId };
+    } catch (err) {
+      lastErr = err;
+      if (cachedModeIndex === modeIdx) {
+        cachedTransporter = null;
+        cachedModeIndex = -1;
+      }
+      if (!isRetryableSmtpError(err)) {
+        return { ok: false, sent: false, error: formatGmailError(err) };
+      }
+    }
+  }
+
+  return { ok: false, sent: false, error: formatGmailError(lastErr) };
 }
 
 export async function sendBulkSwariBetEmails(params: {

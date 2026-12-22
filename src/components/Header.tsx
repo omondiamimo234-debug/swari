@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, BellRing, Menu, Search, ShieldCheck, User } from 'lucide-react';
 import { NavSection } from '../types/sportsbook';
-import { PWAInstallButton } from './PWAInstallButton';
 import { withAssetVersion } from '../utils/assetVersion';
 
 interface HeaderProps {
@@ -60,7 +59,6 @@ export const Header: React.FC<HeaderProps> = ({
   logoUrl = '',
   appLogoUrl = '',
   brandVersion = '',
-  openingAnimationUrl = '',
   notificationsEnabled = false,
   unreadNotifCount = 0,
   onToggleNotifications,
@@ -77,14 +75,15 @@ export const Header: React.FC<HeaderProps> = ({
   useEffect(() => {
     setLogoLoadFailed(false);
   }, [displayLogo]);
-  const formattedWhole = Math.floor(balance).toLocaleString('en-KE');
-  const formattedExact = balance.toLocaleString('en-KE', {
-    minimumFractionDigits: balance > 0 ? 2 : 0,
+  const safeBalance = Number.isFinite(Number(balance)) ? Number(balance) : 0;
+  const formattedWhole = Math.floor(safeBalance).toLocaleString('en-KE');
+  const formattedExact = safeBalance.toLocaleString('en-KE', {
+    minimumFractionDigits: safeBalance > 0 ? 2 : 0,
     maximumFractionDigits: 2,
   });
 
   return (
-    <header className="sticky top-0 z-40 w-full max-w-full overflow-x-clip border-b border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-[#0B111B]/95 backdrop-blur-md">
+    <header className="sticky top-0 z-40 w-full max-w-full overflow-x-clip border-b border-slate-200 dark:border-[#30445F] bg-white/95 dark:bg-[#071426]/95 backdrop-blur-md">
       <div className="max-w-[1440px] w-full mx-auto px-2.5 sm:px-4 lg:px-6 h-14 flex items-center justify-between gap-1.5 sm:gap-4 min-w-0">
         {/* Zone 1: Mobile Menu + Brand Logo */}
         <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 shrink">
@@ -93,7 +92,7 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               onClick={onToggleMobileMenu}
               aria-label="Open navigation menu"
-              className="md:hidden min-w-[40px] min-h-[40px] -ml-1 flex items-center justify-center rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+              className="md:hidden min-w-[40px] min-h-[40px] -ml-1 flex items-center justify-center rounded-lg text-slate-700 dark:text-[#AAB6C8] hover:bg-slate-100 dark:hover:bg-[#172A42] hover:text-white cursor-pointer shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -101,7 +100,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={() => onSelectSection('sports')}
-            className="flex items-center gap-1.5 sm:gap-2 text-base sm:text-xl font-extrabold tracking-tight font-display text-slate-900 dark:text-white whitespace-nowrap min-w-0 max-w-full overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded"
+            className="flex items-center gap-1.5 sm:gap-2 text-base sm:text-xl font-extrabold tracking-tight font-display text-slate-900 dark:text-white whitespace-nowrap min-w-0 max-w-full overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A3F500] rounded"
           >
             {displayLogo && !logoLoadFailed ? (
               <img
@@ -115,7 +114,7 @@ export const Header: React.FC<HeaderProps> = ({
             ) : logoLoadFailed ? (
               <span
                 title={`Active logo failed to load: ${rawDisplayLogo}`}
-                className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-500 border border-rose-500/30 shrink-0"
+                className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/35 shrink-0"
               >
                 Logo error
               </span>
@@ -123,7 +122,7 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="truncate">
               {siteName === 'SwariBet' ? (
                 <>
-                  Swari<span className="text-amber-500 dark:text-amber-400">Bet</span>
+                  Swari<span className="text-[#A3F500]">Bet</span>
                 </>
               ) : (
                 siteName
@@ -144,32 +143,32 @@ export const Header: React.FC<HeaderProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectSection(item.id)}
-                className={`relative py-4 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded ${
+                className={`relative py-4 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A3F500] rounded ${
                   isActive
                     ? 'text-slate-950 dark:text-white font-semibold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    : 'text-slate-600 dark:text-[#AAB6C8] hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <span>{item.label}</span>
                 {item.id === 'live' && liveCount > 0 && (
-                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500 text-white leading-none tabular-nums">
+                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#EF4444] text-white leading-none tabular-nums">
                     {liveCount}
                   </span>
                 )}
                 {item.id === 'jackpots' && (
-                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 leading-none">
+                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#FFB020]/15 text-[#FFB020] border border-[#FFB020]/30 leading-none">
                     {formatCompactPrize(megaJackpotPrize)}
                   </span>
                 )}
                 {item.id === 'messages' && Boolean(unreadNotifCount && unreadNotifCount > 0) && (
-                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500 text-white leading-none tabular-nums">
+                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#EF4444] text-white leading-none tabular-nums">
                     {unreadNotifCount! > 9 ? '9+' : unreadNotifCount}
                   </span>
                 )}
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute inset-x-0 bottom-0 h-0.5 bg-amber-500 dark:bg-amber-400"
+                    className="absolute inset-x-0 bottom-0 h-0.5 bg-[#A3F500] shadow-[0_0_8px_rgba(163,245,0,0.65)]"
                   />
                 )}
               </button>
@@ -181,27 +180,24 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={() => onSelectSection('admin')}
               className={`relative py-4 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 activeSection === 'admin'
-                  ? 'text-amber-500 font-semibold'
-                  : 'text-amber-600 dark:text-amber-400 hover:opacity-80'
+                  ? 'text-[#A3F500] font-semibold'
+                  : 'text-[#FFB020] hover:text-[#A3F500]'
               }`}
             >
               <ShieldCheck className="w-4 h-4" />
               <span>Admin</span>
+              {activeSection === 'admin' && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 bottom-0 h-0.5 bg-[#A3F500]"
+                />
+              )}
             </button>
           )}
         </nav>
 
-        {/* Zone 3: Install App + Logged-in Balance + Account Icon */}
+        {/* Zone 3: Logged-in Balance + Notifications + Account Icon */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <PWAInstallButton
-            variant="header"
-            siteName={siteName}
-            logoUrl={logoUrl}
-            appLogoUrl={appLogoUrl}
-            brandVersion={brandVersion}
-            openingAnimationUrl={openingAnimationUrl}
-          />
-
           {isLoggedIn && (
             <button
               type="button"
@@ -211,10 +207,10 @@ export const Header: React.FC<HeaderProps> = ({
                   ? `${lastWalletEvent.label} (${lastWalletEvent.delta < 0 ? '-' : '+'}KES ${Math.abs(lastWalletEvent.delta).toLocaleString('en-KE')})`
                   : 'Open Wallet & M-Pesa'
               }
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700/80 bg-slate-100 dark:bg-[#151E2E] hover:border-amber-500/50 px-3 min-h-[34px] py-1.5 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-[#30445F] bg-slate-100 dark:bg-[#14243A] hover:border-[#A3F500] px-3 min-h-[36px] py-1.5 transition-colors cursor-pointer"
             >
               <span className="text-[11px] sm:text-xs font-mono font-bold text-slate-900 dark:text-white tabular-nums whitespace-nowrap">
-                <span className="text-slate-500 dark:text-slate-400 font-semibold mr-1">KES</span>
+                <span className="text-slate-500 dark:text-[#A3F500] font-bold mr-1">KES</span>
                 <span className="sm:hidden">{formattedWhole}</span>
                 <span className="hidden sm:inline">{formattedExact}</span>
               </span>
@@ -223,8 +219,8 @@ export const Header: React.FC<HeaderProps> = ({
                   key={lastWalletEvent.id}
                   className={`font-mono text-[10px] font-extrabold tabular-nums px-1.5 py-0.5 rounded-full leading-none ${
                     lastWalletEvent.delta < 0
-                      ? 'bg-rose-500/15 text-rose-500'
-                      : 'bg-emerald-500/15 text-emerald-500'
+                      ? 'bg-[#EF4444]/15 text-[#EF4444]'
+                      : 'bg-[#22C55E]/15 text-[#22C55E]'
                   }`}
                 >
                   {lastWalletEvent.delta < 0 ? '-' : '+'}
@@ -240,7 +236,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={() => onSelectSection('admin')}
               aria-label="Admin Studio"
               title="Admin Studio"
-              className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-500 cursor-pointer"
+              className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full border border-[#FFB020]/40 bg-[#FFB020]/10 text-[#FFB020] cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
             </button>
@@ -254,13 +250,13 @@ export const Header: React.FC<HeaderProps> = ({
               title="Messages & Notifications"
               className={`relative min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full border transition-colors cursor-pointer ${
                 notificationsEnabled
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25'
-                  : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-[#151E2E] text-slate-600 dark:text-slate-300 hover:border-amber-500/50'
+                  ? 'border-[#22C55E]/40 bg-[#22C55E]/15 text-[#22C55E] hover:bg-[#22C55E]/25'
+                  : 'border-slate-200 dark:border-[#30445F] bg-slate-100 dark:bg-[#14243A] text-slate-600 dark:text-[#AAB6C8] hover:border-[#A3F500]'
               }`}
             >
               {notificationsEnabled ? <BellRing className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
               {Boolean(unreadNotifCount && unreadNotifCount > 0) && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-black leading-4 text-center">
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#EF4444] text-white text-[10px] font-black leading-4 text-center">
                   {unreadNotifCount! > 9 ? '9+' : unreadNotifCount}
                 </span>
               )}
@@ -274,8 +270,8 @@ export const Header: React.FC<HeaderProps> = ({
             title={isLoggedIn ? 'Profile & Wallet' : 'Account / Sign in'}
             className={`min-w-[40px] min-h-[40px] flex items-center justify-center rounded-full border transition-colors cursor-pointer ${
               activeSection === 'profile' || activeSection === 'login' || activeSection === 'register'
-                ? 'bg-amber-500 border-amber-400 text-slate-950'
-                : 'border-amber-500/40 bg-amber-500/15 text-amber-500 hover:bg-amber-500/25'
+                ? 'bg-[#A3F500] border-[#C6FF4D] text-[#071426] shadow-[0_0_12px_rgba(163,245,0,0.4)]'
+                : 'border-[#A3F500]/40 bg-[#A3F500]/10 text-[#A3F500] hover:bg-[#A3F500]/20'
             }`}
           >
             <User className="w-4 h-4" />
@@ -286,7 +282,7 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               onClick={onToggleSearch}
               aria-label="Search matches"
-              className="md:hidden min-w-[40px] min-h-[40px] -mr-1 flex items-center justify-center rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="md:hidden min-w-[40px] min-h-[40px] -mr-1 flex items-center justify-center rounded-lg text-slate-700 dark:text-[#AAB6C8] hover:bg-slate-100 dark:hover:bg-[#172A42] cursor-pointer"
             >
               <Search className="w-4 h-4" />
             </button>

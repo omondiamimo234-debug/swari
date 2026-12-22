@@ -910,12 +910,12 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
                           {sym.label.split(' ')[0]}
                         </span>
                         {sym.isWild && (
-                          <span className="absolute top-1 right-1 text-[8px] font-black bg-amber-400 text-slate-950 px-1 rounded">
+                          <span className="absolute top-1 right-1 text-[8px] font-black bg-[#FFB020] text-[#071426] px-1 rounded">
                             WILD
                           </span>
                         )}
                         {sym.isScatter && (
-                          <span className="absolute top-1 right-1 text-[8px] font-black bg-pink-500 text-white px-1 rounded">
+                          <span className="absolute top-1 right-1 text-[8px] font-black bg-[#00B8FF] text-[#071426] px-1 rounded">
                             SCAT
                           </span>
                         )}
@@ -934,15 +934,15 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
             <div
               className={`px-3.5 py-2 rounded-lg text-xs font-bold flex flex-wrap items-center gap-2 ${
                 statusMsg.type === 'err'
-                  ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
+                  ? 'bg-[#EF4444]/20 border border-[#EF4444]/40 text-white'
                   : statusMsg.type === 'ok'
-                  ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
-                  : 'bg-white/10 border border-white/10 text-slate-200'
+                  ? 'bg-[#22C55E]/20 border border-[#22C55E]/45 text-white'
+                  : 'bg-[#14243A]/85 border border-[#30445F] text-[#AAB6C8]'
               }`}
             >
               <span>{statusMsg.text}</span>
               {winningLineNames.length > 0 && (
-                <span className="text-[11px] font-normal text-amber-200">
+                <span className="text-[11px] font-normal text-[#FFB020]">
                   · {winningLineNames.slice(0, 2).join(' + ')}
                 </span>
               )}
@@ -950,20 +950,20 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
                 <button
                   type="button"
                   onClick={onOpenWallet}
-                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                  className="px-2.5 py-1 rounded bg-[#A3F500] hover:bg-[#B7FF2E] text-[#071426] text-[11px] font-extrabold cursor-pointer"
                 >
                   Deposit M-Pesa
                 </button>
               )}
             </div>
           ) : (
-            <div className="text-xs text-slate-300">
+            <div className="text-xs text-[#AAB6C8]">
               Match 3+ symbols across 5 paylines or land 3+ Scatters anywhere.
             </div>
           )}
 
           {lastWin > 0 && (
-            <div className="font-mono text-sm font-black text-amber-300 tabular-nums">
+            <div className="font-mono text-sm font-black text-[#A3F500] tabular-nums">
               LAST WIN: KSh {lastWin.toLocaleString()}
             </div>
           )}
@@ -972,7 +972,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
         {/* Control Deck */}
         <div className="mt-4 pt-4 border-t border-white/10 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-slate-300 font-semibold mr-1">Bet (KES):</span>
+            <span className="text-xs text-[#AAB6C8] font-semibold mr-1">Bet (KES):</span>
             {[20, 50, 100, 250, 500, 1000].map((v) => (
               <button
                 key={v}
@@ -984,8 +984,8 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
                 }}
                 className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold tabular-nums border cursor-pointer disabled:opacity-50 ${
                   stake === v
-                    ? 'bg-emerald-500 border-emerald-400 text-slate-950'
-                    : 'bg-black/35 border-white/15 text-white hover:bg-black/50'
+                    ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
+                    : 'bg-[#071426]/80 border-[#30445F] text-white hover:border-[#A3F500]/50'
                 }`}
               >
                 {v}
@@ -999,8 +999,8 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
               onClick={() => setTurbo((t) => !t)}
               className={`px-3 py-2.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer ${
                 turbo
-                  ? 'bg-amber-500/25 border-amber-400 text-amber-200'
-                  : 'bg-black/35 border-white/15 text-slate-300'
+                  ? 'bg-[#FFB020]/20 border-[#FFB020] text-[#FFB020]'
+                  : 'bg-[#071426]/80 border-[#30445F] text-[#AAB6C8]'
               }`}
             >
               <Zap className="w-3.5 h-3.5" />
@@ -1011,7 +1011,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
               <button
                 type="button"
                 onClick={() => setAutoSpinsLeft(0)}
-                className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
                 Stop Auto ({autoSpinsLeft})
@@ -1024,7 +1024,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
                   setAutoSpinsLeft(9);
                   void triggerSpin();
                 }}
-                className="px-3.5 py-2.5 rounded-xl bg-black/40 hover:bg-black/60 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                className="px-3.5 py-2.5 rounded-xl bg-[#14243A] hover:bg-[#172A42] border border-[#30445F] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
               >
                 <RotateCw className="w-3.5 h-3.5" />
                 Auto 10
@@ -1035,7 +1035,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
               type="button"
               disabled={isSpinning || isPaused}
               onClick={() => void triggerSpin()}
-              className="flex-1 sm:flex-initial px-7 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-sm font-black inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-emerald-500/25"
+              className="flex-1 sm:flex-initial px-7 py-2.5 rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               {isSpinning ? (
                 <>
@@ -1055,14 +1055,14 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
       </div>
 
       {recentWins.length > 0 && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-3 flex items-center gap-3 overflow-x-auto no-scrollbar text-xs">
-          <span className="text-slate-500 dark:text-slate-400 shrink-0 font-semibold">
+        <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-3 flex items-center gap-3 overflow-x-auto no-scrollbar text-xs">
+          <span className="text-slate-500 dark:text-[#AAB6C8] shrink-0 font-semibold">
             Recent Slot Hits:
           </span>
           {recentWins.map((item, i) => (
             <span
               key={i}
-              className="font-mono font-bold text-emerald-600 dark:text-emerald-400 shrink-0 tabular-nums"
+              className="font-mono font-bold text-[#22C55E] shrink-0 tabular-nums"
             >
               +KSh {item.win.toLocaleString()}
             </span>

@@ -41,23 +41,23 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#0B111B] p-6">
-          <div className="max-w-md w-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-6 text-center flex flex-col items-center gap-4 shadow-xl">
-            <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-500 flex items-center justify-center">
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#071426] p-6">
+          <div className="max-w-md w-full rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-6 text-center flex flex-col items-center gap-4 shadow-2xl">
+            <div className="w-12 h-12 rounded-xl bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30 flex items-center justify-center">
               <AlertTriangle className="w-6 h-6" />
             </div>
             <div>
               <h1 className="text-lg font-bold text-slate-900 dark:text-white">
                 Something went wrong
               </h1>
-              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+              <p className="text-xs text-slate-600 dark:text-[#AAB6C8] mt-1 leading-relaxed">
                 {this.state.message}
               </p>
             </div>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl sb-btn-lime text-xs font-extrabold cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Reload SwariBet

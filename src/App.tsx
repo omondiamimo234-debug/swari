@@ -72,6 +72,7 @@ import {
 import { AuthView } from './components/AuthView';
 import { BetSlipPanel } from './components/BetSlipPanel';
 import { FlashAdvertOverlay } from './components/FlashAdvertOverlay';
+import { AdSenseZone } from './components/AdSenseZone';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import type { JackpotTicketSubmission } from './components/JackpotsView';
@@ -81,6 +82,7 @@ import { MyBetsView } from './components/MyBetsView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OpeningSplash } from './components/OpeningSplash';
 import { PWAAutoInstallBanner } from './components/PWAAutoInstallBanner';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { NotificationOptInPrompt } from './components/NotificationOptInPrompt';
 import { MessagesView } from './components/MessagesView';
 import {
@@ -129,6 +131,7 @@ import {
   UploadedMediaRecord,
   WalletLedgerEntry,
   WalletTransaction,
+  WelcomeBonusStatus,
 } from './types/sportsbook';
 import {
   defaultSportDurationMs,
@@ -234,13 +237,15 @@ const MATCHES_CACHE_KEY = 'swaribet_cache_matches_v1';
 const SITE_CONFIG_CACHE_KEY = 'swaribet_cache_site_config_v1';
 const JACKPOTS_CACHE_KEY = 'swaribet_cache_jackpots_v1';
 const PAYMENT_STATUS_CACHE_KEY = 'swaribet_cache_pay_status_v1';
-const ADMIN_EMAILS = ['amivoncompanyltd@gmail.com', 'amishnetke@gmail.com'];
+const ADMIN_EMAILS = ['omondiamimo234@gmail.com', 'amivoncompanyltd@gmail.com', 'amishnetke@gmail.com'];
+
+const DEFAULT_BRAND_LOGO_URL = '/swaribet-logo.png';
 
 const DEFAULT_SITE_CONFIG: SiteConfig = {
   siteName: 'SwariBet',
-  logoUrl: '',
-  faviconUrl: '',
-  appLogoUrl: '',
+  logoUrl: DEFAULT_BRAND_LOGO_URL,
+  faviconUrl: '/favicon-192x192.png',
+  appLogoUrl: DEFAULT_BRAND_LOGO_URL,
   logoHistory: [],
   openingAnimation: 'kinetic',
   openingAnimationUrl: '',
@@ -511,19 +516,34 @@ function sanitizeOpeningStyle(raw: unknown): OpeningAnimationStyle {
   return 'kinetic';
 }
 
+function hashLogoUrlKey(url: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < url.length; i += 1) {
+    h ^= url.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
 function normalizeLogoHistoryList(
   rawList: unknown,
   fallbackUrls: Array<{ url: string; label: string; uploadedAtIso?: string }>
 ): LogoHistoryEntry[] {
-  const seen = new Set<string>();
+  const seenUrls = new Set<string>();
+  const seenIds = new Set<string>();
   const out: LogoHistoryEntry[] = [];
   const push = (urlRaw: unknown, idRaw?: unknown, labelRaw?: unknown, isoRaw?: unknown) => {
     const url = String(urlRaw || '').trim().slice(0, 500);
-    if (!url || seen.has(url)) return;
-    seen.add(url);
-    const id =
-      String(idRaw || `logo_${url.slice(-12).replace(/[^a-zA-Z0-9_-]/g, '')}`).trim().slice(0, 64) ||
-      `logo_${out.length + 1}`;
+    if (!url || seenUrls.has(url)) return;
+    seenUrls.add(url);
+    const baseHash = `logo_${hashLogoUrlKey(url)}`;
+    const rawStr = typeof idRaw === 'string' ? idRaw.trim().slice(0, 64) : '';
+    let id = !rawStr || rawStr === 'logo_w1000x1000' || seenIds.has(rawStr) ? baseHash : rawStr;
+    let suffix = 2;
+    while (seenIds.has(id)) {
+      id = `${baseHash}_${suffix++}`;
+    }
+    seenIds.add(id);
     const label = String(labelRaw || '').trim().slice(0, 60);
     const uploadedAtIso =
       typeof isoRaw === 'string' && isoRaw.trim() ? isoRaw : new Date().toISOString();
@@ -546,9 +566,9 @@ function normalizeLogoHistoryList(
 }
 
 function normalizeSiteConfig(raw: Partial<SiteConfig> | null | undefined): SiteConfig {
-  const logoUrl = String(raw?.logoUrl || '');
-  const faviconUrl = String(raw?.faviconUrl || '');
-  const appLogoUrl = String(raw?.appLogoUrl || '');
+  const logoUrl = String(raw?.logoUrl || '').trim() || DEFAULT_BRAND_LOGO_URL;
+  const faviconUrl = String(raw?.faviconUrl || '').trim() || '/favicon-192x192.png';
+  const appLogoUrl = String(raw?.appLogoUrl || '').trim() || logoUrl || DEFAULT_BRAND_LOGO_URL;
   const updatedAtIso = String(raw?.updatedAtIso || '');
   return {
     siteName: String(raw?.siteName || 'SwariBet'),
@@ -738,9 +758,11 @@ export default function App() {
   const placedBetsRef = useRef<PlacedBet[]>([]);
   placedBetsRef.current = placedBets;
   const optimisticBetIdsRef = useRef<Set<string>>(new Set());
+  const serverSavedBetsRef = useRef<PlacedBet[]>([]);
   const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
   const [serverDeposits, setServerDeposits] = useState<WalletTransaction[]>([]);
   const serverUnappliedFloorRef = useRef<number | null>(null);
+  const activeUidRef = useRef<string | null>(null);
   const [uploadedMedia, setUploadedMedia] = useState<UploadedMediaRecord[]>([]);
   const [avatarUuid, setAvatarUuid] = useState<string | null>(null);
   const [uploadsLoading, setUploadsLoading] = useState(false);
@@ -753,6 +775,18 @@ export default function App() {
   const profileBalanceRef = useRef<number>(0);
   const profileFakeBalanceRef = useRef<number>(0);
   const reconcileInFlightRef = useRef<boolean>(false);
+  const hasReconciledWithServerRef = useRef<boolean>(false);
+  const serverAuthoritativeBalanceRef = useRef<{
+    uid: string;
+    balance: number;
+    fakeBalance: number;
+    updatedAtMs: number;
+  } | null>(null);
+  const rawFirestoreBalanceRef = useRef<{
+    uid: string;
+    balance: number;
+    fakeBalance: number;
+  } | null>(null);
   const inFlightWalletOpsRef = useRef<number>(0);
   const walletQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [walletLedger, setWalletLedger] = useState<WalletLedgerEntry[]>([]);
@@ -761,6 +795,44 @@ export default function App() {
   const transactionsRef = useRef<WalletTransaction[]>([]);
   transactionsRef.current = transactions;
   const [depositAccounts, setDepositAccounts] = useState<AdminDepositAccount[]>([]);
+  const tabSessionIdRef = useRef<string>('');
+  if (!tabSessionIdRef.current && typeof window !== 'undefined') {
+    try {
+      const existing = window.sessionStorage.getItem('swaribet_tab_session_id');
+      if (existing && existing.length >= 8) {
+        tabSessionIdRef.current = existing;
+      } else {
+        const created =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `tab_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        window.sessionStorage.setItem('swaribet_tab_session_id', created);
+        tabSessionIdRef.current = created;
+      }
+    } catch {
+      tabSessionIdRef.current = `tab_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    }
+  }
+  const browserDeviceIdRef = useRef<string>('');
+  if (!browserDeviceIdRef.current && typeof window !== 'undefined') {
+    try {
+      const existingDev = window.localStorage.getItem('swaribet_browser_device_id');
+      if (existingDev && existingDev.length >= 8) {
+        browserDeviceIdRef.current = existingDev;
+      } else {
+        const createdDev =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? `dev_${crypto.randomUUID()}`
+            : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        window.localStorage.setItem('swaribet_browser_device_id', createdDev);
+        browserDeviceIdRef.current = createdDev;
+      }
+    } catch {
+      browserDeviceIdRef.current = `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    }
+  }
+  const sessionClaimGraceUntilRef = useRef<number>(0);
+  const [sessionClosedNotice, setSessionClosedNotice] = useState<string | null>(null);
 
   const displayTransactions = useMemo(() => {
     if (serverDeposits.length === 0) return transactions;
@@ -813,6 +885,15 @@ export default function App() {
   const [walletInitialTab, setWalletInitialTab] = useState<'deposit' | 'withdraw' | 'history'>(
     'deposit'
   );
+  const [welcomeBonusStatus, setWelcomeBonusStatus] = useState<WelcomeBonusStatus>({
+    eligible: false,
+    claimed: false,
+    amount: 0,
+    casinoWagerProgress: 0,
+    casinoWagerRequired: 0,
+    remainingWager: 0,
+    withdrawalUnlocked: true,
+  });
   const [supportTopic, setSupportTopic] = useState<SupportTopic | null>(null);
   const [betEvaluations, setBetEvaluations] = useState<Record<string, BetEvaluationResult>>({});
   const [evaluatingBets, setEvaluatingBets] = useState(false);
@@ -852,6 +933,9 @@ export default function App() {
   const [inboxMessages, setInboxMessages] = useState<NotificationMessageItem[]>([]);
   const [unreadNotifCount, setUnreadNotifCount] = useState<number>(0);
   const [liveToastNotif, setLiveToastNotif] = useState<NotificationMessageItem | null>(null);
+  const liveToastNotifRef = useRef<NotificationMessageItem | null>(null);
+  liveToastNotifRef.current = liveToastNotif;
+  const toastQueueRef = useRef<NotificationMessageItem[]>([]);
   const activeSectionRef = useRef<NavSection>(activeSection);
   activeSectionRef.current = activeSection;
   const resolvedAppIcon = useMemo(() => {
@@ -865,6 +949,12 @@ export default function App() {
   }, [siteConfig.appLogoUrl, siteConfig.faviconUrl, siteConfig.logoUrl, siteConfig.updatedAtIso]);
   const resolvedAppIconRef = useRef<string>(resolvedAppIcon);
   resolvedAppIconRef.current = resolvedAppIcon;
+
+  const dismissLiveToast = useCallback(() => {
+    const next = toastQueueRef.current.shift() || null;
+    liveToastNotifRef.current = next;
+    setLiveToastNotif(next);
+  }, []);
 
   const pushInboxMessage = useCallback((msg: NotificationMessageItem, showToast = true) => {
     setInboxMessages((prev) => {
@@ -881,11 +971,20 @@ export default function App() {
       }
     }
     if (showToast) {
-      setLiveToastNotif(msg);
+      if (liveToastNotifRef.current && liveToastNotifRef.current.id !== msg.id) {
+        if (!toastQueueRef.current.some((item) => item.id === msg.id)) {
+          toastQueueRef.current.push(msg);
+        }
+      } else {
+        liveToastNotifRef.current = msg;
+        setLiveToastNotif(msg);
+      }
     }
   }, []);
 
   const markMessagesAsRead = useCallback(() => {
+    toastQueueRef.current = [];
+    liveToastNotifRef.current = null;
     setLiveToastNotif(null);
     setUnreadNotifCount(0);
     setInboxMessages((prev) => {
@@ -1040,7 +1139,11 @@ export default function App() {
     [transactions]
   );
   const welcomeBonusAvailable =
-    profile?.welcomeBonusAvailable === true && !hasPriorDepositOrBonus;
+    !welcomeBonusStatus.claimed &&
+    !hasPriorDepositOrBonus &&
+    (welcomeBonusStatus.eligible ||
+      profile?.welcomeBonusAvailable === true ||
+      (profile?.balance ?? 0) === 0);
   const dailyLimit = profile?.dailyLimit ?? 10000;
 
   const openWalletModal = useCallback((initial: 'deposit' | 'withdraw' | 'history' = 'deposit') => {
@@ -1172,6 +1275,8 @@ export default function App() {
         kind?: 'real' | 'fake' | 'wager';
         isDeposit?: boolean;
         isWithdrawal?: boolean;
+        isCasinoWager?: boolean;
+        isCasinoCancelRefund?: boolean;
         paymentRef?: string;
         balance?: number;
         fakeBalance?: number;
@@ -1197,7 +1302,11 @@ export default function App() {
             realBalance: number;
             updatedAtMs: number;
           };
+          welcomeBonus?: WelcomeBonusStatus;
         }>(res);
+        if (json?.welcomeBonus) {
+          setWelcomeBonusStatus(json.welcomeBonus);
+        }
         return json?.wallet || null;
       } catch {
         return null;
@@ -1211,19 +1320,23 @@ export default function App() {
     async (userOverride?: FirebaseUser | null, force = false) => {
       const targetUser = userOverride ?? auth.currentUser;
       if (!targetUser || reconcileInFlightRef.current) return;
+      const uid = targetUser.uid;
+      if (activeUidRef.current && activeUidRef.current !== uid) return;
       const now = Date.now();
       if (!force && now - lastReconcileAtRef.current < 10_000) return;
       lastReconcileAtRef.current = now;
       reconcileInFlightRef.current = true;
       try {
         const token = await targetUser.getIdToken();
+        if (activeUidRef.current !== uid) return;
         const res = await fetch(`/api/player/wallet/reconcile?_t=${Date.now()}`, {
           headers: { Authorization: `Bearer ${token}` },
           cache: 'no-store',
         });
-        if (!res.ok) return;
+        if (!res.ok || activeUidRef.current !== uid) return;
         const json = await safeParseJson<{
           ok?: boolean;
+          authoritative?: boolean;
           wallet?: {
             uid: string;
             balance: number;
@@ -1236,6 +1349,7 @@ export default function App() {
             reference: string;
             provider: string;
             amount: number;
+            bonusAwarded?: number;
             phone?: string;
             currency?: string;
             countryCode?: string;
@@ -1253,6 +1367,7 @@ export default function App() {
             reference: string;
             provider: string;
             amount: number;
+            bonusAwarded?: number;
             currency?: string;
             countryCode?: string;
             phone?: string;
@@ -1262,8 +1377,12 @@ export default function App() {
             updatedAt?: number;
           }>;
           unappliedAdjustments?: AdminWalletAdjustmentRecord[];
+          welcomeBonus?: WelcomeBonusStatus;
         }>(res);
-        if (!json?.ok) return;
+        if (!json?.ok || activeUidRef.current !== uid) return;
+        if (json.welcomeBonus) {
+          setWelcomeBonusStatus(json.welcomeBonus);
+        }
 
         if (Array.isArray(json.recentDeposits)) {
           const mapProviderMode = (provider: string): WalletTransaction['providerMode'] => {
@@ -1322,7 +1441,7 @@ export default function App() {
           }
         }
 
-        const uid = targetUser.uid;
+        if (activeUidRef.current !== uid) return;
         const userRef = doc(db, 'users', uid);
         const appliedPaymentRefs: string[] = [];
         const appliedAdjustmentIds: string[] = [];
@@ -1337,6 +1456,7 @@ export default function App() {
           const safeRefId = dep.reference.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
           const depTxId = `tx_dep_${safeRefId}`;
           const depAmount = Number(Number(dep.amount).toFixed(2));
+          const depBonus = Number(Number(dep.bonusAwarded || 0).toFixed(2));
           let txSucceeded = false;
           inFlightWalletOpsRef.current += 1;
           try {
@@ -1349,7 +1469,10 @@ export default function App() {
               }
               if (!userSnap.exists()) throw new Error('User wallet profile not found.');
               const current = userSnap.data() as UserProfileDoc;
-              const nextBal = Math.min(50_000_000, Number(((current.balance || 0) + depAmount).toFixed(2)));
+              const nextBal = Math.min(
+                50_000_000,
+                Number(((current.balance || 0) + depAmount + depBonus).toFixed(2))
+              );
               const safeFake = Math.max(0, Math.min(nextBal, Number(current.fakeBalance || 0)));
               tx.update(userRef, {
                 balance: nextBal,
@@ -1374,6 +1497,22 @@ export default function App() {
                 timestamp: nowLabel,
                 createdAt: serverTimestamp(),
               });
+              if (depBonus > 0) {
+                const bonusTxId = `tx_bon_${safeRefId}`;
+                tx.set(doc(db, 'users', uid, 'transactions', bonusTxId), {
+                  id: bonusTxId,
+                  userId: uid,
+                  type: 'win',
+                  amount: depBonus,
+                  currency: dep.currency || 'KES',
+                  countryCode: dep.countryCode || countryCode || 'KE',
+                  reference: '1st-Time Deposit Bonus (Play KES 10,000 in Casino to withdraw)',
+                  providerMode: 'wallet',
+                  status: 'completed',
+                  timestamp: nowLabel,
+                  createdAt: serverTimestamp(),
+                });
+              }
             });
             txSucceeded = true;
           } catch (err) {
@@ -1389,7 +1528,10 @@ export default function App() {
                   }
                   if (!userSnap.exists()) throw new Error('User wallet profile not found.');
                   const current = userSnap.data() as UserProfileDoc;
-                  const nextBal = Math.min(50_000_000, Number(((current.balance || 0) + depAmount).toFixed(2)));
+                  const nextBal = Math.min(
+                    50_000_000,
+                    Number(((current.balance || 0) + depAmount + depBonus).toFixed(2))
+                  );
                   tx.update(userRef, {
                     balance: nextBal,
                     welcomeBonusAvailable: false,
@@ -1561,23 +1703,50 @@ export default function App() {
           }
         }
 
+        if (activeUidRef.current !== uid) return;
+        hasReconciledWithServerRef.current = true;
         if (json.wallet && pendingOpsRef.current.length === 0 && inFlightWalletOpsRef.current === 0) {
           const srvBal = Number(Math.max(0, json.wallet.balance || 0).toFixed(2));
           const srvFake = Number(Math.max(0, Math.min(srvBal, json.wallet.fakeBalance || 0)).toFixed(2));
+          const srvUpdatedAtMs = Number(json.wallet.updatedAtMs) || 0;
           const curLocal = readPersistedUserWallet(uid);
-          const curKnownBal = optimisticBalanceRef.current ?? profileBalanceRef.current;
+          const srvLedger = Array.isArray(json.wallet.ledger) ? json.wallet.ledger : [];
+          const hasAuthoritativeLedger = srvLedger.length > 0;
+          const isServerAuthoritative = Boolean(json.authoritative || hasAuthoritativeLedger);
 
           if (srvFake !== profileFakeBalanceRef.current) {
+            profileFakeBalanceRef.current = srvFake;
             optimisticFakeBalanceRef.current = srvFake;
             setOptimisticFakeBalance(srvFake);
             setProfile((prev) => (prev ? { ...prev, fakeBalance: srvFake } : prev));
           }
 
-          if (
+          // CRITICAL: Never resurrect an old non-zero balance over a freshly spent KSh 0.00 or KSh 40.00 balance.
+          // Always adopt the server's exact balance when the server confirms authoritative wallet history.
+          const localUpdatedMs = curLocal?.updatedAtMs || 0;
+          const shouldAdoptServerWallet =
+            isServerAuthoritative ||
             unappliedDeposits.length > 0 ||
             unappliedAdjustments.length > 0 ||
-            ((json.wallet.updatedAtMs || 0) > (curLocal?.updatedAtMs || 0) && srvBal !== curKnownBal)
-          ) {
+            (!curLocal && srvUpdatedAtMs > 0) ||
+            (srvUpdatedAtMs > 0 && srvUpdatedAtMs >= localUpdatedMs);
+
+          if (shouldAdoptServerWallet) {
+            const nextLedger = hasAuthoritativeLedger ? srvLedger : walletLedgerRef.current;
+            if (hasAuthoritativeLedger) {
+              walletLedgerRef.current = srvLedger;
+              setWalletLedger(srvLedger);
+            }
+            const adoptedAtMs = srvUpdatedAtMs || localUpdatedMs || Date.now();
+            serverAuthoritativeBalanceRef.current = {
+              uid,
+              balance: srvBal,
+              fakeBalance: srvFake,
+              updatedAtMs: adoptedAtMs,
+            };
+            const rawFs = rawFirestoreBalanceRef.current?.uid === uid ? rawFirestoreBalanceRef.current : null;
+            profileBalanceRef.current = srvBal;
+            profileFakeBalanceRef.current = srvFake;
             optimisticBalanceRef.current = srvBal;
             setOptimisticBalance(srvBal);
             optimisticFakeBalanceRef.current = srvFake;
@@ -1586,27 +1755,30 @@ export default function App() {
             writePersistedUserWallet(uid, {
               balance: srvBal,
               fakeBalance: srvFake,
-              updatedAtMs: json.wallet.updatedAtMs || Date.now(),
+              updatedAtMs: adoptedAtMs,
               transactions: transactionsRef.current,
-              ledger:
-                Array.isArray(json.wallet.ledger) && json.wallet.ledger.length > 0
-                  ? json.wallet.ledger
-                  : walletLedgerRef.current,
+              ledger: nextLedger,
               pendingOps: pendingOpsRef.current,
             });
-          } else if (curKnownBal > 0 && srvBal === 0 && (json.wallet.updatedAtMs || 0) === 0) {
-            // Seed server wallet on first login if server record is empty while Firestore already holds user funds
-            void syncOpToServerWallet(targetUser, {
-              balance: curKnownBal,
-              fakeBalance: profileFakeBalanceRef.current,
-              updatedAtMs: Date.now(),
-            });
+            // Heal stale Firestore users/{uid} document if it held a different balance (stops blink on next refresh/device)
+            if (
+              rawFs &&
+              (Math.abs(rawFs.balance - srvBal) > 0.005 || Math.abs(rawFs.fakeBalance - srvFake) > 0.005)
+            ) {
+              void updateDoc(doc(db, 'users', uid), {
+                balance: srvBal,
+                fakeBalance: srvFake,
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+            }
           }
         }
       } catch {
         // Ignore transient network errors
       } finally {
-        reconcileInFlightRef.current = false;
+        if (activeUidRef.current === uid) {
+          reconcileInFlightRef.current = false;
+        }
       }
     },
     [countryCode, syncOpToServerWallet]
@@ -1615,25 +1787,65 @@ export default function App() {
   // Auth listener
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
+      const nextUid = user?.uid ?? null;
+      const prevUid = activeUidRef.current;
+      activeUidRef.current = nextUid;
       setFirebaseUser(user);
       setAuthReady(true);
-      if (!user) {
+
+      // Strictly isolate every account — reset ALL in-memory wallet/bet/tx state on logout OR user switch
+      if (!user || prevUid !== nextUid) {
         setProfile(null);
         optimisticBetIdsRef.current.clear();
+        serverSavedBetsRef.current = [];
         placedBetsRef.current = [];
         setPlacedBets([]);
+        transactionsRef.current = [];
         setTransactions([]);
         setServerDeposits([]);
+        setWelcomeBonusStatus({
+          eligible: false,
+          claimed: false,
+          amount: 0,
+          casinoWagerProgress: 0,
+          casinoWagerRequired: 0,
+          remainingWager: 0,
+          withdrawalUnlocked: true,
+        });
         serverUnappliedFloorRef.current = null;
+        reconcileInFlightRef.current = false;
+        lastReconcileAtRef.current = 0;
+        hasReconciledWithServerRef.current = false;
+        serverAuthoritativeBalanceRef.current = null;
+        rawFirestoreBalanceRef.current = null;
         setUploadedMedia([]);
         setAvatarUuid(null);
-        optimisticBalanceRef.current = null;
-        setOptimisticBalance(null);
-        optimisticFakeBalanceRef.current = null;
-        setOptimisticFakeBalance(null);
-        pendingOpsRef.current = [];
-        walletLedgerRef.current = [];
-        setWalletLedger([]);
+        const instantCached = user ? readPersistedUserWallet(user.uid) : null;
+        if (instantCached) {
+          const safeFake = Math.max(0, Math.min(instantCached.balance, instantCached.fakeBalance ?? 0));
+          optimisticBalanceRef.current = instantCached.balance;
+          setOptimisticBalance(instantCached.balance);
+          optimisticFakeBalanceRef.current = safeFake;
+          setOptimisticFakeBalance(safeFake);
+          profileBalanceRef.current = instantCached.balance;
+          profileFakeBalanceRef.current = safeFake;
+          walletLedgerRef.current = instantCached.ledger;
+          setWalletLedger(instantCached.ledger);
+          pendingOpsRef.current = instantCached.pendingOps;
+        } else {
+          optimisticBalanceRef.current = null;
+          setOptimisticBalance(null);
+          optimisticFakeBalanceRef.current = null;
+          setOptimisticFakeBalance(null);
+          profileBalanceRef.current = 0;
+          profileFakeBalanceRef.current = 0;
+          pendingOpsRef.current = [];
+          walletLedgerRef.current = [];
+          setWalletLedger([]);
+        }
+      }
+
+      if (!user) {
         setCountryCode(readSavedCountry());
       } else {
         setCountryCode(readSavedCountry(user.uid));
@@ -1763,6 +1975,37 @@ export default function App() {
     }
 
     void reconcileWalletWithServer(firebaseUser);
+    void firebaseUser
+      .getIdToken()
+      .then((token) =>
+        fetch('/api/player/bets', {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+      )
+      .then((r) => (r.ok ? safeParseJson<{ ok?: boolean; bets?: unknown[] }>(r) : null))
+      .then((data) => {
+        if (activeUidRef.current !== uid) return;
+        if (!data?.ok || !Array.isArray(data.bets) || data.bets.length === 0) return;
+        const parsed = data.bets
+          .map((raw) => {
+            const rec = raw as Record<string, unknown>;
+            return sanitizePlacedBet(rec, String(rec?.id || ''));
+          })
+          .filter((b): b is PlacedBet => b !== null);
+        if (parsed.length === 0) return;
+        serverSavedBetsRef.current = parsed;
+        const existingIds = new Set(placedBetsRef.current.map((b) => b.id));
+        const extras = parsed.filter((b) => !existingIds.has(b.id));
+        if (extras.length > 0) {
+          const merged = [...extras, ...placedBetsRef.current].slice(0, 50);
+          placedBetsRef.current = merged;
+          setPlacedBets(merged);
+          writePersistedUserBets(uid, merged);
+        }
+      })
+      .catch(() => {
+        // Non-fatal
+      });
 
     const userPath = `users/${uid}`;
     const userRef = doc(db, 'users', uid);
@@ -1771,15 +2014,60 @@ export default function App() {
     const unsubProfile = onSnapshot(
       userRef,
       (snap) => {
+        if (activeUidRef.current !== uid) return;
         if (snap.exists()) {
-          const data = snap.data() as UserProfileDoc;
+          const data = snap.data() as UserProfileDoc & { updatedAt?: { toMillis?: () => number } };
           const fsBal = Number(Math.max(0, data.balance || 0).toFixed(2));
+          const fsUpdatedMs =
+            data.updatedAt && typeof data.updatedAt.toMillis === 'function'
+              ? data.updatedAt.toMillis()
+              : 0;
           const cachedSnap = readPersistedUserWallet(uid);
           const resolvedFake =
             typeof data.fakeBalance === 'number'
               ? Number(Math.max(0, Math.min(fsBal, data.fakeBalance)).toFixed(2))
               : Number(Math.max(0, Math.min(fsBal, cachedSnap?.fakeBalance ?? 0)).toFixed(2));
-          setProfile({ ...data, fakeBalance: resolvedFake });
+          rawFirestoreBalanceRef.current = { uid, balance: fsBal, fakeBalance: resolvedFake };
+
+          const srvAuth =
+            serverAuthoritativeBalanceRef.current?.uid === uid
+              ? serverAuthoritativeBalanceRef.current
+              : null;
+          const staleRelativeToServer =
+            srvAuth !== null &&
+            (Math.abs(fsBal - srvAuth.balance) > 0.005 ||
+              Math.abs(resolvedFake - srvAuth.fakeBalance) > 0.005) &&
+            (!fsUpdatedMs || fsUpdatedMs <= srvAuth.updatedAtMs + 2000);
+
+          const keepCachedPreReconcile =
+            !hasReconciledWithServerRef.current &&
+            cachedSnap !== null &&
+            cachedSnap.balance !== fsBal;
+
+          if (staleRelativeToServer && srvAuth) {
+            void updateDoc(userRef, {
+              balance: srvAuth.balance,
+              fakeBalance: srvAuth.fakeBalance,
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
+
+          const effectiveSnapBal = staleRelativeToServer && srvAuth
+            ? srvAuth.balance
+            : keepCachedPreReconcile && cachedSnap
+            ? cachedSnap.balance
+            : fsBal;
+          const effectiveSnapFake = staleRelativeToServer && srvAuth
+            ? srvAuth.fakeBalance
+            : keepCachedPreReconcile && cachedSnap
+            ? (cachedSnap.fakeBalance ?? resolvedFake)
+            : resolvedFake;
+
+          setProfile({
+            ...data,
+            balance: effectiveSnapBal,
+            fakeBalance: effectiveSnapFake,
+          });
           setAvatarUuid(data.avatarUuid || null);
           if (typeof data.darkMode === 'boolean') {
             setDarkMode(data.darkMode);
@@ -1790,15 +2078,28 @@ export default function App() {
             saveLocalCountry(uid, normCountry);
           }
           if (inFlightWalletOpsRef.current === 0 && pendingOpsRef.current.length === 0) {
+            if ((keepCachedPreReconcile && cachedSnap) || (staleRelativeToServer && srvAuth)) {
+              // Hold the exact last-known / server-verified balance so stale Firestore docs never blink on refresh
+              profileBalanceRef.current = effectiveSnapBal;
+              profileFakeBalanceRef.current = effectiveSnapFake;
+              optimisticBalanceRef.current = effectiveSnapBal;
+              setOptimisticBalance(effectiveSnapBal);
+              optimisticFakeBalanceRef.current = effectiveSnapFake;
+              setOptimisticFakeBalance(effectiveSnapFake);
+              return;
+            }
             const floor = serverUnappliedFloorRef.current;
             if (floor !== null && floor > fsBal) {
               optimisticBalanceRef.current = floor;
               setOptimisticBalance(floor);
+              profileBalanceRef.current = Math.max(profileBalanceRef.current, floor);
               setProfile((prev) => (prev ? { ...prev, balance: Math.max(prev.balance || 0, floor) } : prev));
             } else {
               if (floor !== null && fsBal >= floor) {
                 serverUnappliedFloorRef.current = null;
               }
+              profileBalanceRef.current = fsBal;
+              profileFakeBalanceRef.current = resolvedFake;
               optimisticBalanceRef.current = null;
               setOptimisticBalance(null);
               optimisticFakeBalanceRef.current = null;
@@ -1806,18 +2107,11 @@ export default function App() {
               writePersistedUserWallet(uid, {
                 balance: fsBal,
                 fakeBalance: resolvedFake,
-                updatedAtMs: Date.now(),
+                updatedAtMs: fsUpdatedMs || (cachedSnap?.balance === fsBal ? cachedSnap.updatedAtMs : 0),
                 transactions: transactionsRef.current,
                 ledger: walletLedgerRef.current,
                 pendingOps: [],
               });
-              if (fsBal > 0 && cachedSnap && cachedSnap.balance === 0) {
-                void syncOpToServerWallet(firebaseUser, {
-                  balance: fsBal,
-                  fakeBalance: resolvedFake,
-                  updatedAtMs: Date.now(),
-                });
-              }
             }
           }
         }
@@ -1840,7 +2134,7 @@ export default function App() {
                 'SwariBet Player',
               balance: fallbackCached?.balance ?? 0,
               fakeBalance: fallbackCached?.fakeBalance ?? 0,
-              welcomeBonusAvailable: true,
+              welcomeBonusAvailable: false,
               dailyLimit: 10000,
               darkMode,
               role: isAdminEmail(firebaseUser.email) ? 'admin' : 'player',
@@ -1860,7 +2154,11 @@ export default function App() {
       const pendingLocal = placedBetsRef.current.filter(
         (b) => optimisticBetIdsRef.current.has(b.id) && !serverIds.has(b.id)
       );
-      const merged = [...pendingLocal, ...serverRaw].slice(0, 50);
+      const pendingIds = new Set(pendingLocal.map((b) => b.id));
+      const serverFallbackExtras = serverSavedBetsRef.current.filter(
+        (b) => !serverIds.has(b.id) && !pendingIds.has(b.id)
+      );
+      const merged = [...pendingLocal, ...serverFallbackExtras, ...serverRaw].slice(0, 50);
       placedBetsRef.current = merged;
       setPlacedBets(merged);
       writePersistedUserBets(uid, merged);
@@ -1873,6 +2171,7 @@ export default function App() {
     const unsubBets = onSnapshot(
       betsQuery,
       (snap) => {
+        if (activeUidRef.current !== uid) return;
         const list = snap.docs
           .map((d) => sanitizePlacedBet(d.data(), d.id))
           .filter((b): b is PlacedBet => b !== null);
@@ -1918,14 +2217,18 @@ export default function App() {
     const unsubTx = onSnapshot(
       txQuery,
       (snap) => {
+        if (activeUidRef.current !== uid) return;
         const list = snap.docs.map((d) => d.data() as WalletTransaction);
+        transactionsRef.current = list;
         setTransactions(list);
+        const existingLocal = readPersistedUserWallet(uid);
+        // CRITICAL: KSh 0.00 is a valid spent balance — NEVER resurrect existingLocal.balance when profile balance is 0!
         const curBal = optimisticBalanceRef.current ?? profileBalanceRef.current;
         const curFake = optimisticFakeBalanceRef.current ?? profileFakeBalanceRef.current;
         writePersistedUserWallet(uid, {
           balance: curBal,
           fakeBalance: curFake,
-          updatedAtMs: Date.now(),
+          updatedAtMs: existingLocal?.updatedAtMs || 0,
           transactions: list,
           ledger: walletLedgerRef.current,
           pendingOps: pendingOpsRef.current,
@@ -2101,8 +2404,9 @@ export default function App() {
             countryCode: resolvedCountry,
             email: safeEmail.slice(0, 160),
             displayName: (user.displayName || fallbackName).slice(0, 80),
-            balance: referrerUid ? 10 : 0,
-            welcomeBonusAvailable: true,
+            balance: 0,
+            fakeBalance: 0,
+            welcomeBonusAvailable: false,
             dailyLimit: 10000,
             darkMode,
             role: 'player',
@@ -2125,42 +2429,14 @@ export default function App() {
               referredUid: user.uid,
               referrerUid,
               code: candidateRef,
-              referredBonus: 10,
-              referrerBonus: 10,
-              createdAt: serverTimestamp(),
-            });
-
-            const txJoinId = makeDocId('tx_refj');
-            batch.set(doc(db, 'users', user.uid, 'transactions', txJoinId), {
-              id: txJoinId,
-              userId: user.uid,
-              type: 'win',
-              amount: 10,
-              reference: `Referral Welcome Bonus (${candidateRef})`,
-              providerMode: 'wallet',
-              status: 'completed',
-              timestamp: nowLabel,
+              referredBonus: 0,
+              referrerBonus: 0,
               createdAt: serverTimestamp(),
             });
 
             batch.update(doc(db, 'users', referrerUid), {
-              balance: increment(10),
               referralCount: increment(1),
-              referralEarnings: increment(10),
               updatedAt: serverTimestamp(),
-            });
-
-            const txBonusId = makeDocId('tx_refb');
-            batch.set(doc(db, 'users', referrerUid, 'transactions', txBonusId), {
-              id: txBonusId,
-              userId: referrerUid,
-              type: 'win',
-              amount: 10,
-              reference: `Referral Bonus (${candidateRef})`,
-              providerMode: 'wallet',
-              status: 'completed',
-              timestamp: nowLabel,
-              createdAt: serverTimestamp(),
             });
 
             clearPendingReferralCode();
@@ -2213,7 +2489,8 @@ export default function App() {
                 user.displayName ||
                 (validPhone ? `Player ${validPhone.slice(-4)}` : 'SwariBet Player'),
               balance: 0,
-              welcomeBonusAvailable: true,
+              fakeBalance: 0,
+              welcomeBonusAvailable: false,
               dailyLimit: 10000,
               darkMode,
               role: isAdminEmail(user.email) ? 'admin' : 'player',
@@ -2231,8 +2508,200 @@ export default function App() {
   useEffect(() => {
     if (authReady && firebaseUser) {
       void ensureUserProfile(firebaseUser);
+      const rawPhone =
+        normalizePhoneForStorage(firebaseUser.phoneNumber || '', countryCode) ||
+        extractPhoneFromAuthEmail(firebaseUser.email) ||
+        readSavedPhone(firebaseUser.uid);
+      if (rawPhone) {
+        void firebaseUser
+          .getIdToken()
+          .then((token) =>
+            fetch('/api/player/account/claim-phone', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ phone: rawPhone }),
+            })
+          )
+          .catch(() => {});
+      }
     }
-  }, [authReady, firebaseUser, ensureUserProfile]);
+  }, [authReady, firebaseUser, ensureUserProfile, countryCode]);
+
+  // Single Remote Device Session Lock: close older device ONLY if a DIFFERENT browser/phone logs in.
+  // Never sign out sibling tabs of the same browser (Firebase shares Auth across same-browser tabs).
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    const uid = firebaseUser.uid;
+    const myDeviceId = browserDeviceIdRef.current;
+    let active = true;
+    sessionClaimGraceUntilRef.current = Date.now() + 4000;
+    const deviceLabel =
+      typeof navigator !== 'undefined' && /Android|iPhone|iPad/i.test(navigator.userAgent)
+        ? 'Mobile device'
+        : 'Another browser';
+
+    const closeBecauseOtherDevice = () => {
+      if (!active) return;
+      if (Date.now() < sessionClaimGraceUntilRef.current) return;
+      active = false;
+      setActiveCasinoGame(null);
+      setSessionClosedNotice(
+        'Your account was signed in on another device or browser, so this device was signed out automatically to protect your wallet balance.'
+      );
+      void signOut(auth).catch(() => {});
+    };
+
+    const claim = async () => {
+      try {
+        const token = await firebaseUser.getIdToken();
+        await fetch('/api/player/session/claim', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ sessionId: myDeviceId, deviceLabel }),
+        });
+      } catch {
+        // Ignore transient network errors
+      }
+    };
+    void claim();
+
+    const onSseSessionConflict = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ uid?: string; newSessionId?: string }>).detail;
+      if (detail?.uid === uid && detail.newSessionId && detail.newSessionId !== myDeviceId) {
+        closeBecauseOtherDevice();
+      }
+    };
+    window.addEventListener('swaribet:session-conflict', onSseSessionConflict);
+
+    const heartbeatTimer = window.setInterval(async () => {
+      if (!active) return;
+      try {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch('/api/player/session/heartbeat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ sessionId: myDeviceId }),
+        });
+        const json = await safeParseJson<{ ok?: boolean; active?: boolean }>(res);
+        if (json?.ok && json.active === false) {
+          closeBecauseOtherDevice();
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    }, 35_000);
+
+    return () => {
+      active = false;
+      window.clearInterval(heartbeatTimer);
+      window.removeEventListener('swaribet:session-conflict', onSseSessionConflict);
+    };
+  }, [authReady, firebaseUser]);
+
+  // Single Active Game Lock: do not allow 2 logins to play the same game simultaneously
+  useEffect(() => {
+    if (!authReady || !firebaseUser) return;
+    const isPlayingGame =
+      activeSection === 'aviator' || (activeSection === 'casino' && Boolean(activeCasinoGame));
+    if (!isPlayingGame) return;
+
+    const uid = firebaseUser.uid;
+    const mySessionId = tabSessionIdRef.current;
+    const gameId = activeSection === 'aviator' ? 'aviator' : activeCasinoGame?.id || 'casino';
+    const gameTitle =
+      activeSection === 'aviator' ? 'Aviator' : activeCasinoGame?.title || 'Casino Game';
+    let active = true;
+
+    const closeGameBecauseConflict = (title?: string) => {
+      if (!active) return;
+      active = false;
+      setActiveCasinoGame(null);
+      setSessionClosedNotice(
+        `${title || gameTitle} was opened on another login or tab, so this game window was closed automatically.`
+      );
+      navigateTo('sports', null);
+    };
+
+    void firebaseUser
+      .getIdToken()
+      .then((token) =>
+        fetch('/api/player/game/claim', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ sessionId: mySessionId, gameId, gameTitle }),
+        })
+      )
+      .catch(() => {});
+
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel('swaribet_game_lock');
+        bc.postMessage({ type: 'game_claim', uid, sessionId: mySessionId, gameId, gameTitle });
+        bc.onmessage = (ev) => {
+          const msg = ev.data as {
+            type?: string;
+            uid?: string;
+            sessionId?: string;
+            gameTitle?: string;
+          } | null;
+          if (!msg || msg.uid !== uid || !msg.sessionId || msg.sessionId === mySessionId) return;
+          if (msg.type === 'game_claim') {
+            closeGameBecauseConflict(msg.gameTitle);
+          }
+        };
+      } catch {
+        bc = null;
+      }
+    }
+
+    const onSseGameConflict = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ uid?: string; newSessionId?: string; gameTitle?: string }>
+      ).detail;
+      if (detail?.uid === uid && detail.newSessionId && detail.newSessionId !== mySessionId) {
+        closeGameBecauseConflict(detail.gameTitle);
+      }
+    };
+    window.addEventListener('swaribet:game-conflict', onSseGameConflict);
+
+    return () => {
+      active = false;
+      window.removeEventListener('swaribet:game-conflict', onSseGameConflict);
+      if (bc) {
+        try {
+          bc.close();
+        } catch {
+          // ignore
+        }
+      }
+      void firebaseUser
+        .getIdToken()
+        .then((token) =>
+          fetch('/api/player/game/release', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ sessionId: mySessionId }),
+          })
+        )
+        .catch(() => {});
+    };
+  }, [authReady, firebaseUser, activeSection, activeCasinoGame, navigateTo]);
 
   // Handle Google sign-in redirect result (fallback when popups are blocked)
   useEffect(() => {
@@ -2278,10 +2747,10 @@ export default function App() {
       const openBetsCount = placedBets.filter((b) => b.status === 'open').length;
       const totalStaked = placedBets.reduce((sum, b) => sum + (b.stake || 0), 0);
       const totalDeposited = transactions
-        .filter((t) => t.type === 'deposit' && t.status !== 'failed')
+        .filter((t) => t.type === 'deposit' && t.status === 'completed')
         .reduce((sum, t) => sum + (t.amount || 0), 0);
       const totalWithdrawn = transactions
-        .filter((t) => t.type === 'withdraw' && t.status !== 'failed')
+        .filter((t) => t.type === 'withdraw' && t.status === 'completed')
         .reduce((sum, t) => sum + (t.amount || 0), 0);
       const syncedTotal = Math.max(0, Math.min(50_000_000, balance));
       const syncedFake = Math.max(0, Math.min(syncedTotal, fakeBalance));
@@ -2354,7 +2823,7 @@ export default function App() {
           }
           handleFirestoreError(err, OperationType.WRITE, `playerSummaries/${uid}`);
         });
-    }, 600);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [
     authReady,
@@ -2675,8 +3144,8 @@ export default function App() {
           const userRef = doc(db, 'users', uid);
           const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
           let beforeBal = optimisticBalanceRef.current ?? (profile?.balance ?? 0);
-          let afterBal = beforeBal + creditedAmount;
-          let bonusAwarded = 0;
+          const bonusAwarded = Number(Number(reqItem.bonusAwarded || 0).toFixed(2));
+          let afterBal = beforeBal + creditedAmount + bonusAwarded;
 
           const safeMdepId = reqItem.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
           const depTxId = `tx_mdep_${safeMdepId}`;
@@ -2693,10 +3162,11 @@ export default function App() {
               }
               if (!snap.exists()) throw new Error('User wallet profile not found.');
               const current = snap.data() as UserProfileDoc;
-              const canClaimBonus = current.welcomeBonusAvailable === true && !hasPriorDepositOrBonus;
-              bonusAwarded = canClaimBonus ? Math.min(10000, creditedAmount) : 0;
               beforeBal = current.balance;
-              afterBal = Math.min(50_000_000, Number((current.balance + creditedAmount + bonusAwarded).toFixed(2)));
+              afterBal = Math.min(
+                50_000_000,
+                Number((current.balance + creditedAmount + bonusAwarded).toFixed(2))
+              );
               tx.update(userRef, {
                 balance: afterBal,
                 welcomeBonusAvailable: false,
@@ -2716,13 +3186,30 @@ export default function App() {
                 timestamp: nowLabel,
                 createdAt: serverTimestamp(),
               });
+              if (bonusAwarded > 0) {
+                const bonusTxId = `tx_mbon_${safeMdepId}`;
+                tx.set(doc(db, 'users', uid, 'transactions', bonusTxId), {
+                  id: bonusTxId,
+                  userId: uid,
+                  type: 'win',
+                  amount: bonusAwarded,
+                  currency: reqItem.currency,
+                  countryCode: reqItem.countryCode,
+                  reference: '1st-Time Deposit Bonus (Play KES 10,000 in Casino to withdraw)',
+                  providerMode: 'manual-account',
+                  status: 'completed',
+                  timestamp: nowLabel,
+                  createdAt: serverTimestamp(),
+                });
+              }
             });
             firestoreSynced = true;
           } catch (err) {
             if (!isRecoverableWalletTxError(err)) continue;
-            const canClaimBonus = (profile?.welcomeBonusAvailable ?? true) && !hasPriorDepositOrBonus;
-            bonusAwarded = canClaimBonus ? Math.min(10000, creditedAmount) : 0;
-            afterBal = Math.min(50_000_000, Number((beforeBal + creditedAmount + bonusAwarded).toFixed(2)));
+            afterBal = Math.min(
+              50_000_000,
+              Number((beforeBal + creditedAmount + bonusAwarded).toFixed(2))
+            );
             const pendingOp: PendingWalletOp = {
               id: depTxId,
               delta: Number((creditedAmount + bonusAwarded).toFixed(2)),
@@ -2761,17 +3248,7 @@ export default function App() {
             paymentRef: mdepPayRef,
           });
           if (bonusAwarded > 0) {
-            void syncOpToServerWallet(firebaseUser, {
-              op: {
-                id: `tx_mbon_${safeMdepId}`,
-                delta: bonusAwarded,
-                label: '100% Welcome Bonus',
-                timestamp: nowLabel,
-                createdAtMs: Date.now(),
-                status: firestoreSynced ? 'synced' : 'pending',
-              },
-              kind: 'real',
-            });
+            void reconcileWalletWithServer(firebaseUser, true);
           }
 
           const ledgerEntry: WalletLedgerEntry = {
@@ -3012,8 +3489,12 @@ export default function App() {
               amount?: number;
               currency?: string;
               reference?: string;
+              welcomeBonus?: WelcomeBonusStatus;
             };
             if (!payload?.uid || payload.uid === firebaseUser.uid) {
+              if (payload?.welcomeBonus) {
+                setWelcomeBonusStatus(payload.welcomeBonus);
+              }
               void reconcileWalletWithServer(firebaseUser);
               if (payload.depositConfirmed && payload.amount && payload.amount > 0) {
                 const depTitle = 'Deposit Confirmed!';
@@ -3053,10 +3534,13 @@ export default function App() {
               url?: string;
               playSound?: boolean;
               variant?: 'default' | 'deposit' | 'alert';
+              textOnly?: boolean;
+              category?: 'sports' | 'casino' | 'general';
               createdAtIso?: string;
             };
             if (payload?.title && payload?.body) {
               const notifId = payload.id || `swb-${Date.now()}`;
+              const isTextOnly = Boolean(payload.textOnly);
               pushInboxMessage({
                 id: notifId,
                 title: payload.title,
@@ -3064,6 +3548,8 @@ export default function App() {
                 url: payload.url || '/',
                 playSound: payload.playSound !== false,
                 variant: payload.variant || 'alert',
+                textOnly: isTextOnly,
+                category: payload.category,
                 createdAtIso: payload.createdAtIso || new Date().toISOString(),
               });
               void showLockscreenNotification({
@@ -3071,9 +3557,10 @@ export default function App() {
                 body: payload.body,
                 url: payload.url || '/',
                 tag: notifId,
-                icon: resolvedAppIconRef.current,
+                icon: isTextOnly ? undefined : resolvedAppIconRef.current,
                 playSound: payload.playSound !== false,
                 variant: payload.variant || 'alert',
+                textOnly: isTextOnly,
               });
             }
           } catch {
@@ -3091,6 +3578,62 @@ export default function App() {
             }
           } catch {
             window.dispatchEvent(new CustomEvent('swaribet:casino-control-updated'));
+          }
+        });
+        evtSource.addEventListener('crashChat', (ev) => {
+          if (!active) return;
+          try {
+            const parsed = JSON.parse((ev as MessageEvent).data);
+            window.dispatchEvent(new CustomEvent('swaribet:crash-chat', { detail: parsed }));
+          } catch {
+            // ignore
+          }
+        });
+        evtSource.addEventListener('crashRain', (ev) => {
+          if (!active) return;
+          try {
+            const parsed = JSON.parse((ev as MessageEvent).data);
+            window.dispatchEvent(new CustomEvent('swaribet:crash-rain', { detail: parsed }));
+          } catch {
+            // ignore
+          }
+        });
+        evtSource.addEventListener('crashFreeBets', (ev) => {
+          if (!active) return;
+          try {
+            const parsed = JSON.parse((ev as MessageEvent).data);
+            if (!parsed?.uid || (firebaseUser && parsed.uid === firebaseUser.uid)) {
+              window.dispatchEvent(new CustomEvent('swaribet:crash-free-bets', { detail: parsed }));
+            }
+          } catch {
+            window.dispatchEvent(new CustomEvent('swaribet:crash-free-bets'));
+          }
+        });
+        evtSource.addEventListener('crashLiveRoom', (ev) => {
+          if (!active) return;
+          try {
+            const parsed = JSON.parse((ev as MessageEvent).data);
+            window.dispatchEvent(new CustomEvent('swaribet:crash-live-room-ping', { detail: parsed }));
+          } catch {
+            // ignore
+          }
+        });
+        evtSource.addEventListener('sessionConflict', (ev) => {
+          if (!active) return;
+          try {
+            const parsed = JSON.parse((ev as MessageEvent).data);
+            window.dispatchEvent(new CustomEvent('swaribet:session-conflict', { detail: parsed }));
+          } catch {
+            // ignore
+          }
+        });
+        evtSource.addEventListener('gameConflict', (ev) => {
+          if (!active) return;
+          try {
+            const parsed = JSON.parse((ev as MessageEvent).data);
+            window.dispatchEvent(new CustomEvent('swaribet:game-conflict', { detail: parsed }));
+          } catch {
+            // ignore
           }
         });
         evtSource.addEventListener('betUpdated', (ev) => {
@@ -3927,6 +4470,15 @@ export default function App() {
     return counts;
   }, [matches]);
 
+  const liveSportCounts = useMemo(() => {
+    const liveOnlyList = matches.filter((m) => m.isLive);
+    const counts: Record<string, number> = { all: liveOnlyList.length };
+    for (const m of liveOnlyList) {
+      counts[m.sport] = (counts[m.sport] || 0) + 1;
+    }
+    return counts;
+  }, [matches]);
+
   const popularLeagues = useMemo(() => {
     const map = new Map<
       string,
@@ -4033,6 +4585,24 @@ export default function App() {
     const isEmail = trimmed.includes('@');
     const cleanPhone = isEmail ? '' : normalizePhoneForStorage(trimmed, activeCountry);
     const authEmail = isEmail ? trimmed : phoneToAuthEmail(cleanPhone, activeCountry);
+    if (!isEmail && cleanPhone) {
+      try {
+        const chkRes = await fetch(
+          `/api/auth/check-phone?phone=${encodeURIComponent(cleanPhone)}`,
+          { cache: 'no-store' }
+        );
+        const chkJson = await safeParseJson<{ ok?: boolean; available?: boolean }>(chkRes);
+        if (chkJson?.ok && chkJson.available === false) {
+          return {
+            ok: false,
+            error:
+              'This phone number is already registered to an existing SwariBet account. Sign in to that account so your balance stays together.',
+          };
+        }
+      } catch {
+        // Proceed to Firebase Auth which also enforces unique phone-email accounts
+      }
+    }
     try {
       const cred = await createUserWithEmailAndPassword(auth, authEmail, password);
       const fallbackName = isEmail
@@ -4040,6 +4610,21 @@ export default function App() {
         : `Player ${cleanPhone.slice(-4)}`;
       const nameToSave = (enteredName || fallbackName).slice(0, 80);
       await updateProfile(cred.user, { displayName: nameToSave }).catch(() => {});
+      if (cleanPhone) {
+        try {
+          const token = await cred.user.getIdToken();
+          await fetch('/api/player/account/claim-phone', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ phone: cleanPhone }),
+          });
+        } catch {
+          // Best-effort mirror right after signup
+        }
+      }
       await ensureUserProfile(cred.user, cleanPhone, referralCode, activeCountry);
       navigateTo('sports', null);
       setFlashTriggerKey((k) => k + 1);
@@ -4061,6 +4646,8 @@ export default function App() {
     const authEmail = isEmail ? trimmed : phoneToAuthEmail(trimmed, activeCountry);
     try {
       const cred = await signInWithEmailAndPassword(auth, authEmail, password);
+      sessionClaimGraceUntilRef.current = Date.now() + 5000;
+      setSessionClosedNotice(null);
       await ensureUserProfile(
         cred.user,
         isEmail ? '' : normalizePhoneForStorage(trimmed, activeCountry),
@@ -4292,6 +4879,8 @@ export default function App() {
 
       // Poll Payment Gateway status rapidly (1.5s first, then every 2s for up to 3 minutes) with network-blip resilience
       let serverConfirmedWallet: { balance: number; fakeBalance: number; realBalance: number } | null = null;
+      let serverBonusAwarded = 0;
+      let serverWelcomeBonus: WelcomeBonusStatus | null = null;
       if (finalStatus === 'pending' && data.checkoutRequestId) {
         const deadline = Date.now() + 180_000;
         let pollAttempt = 0;
@@ -4308,12 +4897,16 @@ export default function App() {
                 status?: 'pending' | 'completed' | 'failed';
                 receiptNumber?: string;
                 resultDesc?: string;
+                bonusAwarded?: number;
+                welcomeBonus?: WelcomeBonusStatus;
                 wallet?: { balance: number; fakeBalance: number; realBalance: number } | null;
               }>(pollRes);
               if (pollJson?.status === 'completed') {
                 finalStatus = 'completed';
                 receipt = pollJson.receiptNumber || receipt;
                 serverConfirmedWallet = pollJson.wallet || null;
+                serverBonusAwarded = Math.max(0, Number(Number(pollJson.bonusAwarded || 0).toFixed(2)));
+                serverWelcomeBonus = pollJson.welcomeBonus || null;
                 finalMessage = `Payment confirmed (${receipt || data.checkoutRequestId}) · ${activeCurrency} ${creditedAmount.toLocaleString()} credited.`;
                 break;
               }
@@ -4339,9 +4932,9 @@ export default function App() {
       const uid = firebaseUser.uid;
       const userRef = doc(db, 'users', uid);
       const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      let bonusAwarded = 0;
+      let bonusAwarded = serverBonusAwarded;
       let ledgerBefore = optimisticBalanceRef.current ?? profileBalanceRef.current;
-      let ledgerAfter = ledgerBefore + creditedAmount;
+      let ledgerAfter = ledgerBefore + creditedAmount + bonusAwarded;
       const safePayRef = data.checkoutRequestId
         ? data.checkoutRequestId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60)
         : '';
@@ -4373,11 +4966,12 @@ export default function App() {
               throw new Error('User wallet profile not found.');
             }
             const current = snap.data() as UserProfileDoc;
-            const canClaimWelcomeBonus =
-              current.welcomeBonusAvailable === true && !hasPriorDepositOrBonus;
-            bonusAwarded = canClaimWelcomeBonus ? Math.min(10000, creditedAmount) : 0;
+            bonusAwarded = serverBonusAwarded;
             ledgerBefore = current.balance;
-            const nextBalance = Math.min(50_000_000, Number((current.balance + creditedAmount + bonusAwarded).toFixed(2)));
+            const nextBalance = Math.min(
+              50_000_000,
+              Number((current.balance + creditedAmount + bonusAwarded).toFixed(2))
+            );
             ledgerAfter = nextBalance;
 
             tx.update(userRef, {
@@ -4414,7 +5008,7 @@ export default function App() {
                 amount: bonusAwarded,
                 currency: activeCurrency,
                 countryCode: activeCountry.code,
-                reference: '100% Welcome Bonus (Up to KES 10,000)',
+                reference: '1st-Time Deposit Bonus (Play KES 10,000 in Casino to withdraw)',
                 providerMode: 'wallet',
                 status: 'completed',
                 timestamp: nowLabel,
@@ -4438,9 +5032,12 @@ export default function App() {
                 }
                 if (!snap.exists()) throw new Error('User wallet profile not found.');
                 const current = snap.data() as UserProfileDoc;
-                bonusAwarded = 0;
+                bonusAwarded = serverBonusAwarded;
                 ledgerBefore = current.balance;
-                const nextBalance = Math.min(50_000_000, Number((current.balance + creditedAmount).toFixed(2)));
+                const nextBalance = Math.min(
+                  50_000_000,
+                  Number((current.balance + creditedAmount + bonusAwarded).toFixed(2))
+                );
                 ledgerAfter = nextBalance;
 
                 tx.update(userRef, {
@@ -4476,10 +5073,12 @@ export default function App() {
       }
 
       if (!firestoreSynced) {
-        const canClaimWelcomeBonus =
-          (profile?.welcomeBonusAvailable ?? true) && !hasPriorDepositOrBonus;
-        bonusAwarded = canClaimWelcomeBonus ? Math.min(10000, creditedAmount) : 0;
-        ledgerAfter = Math.min(50_000_000, Number((ledgerBefore + creditedAmount + bonusAwarded).toFixed(2)));
+        // Use server-verified bonus amount only (never invent unverified bonus)
+        bonusAwarded = serverBonusAwarded;
+        ledgerAfter = Math.min(
+          50_000_000,
+          Number((ledgerBefore + creditedAmount + bonusAwarded).toFixed(2))
+        );
         const pendingDepOp: PendingWalletOp = {
           id: depositTxId,
           delta: Number((creditedAmount + bonusAwarded).toFixed(2)),
@@ -4590,19 +5189,6 @@ export default function App() {
         isDeposit: true,
         paymentRef: data.checkoutRequestId,
       });
-      if (bonusAwarded > 0) {
-        void syncOpToServerWallet(firebaseUser, {
-          op: {
-            id: safePayRef ? `tx_bon_${safePayRef}` : makeDocId('tx_bon'),
-            delta: bonusAwarded,
-            label: '100% Welcome Bonus (Up to KES 10,000)',
-            timestamp: nowLabel,
-            createdAtMs: Date.now(),
-            status: firestoreSynced ? 'synced' : 'pending',
-          },
-          kind: 'real',
-        });
-      }
       if (firestoreSynced && data.checkoutRequestId) {
         void fetch('/api/player/wallet/mark-reconciled', {
           method: 'POST',
@@ -4612,6 +5198,11 @@ export default function App() {
           },
           body: JSON.stringify({ paymentRefs: [data.checkoutRequestId] }),
         }).catch(() => {});
+      }
+      if (serverWelcomeBonus) {
+        setWelcomeBonusStatus(serverWelcomeBonus);
+      } else if (bonusAwarded > 0) {
+        void reconcileWalletWithServer(firebaseUser, true);
       }
 
       const depLedger: WalletLedgerEntry = {
@@ -4626,7 +5217,7 @@ export default function App() {
       };
       const depMsgId = `dep-${data.checkoutRequestId || Date.now()}`;
       const depMsgTitle = 'Deposit Successful!';
-      const depMsgBody = `${activeCurrency} ${creditedAmount.toLocaleString('en-KE')} deposited to your SwariBet wallet${receipt ? ` (${receipt})` : ''}.`;
+      const depMsgBody = `${activeCurrency} ${creditedAmount.toLocaleString('en-KE')}${bonusAwarded > 0 ? ` + ${activeCurrency} ${bonusAwarded.toLocaleString('en-KE')} 1st-Time Bonus (Play KES 10,000 in Casino to withdraw)` : ''} credited to your SwariBet wallet${receipt ? ` (${receipt})` : ''}.`;
       pushInboxMessage({
         id: depMsgId,
         title: depMsgTitle,
@@ -4661,7 +5252,7 @@ export default function App() {
         bonusAwarded,
         message:
           bonusAwarded > 0
-            ? `${finalMessage || `Deposit confirmed · ${activeCurrency} ${creditedAmount.toLocaleString()} credited.`} + ${activeCurrency} ${bonusAwarded.toLocaleString()} Welcome Bonus credited!`
+            ? `${finalMessage || `Deposit confirmed · ${activeCurrency} ${creditedAmount.toLocaleString()} credited.`} + ${activeCurrency} ${bonusAwarded.toLocaleString()} 1st-Time Bonus! Play KES 10,000 in Casino games to unlock withdrawals.`
             : finalMessage || `Deposit confirmed · ${activeCurrency} ${creditedAmount.toLocaleString()} credited.`,
       };
     } catch (err) {
@@ -4695,6 +5286,12 @@ export default function App() {
     const activeCurrency = (opts?.currency || activeCountry.currency || 'KES').toUpperCase();
     if (!Number.isFinite(amount) || amount < 150 || amount > 250000) {
       return { ok: false, error: `Minimum withdrawal is ${activeCurrency} 150 (max ${activeCurrency} 250,000).` };
+    }
+    if (welcomeBonusStatus.claimed && !welcomeBonusStatus.withdrawalUnlocked) {
+      return {
+        ok: false,
+        error: `1st-Time Bonus active: Wager KES ${welcomeBonusStatus.remainingWager.toLocaleString()} more in Casino games (KES ${welcomeBonusStatus.casinoWagerProgress.toLocaleString()} / KES ${welcomeBonusStatus.casinoWagerRequired.toLocaleString()}) to unlock withdrawals.`,
+      };
     }
     if (realBalance < amount) {
       return {
@@ -4927,6 +5524,7 @@ export default function App() {
         pendingOps: pendingOpsRef.current,
       });
 
+      void reconcileWalletWithServer(firebaseUser, true);
       return { ok: true, message: finalMessage };
     } catch (err) {
       return {
@@ -5008,9 +5606,14 @@ export default function App() {
         pendingOps: pendingOpsRef.current,
       });
 
+      const isCasinoWager = delta < 0;
+      const isCasinoCancelRefund = delta > 0 && /Bet Cancelled/i.test(cleanRef);
+
       void syncOpToServerWallet(firebaseUser, {
         op: pendingOp,
         kind: 'wager',
+        isCasinoWager,
+        isCasinoCancelRefund,
       });
 
       walletQueueRef.current = walletQueueRef.current
@@ -5067,6 +5670,10 @@ export default function App() {
           );
           setWalletLedger(walletLedgerRef.current);
           if (committedBalance !== null) {
+            profileBalanceRef.current = committedBalance;
+            if (committedFake !== null) {
+              profileFakeBalanceRef.current = committedFake;
+            }
             setProfile((prev) =>
               prev
                 ? {
@@ -5080,6 +5687,8 @@ export default function App() {
           void syncOpToServerWallet(firebaseUser, {
             op: { ...pendingOp, status: 'synced' },
             kind: 'wager',
+            isCasinoWager,
+            isCasinoCancelRefund,
           });
           writePersistedUserWallet(uid, {
             balance: optimisticBalanceRef.current ?? committedBalance ?? nextEffective,
@@ -5136,6 +5745,26 @@ export default function App() {
       return true;
     },
     [firebaseUser, navigateTo, syncOpToServerWallet]
+  );
+
+  const recordGameLossSettlement = useCallback(
+    (stake: number, betId: string, reason: string) => {
+      if (!firebaseUser || !betId || !(stake > 0)) return;
+      void firebaseUser
+        .getIdToken()
+        .then((token) =>
+          fetch('/api/player/wallet/loss-settlement', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ stake, betId, reason }),
+          })
+        )
+        .catch(() => {});
+    },
+    [firebaseUser]
   );
 
   // Atomic Sportsbook Bet Placement
@@ -5297,16 +5926,25 @@ export default function App() {
       pendingOps: pendingOpsRef.current,
     });
 
+    let committedBal: number | null = null;
+    let committedFake: number | null = null;
+    let usedServerFallback = false;
+
     const runBetTx = async (allowFakeField: boolean) => {
       await runTransaction(db, async (tx) => {
         const userRef = doc(db, 'users', uid);
         const snap = await tx.get(userRef);
         if (!snap.exists()) throw new Error('Wallet profile missing.');
         const current = snap.data() as UserProfileDoc;
-        if (current.balance < safeStake) throw new Error('Insufficient wallet balance.');
-        const cFake = Math.max(0, Math.min(current.balance, Number(current.fakeBalance || 0)));
-        const nBal = Number((current.balance - safeStake).toFixed(2));
+        const curFsBal = Number(current.balance || 0);
+        if (Math.round(curFsBal * 100) < Math.round(safeStake * 100)) {
+          throw new Error('Insufficient wallet balance.');
+        }
+        const cFake = Math.max(0, Math.min(curFsBal, Number(current.fakeBalance || 0)));
+        const nBal = Math.max(0, Number((curFsBal - safeStake).toFixed(2)));
         const nFake = Number(Math.max(0, cFake - Math.min(cFake, safeStake)).toFixed(2));
+        committedBal = nBal;
+        committedFake = nFake;
 
         tx.update(userRef, {
           balance: nBal,
@@ -5360,12 +5998,33 @@ export default function App() {
           item.id === txId ? { ...item, status: 'synced' } : item
         );
         setWalletLedger(walletLedgerRef.current);
+        if (committedBal !== null) {
+          profileBalanceRef.current = committedBal;
+          if (committedFake !== null) profileFakeBalanceRef.current = committedFake;
+          setProfile((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  balance: committedBal!,
+                  ...(committedFake !== null ? { fakeBalance: committedFake } : {}),
+                }
+              : prev
+          );
+          writePersistedUserWallet(uid, {
+            balance: committedBal,
+            fakeBalance: committedFake ?? profileFakeBalanceRef.current,
+            updatedAtMs: Date.now(),
+            transactions: transactionsRef.current,
+            ledger: walletLedgerRef.current,
+            pendingOps: pendingOpsRef.current,
+          });
+        }
         void syncOpToServerWallet(firebaseUser, {
           op: { ...betPendingOp, status: 'synced' },
           kind: 'wager',
         });
       })
-      .catch((err) => {
+      .catch(async (err) => {
         console.error('Bet placement transaction failed:', err);
         if (isFirestoreOfflineError(err)) {
           pushInboxMessage(
@@ -5381,6 +6040,100 @@ export default function App() {
           );
           return;
         }
+
+        const errMsg = err instanceof Error ? err.message : '';
+        const canTryServerWallet =
+          isPermissionDeniedError(err) ||
+          errMsg.includes('Wallet profile missing') ||
+          errMsg.includes('Insufficient wallet balance');
+
+        let serverReason = '';
+        let serverReturnedBal: number | null = null;
+        let serverReturnedFake: number | null = null;
+
+        if (canTryServerWallet) {
+          try {
+            const token = await firebaseUser.getIdToken();
+            const res = await fetch('/api/bets/place', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                betId,
+                txId,
+                ticketCode,
+                placedAt,
+                type: ticketType,
+                selections: ticketSelections,
+                stake: safeStake,
+                bonusAmount: safeBonusAmount,
+                potentialWin: safePotentialWin,
+                label: `Bet Ticket ${ticketCode}`,
+              }),
+            });
+            const json = await safeParseJson<{
+              ok?: boolean;
+              error?: string;
+              wallet?: { balance: number; fakeBalance: number; updatedAtMs?: number };
+            }>(res);
+            if (res.ok && json?.ok && json.wallet) {
+              usedServerFallback = true;
+              const srvBal = Number(Math.max(0, json.wallet.balance || 0).toFixed(2));
+              const srvFake = Number(Math.max(0, Math.min(srvBal, json.wallet.fakeBalance || 0)).toFixed(2));
+              serverSavedBetsRef.current = [
+                newPlacedBet,
+                ...serverSavedBetsRef.current.filter((b) => b.id !== betId),
+              ].slice(0, 50);
+              pendingOpsRef.current = pendingOpsRef.current.filter((p) => p.id !== txId);
+              walletLedgerRef.current = walletLedgerRef.current.map((item) =>
+                item.id === txId ? { ...item, status: 'synced', after: srvBal } : item
+              );
+              setWalletLedger(walletLedgerRef.current);
+              const fallbackTx: WalletTransaction = {
+                id: txId,
+                type: 'bet',
+                amount: safeStake,
+                reference: `Bet Ticket ${ticketCode}`,
+                providerMode: 'wallet',
+                status: 'completed',
+                timestamp: placedAt,
+              };
+              const nextTxs = [fallbackTx, ...transactionsRef.current.filter((t) => t.id !== txId)].slice(0, 50);
+              transactionsRef.current = nextTxs;
+              setTransactions(nextTxs);
+              profileBalanceRef.current = srvBal;
+              profileFakeBalanceRef.current = srvFake;
+              optimisticBalanceRef.current = srvBal;
+              setOptimisticBalance(srvBal);
+              optimisticFakeBalanceRef.current = srvFake;
+              setOptimisticFakeBalance(srvFake);
+              setProfile((prev) => (prev ? { ...prev, balance: srvBal, fakeBalance: srvFake } : prev));
+              writePersistedUserWallet(uid, {
+                balance: srvBal,
+                fakeBalance: srvFake,
+                updatedAtMs: json.wallet.updatedAtMs || Date.now(),
+                transactions: nextTxs,
+                ledger: walletLedgerRef.current,
+                pendingOps: pendingOpsRef.current,
+              });
+              return;
+            }
+            if (json?.error) serverReason = json.error;
+            if (json?.wallet) {
+              serverReturnedBal = Number(Math.max(0, json.wallet.balance || 0).toFixed(2));
+              serverReturnedFake = Number(
+                Math.max(0, Math.min(serverReturnedBal, json.wallet.fakeBalance || 0)).toFixed(2)
+              );
+            }
+          } catch {
+            // Fall through to rollback below
+          }
+        }
+
+        const restoreBal = serverReturnedBal !== null ? serverReturnedBal : curBal;
+        const restoreFake = serverReturnedFake !== null ? serverReturnedFake : curFake;
         optimisticBetIdsRef.current.delete(betId);
         const rolledBackBets = placedBetsRef.current.filter((b) => b.id !== betId);
         placedBetsRef.current = rolledBackBets;
@@ -5389,22 +6142,26 @@ export default function App() {
         pendingOpsRef.current = pendingOpsRef.current.filter((p) => p.id !== txId);
         walletLedgerRef.current = walletLedgerRef.current.filter((item) => item.id !== txId);
         setWalletLedger(walletLedgerRef.current);
-        optimisticBalanceRef.current = curBal;
-        setOptimisticBalance(curBal);
-        optimisticFakeBalanceRef.current = curFake;
-        setOptimisticFakeBalance(curFake);
+        profileBalanceRef.current = restoreBal;
+        profileFakeBalanceRef.current = restoreFake;
+        optimisticBalanceRef.current = restoreBal;
+        setOptimisticBalance(restoreBal);
+        optimisticFakeBalanceRef.current = restoreFake;
+        setOptimisticFakeBalance(restoreFake);
+        setProfile((prev) => (prev ? { ...prev, balance: restoreBal, fakeBalance: restoreFake } : prev));
         writePersistedUserWallet(uid, {
-          balance: curBal,
-          fakeBalance: curFake,
+          balance: restoreBal,
+          fakeBalance: restoreFake,
           updatedAtMs: Date.now(),
           transactions: transactionsRef.current,
           ledger: walletLedgerRef.current,
           pendingOps: pendingOpsRef.current,
         });
         const reason =
-          err instanceof Error && err.message
+          serverReason ||
+          (err instanceof Error && err.message
             ? err.message
-            : 'Could not save your bet. Please try again.';
+            : 'Could not save your bet. Please try again.');
         pushInboxMessage(
           {
             id: `bet_err_${betId}`,
@@ -5419,7 +6176,11 @@ export default function App() {
       })
       .finally(() => {
         inFlightWalletOpsRef.current = Math.max(0, inFlightWalletOpsRef.current - 1);
-        if (inFlightWalletOpsRef.current === 0 && pendingOpsRef.current.length === 0) {
+        if (
+          !usedServerFallback &&
+          inFlightWalletOpsRef.current === 0 &&
+          pendingOpsRef.current.length === 0
+        ) {
           optimisticBalanceRef.current = null;
           setOptimisticBalance(null);
           optimisticFakeBalanceRef.current = null;
@@ -5571,16 +6332,25 @@ export default function App() {
       pendingOps: pendingOpsRef.current,
     });
 
+    let jpCommittedBal: number | null = null;
+    let jpCommittedFake: number | null = null;
+    let jpUsedServerFallback = false;
+
     const runJackpotTx = async (allowFakeField: boolean) => {
       await runTransaction(db, async (tx) => {
         const userRef = doc(db, 'users', uid);
         const snap = await tx.get(userRef);
         if (!snap.exists()) throw new Error('Wallet profile missing.');
         const current = snap.data() as UserProfileDoc;
-        if (current.balance < safeStake) throw new Error('Insufficient balance.');
-        const cFake = Math.max(0, Math.min(current.balance, Number(current.fakeBalance || 0)));
-        const nBal = Number((current.balance - safeStake).toFixed(2));
+        const curFsBal = Number(current.balance || 0);
+        if (Math.round(curFsBal * 100) < Math.round(safeStake * 100)) {
+          throw new Error('Insufficient balance.');
+        }
+        const cFake = Math.max(0, Math.min(curFsBal, Number(current.fakeBalance || 0)));
+        const nBal = Math.max(0, Number((curFsBal - safeStake).toFixed(2)));
         const nFake = Number(Math.max(0, cFake - Math.min(cFake, safeStake)).toFixed(2));
+        jpCommittedBal = nBal;
+        jpCommittedFake = nFake;
 
         tx.update(userRef, {
           balance: nBal,
@@ -5634,12 +6404,33 @@ export default function App() {
           item.id === txId ? { ...item, status: 'synced' } : item
         );
         setWalletLedger(walletLedgerRef.current);
+        if (jpCommittedBal !== null) {
+          profileBalanceRef.current = jpCommittedBal;
+          if (jpCommittedFake !== null) profileFakeBalanceRef.current = jpCommittedFake;
+          setProfile((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  balance: jpCommittedBal!,
+                  ...(jpCommittedFake !== null ? { fakeBalance: jpCommittedFake } : {}),
+                }
+              : prev
+          );
+          writePersistedUserWallet(uid, {
+            balance: jpCommittedBal,
+            fakeBalance: jpCommittedFake ?? profileFakeBalanceRef.current,
+            updatedAtMs: Date.now(),
+            transactions: transactionsRef.current,
+            ledger: walletLedgerRef.current,
+            pendingOps: pendingOpsRef.current,
+          });
+        }
         void syncOpToServerWallet(firebaseUser, {
           op: { ...jpOp, status: 'synced' },
           kind: 'wager',
         });
       })
-      .catch((err) => {
+      .catch(async (err) => {
         console.error('Jackpot entry transaction failed:', err);
         if (isFirestoreOfflineError(err)) {
           pushInboxMessage(
@@ -5655,6 +6446,100 @@ export default function App() {
           );
           return;
         }
+
+        const errMsg = err instanceof Error ? err.message : '';
+        const canTryServerWallet =
+          isPermissionDeniedError(err) ||
+          errMsg.includes('Wallet profile missing') ||
+          errMsg.includes('Insufficient balance');
+
+        let serverReason = '';
+        let serverReturnedBal: number | null = null;
+        let serverReturnedFake: number | null = null;
+
+        if (canTryServerWallet) {
+          try {
+            const token = await firebaseUser.getIdToken();
+            const res = await fetch('/api/bets/place', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                betId,
+                txId,
+                ticketCode,
+                placedAt,
+                type: 'jackpot',
+                selections: ticketSelections,
+                stake: safeStake,
+                bonusAmount: 0,
+                potentialWin: safePrize,
+                label: `${pool.title} (${ticketCode})`.slice(0, 140),
+              }),
+            });
+            const json = await safeParseJson<{
+              ok?: boolean;
+              error?: string;
+              wallet?: { balance: number; fakeBalance: number; updatedAtMs?: number };
+            }>(res);
+            if (res.ok && json?.ok && json.wallet) {
+              jpUsedServerFallback = true;
+              const srvBal = Number(Math.max(0, json.wallet.balance || 0).toFixed(2));
+              const srvFake = Number(Math.max(0, Math.min(srvBal, json.wallet.fakeBalance || 0)).toFixed(2));
+              serverSavedBetsRef.current = [
+                newJackpotBet,
+                ...serverSavedBetsRef.current.filter((b) => b.id !== betId),
+              ].slice(0, 50);
+              pendingOpsRef.current = pendingOpsRef.current.filter((p) => p.id !== txId);
+              walletLedgerRef.current = walletLedgerRef.current.map((item) =>
+                item.id === txId ? { ...item, status: 'synced', after: srvBal } : item
+              );
+              setWalletLedger(walletLedgerRef.current);
+              const fallbackTx: WalletTransaction = {
+                id: txId,
+                type: 'bet',
+                amount: safeStake,
+                reference: `${pool.title} (${ticketCode})`.slice(0, 140),
+                providerMode: 'wallet',
+                status: 'completed',
+                timestamp: placedAt,
+              };
+              const nextTxs = [fallbackTx, ...transactionsRef.current.filter((t) => t.id !== txId)].slice(0, 50);
+              transactionsRef.current = nextTxs;
+              setTransactions(nextTxs);
+              profileBalanceRef.current = srvBal;
+              profileFakeBalanceRef.current = srvFake;
+              optimisticBalanceRef.current = srvBal;
+              setOptimisticBalance(srvBal);
+              optimisticFakeBalanceRef.current = srvFake;
+              setOptimisticFakeBalance(srvFake);
+              setProfile((prev) => (prev ? { ...prev, balance: srvBal, fakeBalance: srvFake } : prev));
+              writePersistedUserWallet(uid, {
+                balance: srvBal,
+                fakeBalance: srvFake,
+                updatedAtMs: json.wallet.updatedAtMs || Date.now(),
+                transactions: nextTxs,
+                ledger: walletLedgerRef.current,
+                pendingOps: pendingOpsRef.current,
+              });
+              return;
+            }
+            if (json?.error) serverReason = json.error;
+            if (json?.wallet) {
+              serverReturnedBal = Number(Math.max(0, json.wallet.balance || 0).toFixed(2));
+              serverReturnedFake = Number(
+                Math.max(0, Math.min(serverReturnedBal, json.wallet.fakeBalance || 0)).toFixed(2)
+              );
+            }
+          } catch {
+            // Fall through to rollback below
+          }
+        }
+
+        const restoreBal = serverReturnedBal !== null ? serverReturnedBal : curBal;
+        const restoreFake = serverReturnedFake !== null ? serverReturnedFake : curFake;
         optimisticBetIdsRef.current.delete(betId);
         const rolledBackBets = placedBetsRef.current.filter((b) => b.id !== betId);
         placedBetsRef.current = rolledBackBets;
@@ -5663,22 +6548,26 @@ export default function App() {
         pendingOpsRef.current = pendingOpsRef.current.filter((p) => p.id !== txId);
         walletLedgerRef.current = walletLedgerRef.current.filter((item) => item.id !== txId);
         setWalletLedger(walletLedgerRef.current);
-        optimisticBalanceRef.current = curBal;
-        setOptimisticBalance(curBal);
-        optimisticFakeBalanceRef.current = curFake;
-        setOptimisticFakeBalance(curFake);
+        profileBalanceRef.current = restoreBal;
+        profileFakeBalanceRef.current = restoreFake;
+        optimisticBalanceRef.current = restoreBal;
+        setOptimisticBalance(restoreBal);
+        optimisticFakeBalanceRef.current = restoreFake;
+        setOptimisticFakeBalance(restoreFake);
+        setProfile((prev) => (prev ? { ...prev, balance: restoreBal, fakeBalance: restoreFake } : prev));
         writePersistedUserWallet(uid, {
-          balance: curBal,
-          fakeBalance: curFake,
+          balance: restoreBal,
+          fakeBalance: restoreFake,
           updatedAtMs: Date.now(),
           transactions: transactionsRef.current,
           ledger: walletLedgerRef.current,
           pendingOps: pendingOpsRef.current,
         });
         const reason =
-          err instanceof Error && err.message
+          serverReason ||
+          (err instanceof Error && err.message
             ? err.message
-            : 'Could not save your jackpot ticket. Please try again.';
+            : 'Could not save your jackpot ticket. Please try again.');
         pushInboxMessage(
           {
             id: `jp_err_${betId}`,
@@ -5693,7 +6582,11 @@ export default function App() {
       })
       .finally(() => {
         inFlightWalletOpsRef.current = Math.max(0, inFlightWalletOpsRef.current - 1);
-        if (inFlightWalletOpsRef.current === 0 && pendingOpsRef.current.length === 0) {
+        if (
+          !jpUsedServerFallback &&
+          inFlightWalletOpsRef.current === 0 &&
+          pendingOpsRef.current.length === 0
+        ) {
           optimisticBalanceRef.current = null;
           setOptimisticBalance(null);
           optimisticFakeBalanceRef.current = null;
@@ -5958,6 +6851,28 @@ export default function App() {
     saveLocalCountry(firebaseUser.uid, activeCountry);
     const cleanPhone = normalizePhoneForStorage(nextPhone, activeCountry);
     if (cleanPhone && isValidPhoneNumber(cleanPhone, activeCountry)) {
+      try {
+        const token = await firebaseUser.getIdToken();
+        const claimRes = await fetch('/api/player/account/claim-phone', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ phone: cleanPhone }),
+        });
+        if (claimRes.status === 409) {
+          const claimJson = await safeParseJson<{ error?: string }>(claimRes);
+          return {
+            ok: false,
+            error:
+              claimJson?.error ||
+              'This phone number is already registered to another SwariBet account.',
+          };
+        }
+      } catch {
+        // Proceed if server is temporarily unreachable
+      }
       saveLocalPhone(firebaseUser.uid, cleanPhone, activeCountry);
     }
     try {
@@ -6065,8 +6980,9 @@ export default function App() {
       userId={firebaseUser?.uid || null}
       walletReady={authReady}
       onWalletDelta={applyWalletDelta}
+      onLossSettled={recordGameLossSettlement}
     >
-    <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-slate-50 dark:bg-[#0B111B] text-slate-900 dark:text-slate-100 pb-16 md:pb-0">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-slate-50 dark:bg-[#071426] text-slate-900 dark:text-white pb-16 md:pb-0">
       <OpeningSplash
         visible={showOpeningSplash}
         siteName={siteConfig.siteName}
@@ -6148,9 +7064,9 @@ export default function App() {
 
       {/* Mobile Expandable Search Bar (desktop search lives inline in Sportsbook header) */}
       {mobileSearchOpen && (
-        <div className="md:hidden border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1623] px-3 py-2.5">
+        <div className="md:hidden border-b border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] px-3 py-2.5">
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-400 dark:text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               value={searchQuery}
@@ -6162,7 +7078,7 @@ export default function App() {
               }}
               placeholder="Search teams, leagues..."
               aria-label="Search matches"
-              className="w-full pl-9 pr-3 min-h-[38px] rounded-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#121A27] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
+              className="w-full pl-9 pr-3 min-h-[38px] rounded-full border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#A3F500]"
             />
           </div>
         </div>
@@ -6212,6 +7128,7 @@ export default function App() {
               matches={filteredMatches}
               availableLeagues={Array.from(new Set(matches.map((m) => m.league)))}
               liveCount={liveCount}
+              sportCounts={sportCounts}
               isLoadingFeed={isLoadingFeed}
               lastUpdated={lastUpdated}
               onRefreshFeed={fetchLiveMatches}
@@ -6270,6 +7187,7 @@ export default function App() {
               matches={filteredMatches}
               availableLeagues={Array.from(new Set(matches.map((m) => m.league)))}
               liveCount={liveCount}
+              sportCounts={liveSportCounts}
               liveOnly
               isLoadingFeed={isLoadingFeed}
               lastUpdated={lastUpdated}
@@ -6322,14 +7240,14 @@ export default function App() {
                 />
               </Suspense>
             ) : (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-8 text-center flex flex-col items-center gap-3">
-                <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+              <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-8 text-center flex flex-col items-center gap-3">
+                <p className="text-sm font-semibold text-slate-800 dark:text-white">
                   {isLoadingFeed ? 'Loading match markets...' : 'This fixture is no longer active.'}
                 </p>
                 <button
                   type="button"
                   onClick={() => navigateTo('sports', null)}
-                  className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                  className="sb-btn-lime px-4 py-2 rounded-lg text-xs cursor-pointer"
                 >
                   Back to Sportsbook
                 </button>
@@ -6487,6 +7405,8 @@ export default function App() {
                 darkMode={darkMode}
                 paymentConfigured={integrationStatus.paymentConfigured}
                 withdrawConfigured={integrationStatus.withdrawConfigured}
+                welcomeBonusAvailable={welcomeBonusAvailable}
+                welcomeBonusStatus={welcomeBonusStatus}
                 referralCode={profile?.referralCode}
                 referralCount={profile?.referralCount ?? 0}
                 referralEarnings={profile?.referralEarnings ?? 0}
@@ -6500,6 +7420,7 @@ export default function App() {
                 onDeleteUpload={handleDeleteUpload}
                 onToggleTheme={handleToggleTheme}
                 onOpenWallet={(initial) => openWalletModal(initial || 'deposit')}
+                onOpenCasino={() => navigateTo('casino', null)}
                 onDeposit={handleMpesaDeposit}
                 onWithdraw={handleMpesaWithdraw}
                 onUpdateProfile={handleUpdateProfile}
@@ -6876,18 +7797,18 @@ export default function App() {
                 />
               </Suspense>
             ) : (
-              <div className="max-w-md mx-auto my-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-6 text-center flex flex-col items-center gap-3">
-                <ShieldCheck className="w-8 h-8 text-amber-500" />
+              <div className="max-w-md mx-auto my-8 rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-6 text-center flex flex-col items-center gap-3 shadow-xl">
+                <ShieldCheck className="w-8 h-8 text-[#FFB020]" />
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
                   Admin Studio Access
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-500 dark:text-[#AAB6C8]">
                   Authorized Google administrator login is required to manage posters, player monitoring, and live support replies.
                 </p>
                 <button
                   type="button"
                   onClick={() => navigateTo('login', null)}
-                  className="px-4 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold cursor-pointer"
+                  className="sb-btn-lime px-4 py-2.5 rounded-xl text-xs cursor-pointer"
                 >
                   Open Account Sign In
                 </button>
@@ -6980,9 +7901,23 @@ export default function App() {
         )}
       </main>
 
+      {/* Non-intrusive Google AdSense Safe Zone (never overlaps games, slip, or betting controls) */}
+      {activeSection !== 'admin' &&
+        activeSection !== 'aviator' &&
+        activeSection !== 'login' &&
+        activeSection !== 'register' && (
+          <AdSenseZone
+            primarySlotId={import.meta.env.VITE_ADSENSE_SLOT_PRIMARY || undefined}
+            secondarySlotId={import.meta.env.VITE_ADSENSE_SLOT_SECONDARY || undefined}
+          />
+        )}
+
       {/* Clean Regulatory Footer */}
       <Footer
         siteName={siteConfig.siteName}
+        logoUrl={siteConfig.logoUrl}
+        appLogoUrl={siteConfig.appLogoUrl}
+        brandVersion={siteConfig.updatedAtIso}
         onOpenSupport={(topic) => setSupportTopic(topic)}
       />
 
@@ -7018,13 +7953,13 @@ export default function App() {
         onPermissionChange={setNotificationsEnabled}
       />
 
-      {/* Overscreen Notification Toast Banner (shows SwariBet logo) */}
+      {/* Overscreen Notification Toast Banner (supports pure text alerts & queued Sports/Casino popups) */}
       <OverscreenNotificationToast
         toast={liveToastNotif}
         iconUrl={resolvedAppIcon}
-        onDismiss={() => setLiveToastNotif(null)}
+        onDismiss={dismissLiveToast}
         onViewMessage={(item) => {
-          setLiveToastNotif(null);
+          dismissLiveToast();
           const target = String(item.url || '').trim();
           if (target && target !== '/') {
             navigateFromNotificationUrl(target);
@@ -7039,15 +7974,15 @@ export default function App() {
       {/* Mobile 5-Slot Sticky Bottom Navigation (Home | Casino | Slip | Live | My Bets) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0B111B]/95 backdrop-blur-md grid grid-cols-5 items-center text-[11px] font-medium"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 border-t border-slate-200 dark:border-[#30445F] bg-white/95 dark:bg-[#071426]/95 backdrop-blur-md grid grid-cols-5 items-center text-[11px] font-medium"
       >
         <button
           type="button"
           onClick={() => navigateTo('sports', null)}
           className={`flex flex-col items-center justify-center gap-0.5 h-full cursor-pointer ${
             activeSection === 'sports'
-              ? 'text-amber-500 font-semibold'
-              : 'text-slate-500 dark:text-slate-400'
+              ? 'text-[#A3F500] font-semibold'
+              : 'text-slate-500 dark:text-[#AAB6C8]'
           }`}
         >
           <Home className="w-4 h-4" />
@@ -7059,8 +7994,8 @@ export default function App() {
           onClick={() => navigateTo('casino', null)}
           className={`flex flex-col items-center justify-center gap-0.5 h-full cursor-pointer ${
             activeSection === 'casino' || activeSection === 'aviator'
-              ? 'text-amber-500 font-semibold'
-              : 'text-slate-500 dark:text-slate-400'
+              ? 'text-[#A3F500] font-semibold'
+              : 'text-slate-500 dark:text-[#AAB6C8]'
           }`}
         >
           <Gamepad2 className="w-4 h-4" />
@@ -7075,10 +8010,10 @@ export default function App() {
               setMobileSlipOpen(true);
             }}
             aria-label="Open bet slip"
-            className="relative w-12 h-12 -mt-4 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold shadow-lg flex items-center justify-center cursor-pointer border-2 border-white dark:border-[#0B111B]"
+            className="sb-btn-lime relative w-12 h-12 -mt-4 rounded-2xl shadow-lg flex items-center justify-center cursor-pointer border-2 border-white dark:border-[#071426]"
           >
             <Receipt className="w-5 h-5" />
-            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-950 font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
+            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1 rounded-full bg-slate-900 dark:bg-white text-white dark:text-[#071426] font-mono text-[10px] font-bold flex items-center justify-center tabular-nums">
               {selections.length}
             </span>
           </button>
@@ -7089,14 +8024,14 @@ export default function App() {
           onClick={() => navigateTo('live', null)}
           className={`relative flex flex-col items-center justify-center gap-0.5 h-full cursor-pointer ${
             activeSection === 'live'
-              ? 'text-amber-500 font-semibold'
-              : 'text-slate-500 dark:text-slate-400'
+              ? 'text-[#A3F500] font-semibold'
+              : 'text-slate-500 dark:text-[#AAB6C8]'
           }`}
         >
           <div className="relative">
             <PlayCircle className="w-4 h-4" />
             {liveCount > 0 && (
-              <span className="absolute -top-1.5 -right-3 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white font-mono text-[9px] font-bold flex items-center justify-center tabular-nums">
+              <span className="absolute -top-1.5 -right-3 min-w-[16px] h-4 px-1 rounded-full bg-[#EF4444] text-white font-mono text-[9px] font-bold flex items-center justify-center tabular-nums">
                 {liveCount}
               </span>
             )}
@@ -7109,8 +8044,8 @@ export default function App() {
           onClick={() => navigateTo('mybets', null)}
           className={`flex flex-col items-center justify-center gap-0.5 h-full cursor-pointer ${
             activeSection === 'mybets'
-              ? 'text-amber-500 font-semibold'
-              : 'text-slate-500 dark:text-slate-400'
+              ? 'text-[#A3F500] font-semibold'
+              : 'text-slate-500 dark:text-[#AAB6C8]'
           }`}
         >
           <Receipt className="w-4 h-4" />
@@ -7126,9 +8061,9 @@ export default function App() {
           aria-label="Mobile menu"
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex"
         >
-          <div className="w-72 max-w-[85vw] h-full bg-white dark:bg-[#121A27] border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between overflow-y-auto">
+          <div className="w-72 max-w-[85vw] h-full bg-white dark:bg-[#101F33] border-r border-slate-200 dark:border-[#30445F] flex flex-col justify-between overflow-y-auto">
             <div>
-              <div className="px-4 h-14 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div className="px-4 h-14 border-b border-slate-200 dark:border-[#30445F] flex items-center justify-between">
                 <div className="flex items-center gap-2 min-w-0">
                   {(siteConfig.logoUrl || siteConfig.appLogoUrl) && !mobileMenuLogoFailed ? (
                     <img
@@ -7142,14 +8077,14 @@ export default function App() {
                       className="h-7 w-7 rounded-lg object-contain shrink-0"
                     />
                   ) : mobileMenuLogoFailed ? (
-                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/15 text-rose-500 border border-rose-500/30 shrink-0">
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30 shrink-0">
                       Logo err
                     </span>
                   ) : null}
                   <span className="text-lg font-extrabold font-display text-slate-900 dark:text-white truncate">
                     {!siteConfig.siteName || siteConfig.siteName.toLowerCase() === 'swaribet' ? (
                       <>
-                        Swari<span className="text-emerald-600 dark:text-emerald-400">Bet</span>
+                        Swari<span className="text-emerald-600 dark:text-[#A3F500]">Bet</span>
                       </>
                     ) : (
                       siteConfig.siteName
@@ -7160,7 +8095,7 @@ export default function App() {
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
                   aria-label="Close menu"
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#AAB6C8] hover:bg-slate-100 dark:hover:bg-[#172A42] cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -7201,10 +8136,10 @@ export default function App() {
                           navigateTo(item.id, null);
                         }
                       }}
-                      className={`w-full min-h-[44px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium cursor-pointer ${
+                      className={`w-full min-h-[44px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium cursor-pointer transition-colors ${
                         active
-                          ? 'bg-amber-500/15 text-amber-500 font-semibold'
-                          : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          ? 'bg-[#A3F500]/15 text-[#A3F500] border border-[#A3F500]/30 font-semibold'
+                          : 'text-slate-700 dark:text-[#AAB6C8] hover:bg-slate-100 dark:hover:bg-[#172A42] dark:hover:text-white'
                       }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
@@ -7212,17 +8147,27 @@ export default function App() {
                     </button>
                   );
                 })}
+                <div className="pt-1">
+                  <PWAInstallButton
+                    variant="sidebar"
+                    siteName={siteConfig.siteName}
+                    logoUrl={siteConfig.logoUrl}
+                    appLogoUrl={siteConfig.appLogoUrl}
+                    brandVersion={siteConfig.updatedAtIso}
+                    openingAnimationUrl={siteConfig.openingAnimationUrl}
+                  />
+                </div>
               </div>
 
-              <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 flex flex-col gap-2">
+              <div className="px-4 py-3 border-t border-slate-200 dark:border-[#30445F] flex flex-col gap-2">
                 <button
                   type="button"
                   onClick={handleToggleTheme}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-white cursor-pointer"
                 >
                   <span>Display Theme</span>
                   <span className="inline-flex items-center gap-1.5">
-                    {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+                    {darkMode ? <Sun className="w-4 h-4 text-[#FFB020]" /> : <Moon className="w-4 h-4" />}
                     {darkMode ? 'Dark' : 'Light'}
                   </span>
                 </button>
@@ -7232,15 +8177,15 @@ export default function App() {
                     setMobileMenuOpen(false);
                     setSupportTopic('responsible');
                   }}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-white cursor-pointer"
                 >
-                  <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                  <ShieldCheck className="w-4 h-4 text-[#22C55E]" />
                   <span>Responsible Gaming &amp; Support</span>
                 </button>
               </div>
             </div>
 
-            <div className="p-4 border-t border-slate-200 dark:border-slate-800">
+            <div className="p-4 border-t border-slate-200 dark:border-[#30445F]">
               {isLoggedIn ? (
                 <button
                   type="button"
@@ -7248,7 +8193,7 @@ export default function App() {
                     setMobileMenuOpen(false);
                     void handleLogout();
                   }}
-                  className="w-full min-h-[44px] rounded-xl border border-rose-500/40 text-rose-500 text-xs font-semibold cursor-pointer"
+                  className="w-full min-h-[44px] rounded-xl border border-[#EF4444]/40 text-[#EF4444] hover:bg-[#EF4444]/10 text-xs font-semibold cursor-pointer"
                 >
                   Sign Out
                 </button>
@@ -7259,7 +8204,7 @@ export default function App() {
                     setMobileMenuOpen(false);
                     navigateTo('login', null);
                   }}
-                  className="w-full min-h-[44px] rounded-xl bg-amber-500 text-slate-950 text-xs font-bold cursor-pointer"
+                  className="sb-btn-lime w-full min-h-[44px] rounded-xl text-xs cursor-pointer"
                 >
                   Account Sign In
                 </button>
@@ -7283,17 +8228,17 @@ export default function App() {
           aria-label="Bet Slip"
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
-          <div className="w-full sm:max-w-md max-h-[88vh] flex flex-col bg-white dark:bg-[#121A27] rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
+          <div className="w-full sm:max-w-md max-h-[88vh] flex flex-col bg-white dark:bg-[#101F33] border border-slate-200 dark:border-[#30445F] rounded-t-2xl sm:rounded-2xl overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-[#30445F] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-                <Wallet className="w-4 h-4 text-emerald-500" />
+                <Wallet className="w-4 h-4 text-[#A3F500]" />
                 <span>SwariBet Ticket</span>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileSlipOpen(false)}
                 aria-label="Close bet slip"
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-[#AAB6C8] hover:bg-slate-100 dark:hover:bg-[#172A42] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -7331,6 +8276,10 @@ export default function App() {
         isOpen={walletOpen}
         initialTab={walletInitialTab}
         onClose={() => setWalletOpen(false)}
+        siteName={siteConfig.siteName}
+        logoUrl={siteConfig.logoUrl}
+        appLogoUrl={siteConfig.appLogoUrl}
+        brandVersion={siteConfig.updatedAtIso}
         balance={balance}
         realBalance={realBalance}
         fakeBalance={fakeBalance}
@@ -7339,6 +8288,7 @@ export default function App() {
         userEmail={formatDisplayEmail(firebaseUser?.email || profile?.email)}
         isLoggedIn={isLoggedIn}
         welcomeBonusAvailable={welcomeBonusAvailable}
+        welcomeBonusStatus={welcomeBonusStatus}
         paymentConfigured={integrationStatus.paymentConfigured}
         withdrawConfigured={integrationStatus.withdrawConfigured}
         activeGateways={integrationStatus.activeGateways || []}
@@ -7351,6 +8301,10 @@ export default function App() {
           void fetchDepositAccounts(norm);
         }}
         onManualDepositSubmitted={() => void syncApprovedManualDeposits()}
+        onOpenCasino={() => {
+          setWalletOpen(false);
+          navigateTo('casino', null);
+        }}
         onDeposit={handleMpesaDeposit}
         onWithdraw={handleMpesaWithdraw}
         onLogin={() => {
@@ -7388,8 +8342,8 @@ export default function App() {
           aria-label="Shared Promotion Poster"
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-md rounded-2xl overflow-hidden bg-[#101722] border border-slate-700/80 shadow-2xl">
-            <div className="relative w-full max-h-[300px] bg-slate-950 flex items-center justify-center overflow-hidden">
+          <div className="w-full max-w-md rounded-2xl overflow-hidden bg-[#101F33] border border-[#30445F] shadow-2xl">
+            <div className="relative w-full max-h-[300px] bg-[#071426] flex items-center justify-center overflow-hidden">
               {sharedPoster.mediaType === 'video' ||
               sharedPoster.imageUrl.includes('/adaptive_video') ||
               /\.(mp4|webm|mov|m3u8)(\?|$)/i.test(sharedPoster.imageUrl) ? (
@@ -7425,7 +8379,7 @@ export default function App() {
               >
                 <X className="w-4 h-4" />
               </button>
-              <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500 text-slate-950 text-[10px] font-extrabold uppercase tracking-wider">
+              <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FFB020] text-[#071426] text-[10px] font-extrabold uppercase tracking-wider">
                 <Sparkles className="w-3 h-3" />
                 {sharedPoster.badge}
               </span>
@@ -7433,7 +8387,7 @@ export default function App() {
             <div className="p-5 flex flex-col gap-3">
               <h3 className="text-lg font-extrabold text-white leading-snug">{sharedPoster.title}</h3>
               {sharedPoster.subtitle && (
-                <p className="text-xs text-slate-300 leading-relaxed">{sharedPoster.subtitle}</p>
+                <p className="text-xs text-[#AAB6C8] leading-relaxed">{sharedPoster.subtitle}</p>
               )}
               <div className="pt-2 flex items-center gap-2">
                 <button
@@ -7448,7 +8402,7 @@ export default function App() {
                       navigateTo(target || 'sports', null);
                     }
                   }}
-                  className="flex-1 min-h-[44px] rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="sb-btn-lime flex-1 min-h-[44px] rounded-xl text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <span>{sharedPoster.ctaLabel}</span>
                   <ArrowRight className="w-4 h-4" />
@@ -7456,7 +8410,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={clearSharedPoster}
-                  className="min-h-[44px] px-4 rounded-xl border border-slate-700 text-slate-300 hover:text-white text-xs font-semibold cursor-pointer"
+                  className="min-h-[44px] px-4 rounded-xl border border-[#30445F] text-[#AAB6C8] hover:text-white text-xs font-semibold cursor-pointer"
                 >
                   Close
                 </button>
@@ -7474,17 +8428,17 @@ export default function App() {
           aria-label="Shared Bet Slip"
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-md rounded-2xl overflow-hidden bg-[#101722] border border-slate-700/80 shadow-2xl flex flex-col max-h-[90vh]">
-            <div className="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between">
+          <div className="w-full max-w-md rounded-2xl overflow-hidden bg-[#101F33] border border-[#30445F] shadow-2xl flex flex-col max-h-[90vh]">
+            <div className="px-4 py-3.5 border-b border-[#30445F] flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-amber-500/15 text-amber-400 flex items-center justify-center">
+                <div className="w-8 h-8 rounded-lg bg-[#A3F500]/15 text-[#A3F500] flex items-center justify-center">
                   <Receipt className="w-4 h-4" />
                 </div>
                 <div>
                   <h3 className="text-sm font-extrabold text-white">
                     Shared Bet Slip · {sharedSlipPreview.code}
                   </h3>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-[#AAB6C8]">
                     {sharedSlipPreview.selections.length} selection
                     {sharedSlipPreview.selections.length === 1 ? '' : 's'} ready to place
                   </p>
@@ -7494,7 +8448,7 @@ export default function App() {
                 type="button"
                 onClick={clearSharedSlipPreview}
                 aria-label="Close shared bet slip"
-                className="w-9 h-9 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+                className="w-9 h-9 rounded-lg text-[#AAB6C8] hover:text-white hover:bg-[#172A42] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -7504,17 +8458,17 @@ export default function App() {
               {sharedSlipPreview.selections.map((sel) => (
                 <div
                   key={sel.id}
-                  className="rounded-xl border border-slate-800 bg-[#0B111B] px-3 py-2.5 flex flex-col gap-1"
+                  className="rounded-xl border border-[#30445F] bg-[#071426] px-3 py-2.5 flex flex-col gap-1"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-white truncate">{sel.matchLabel}</span>
-                    <span className="font-mono text-xs font-extrabold text-amber-400 tabular-nums shrink-0">
+                    <span className="font-mono text-xs font-extrabold text-[#FFB020] tabular-nums shrink-0">
                       {sel.odds.toFixed(2)}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[#AAB6C8]">
                     <span>
-                      {sel.marketLabel}: <strong className="text-emerald-400">{sel.pickLabel}</strong>
+                      {sel.marketLabel}: <strong className="text-[#22C55E]">{sel.pickLabel}</strong>
                     </span>
                     {sel.startTimeLabel && (
                       <span className="inline-flex items-center gap-1 text-[10px]">
@@ -7539,15 +8493,15 @@ export default function App() {
                 const potentialWin = Math.min(50000000, Math.round(gross + bonusAmount));
 
                 return (
-                  <div className="rounded-xl border border-slate-800 bg-[#141D2B] p-3 flex flex-col gap-2.5 mt-1">
+                  <div className="rounded-xl border border-[#30445F] bg-[#14243A] p-3 flex flex-col gap-2.5 mt-1">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-slate-400">Total Odds</span>
-                      <span className="font-mono font-extrabold text-amber-400 tabular-nums">
+                      <span className="text-[#AAB6C8]">Total Odds</span>
+                      <span className="font-mono font-extrabold text-[#FFB020] tabular-nums">
                         {totalOdds.toFixed(2)}x
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-3">
-                      <label className="text-xs text-slate-300 font-semibold">Stake (KES)</label>
+                      <label className="text-xs text-white font-semibold">Stake (KES)</label>
                       <input
                         type="number"
                         min={10}
@@ -7556,18 +8510,18 @@ export default function App() {
                           setSharedSlipError(null);
                           setSharedSlipStake(Math.max(10, Number(e.target.value) || 10));
                         }}
-                        className="w-32 min-h-[38px] px-3 rounded-lg bg-[#0B111B] border border-slate-700 text-right font-mono text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        className="w-32 min-h-[38px] px-3 rounded-lg bg-[#071426] border border-[#30445F] text-right font-mono text-sm font-bold text-white focus:outline-none focus:ring-2 focus:ring-[#A3F500]"
                       />
                     </div>
-                    <div className="flex items-center justify-between text-xs border-t border-slate-800 pt-2">
-                      <span className="text-slate-300 font-semibold">Potential Payout</span>
-                      <span className="font-mono text-base font-extrabold text-emerald-400 tabular-nums">
+                    <div className="flex items-center justify-between text-xs border-t border-[#30445F] pt-2">
+                      <span className="text-white font-semibold">Potential Payout</span>
+                      <span className="font-mono text-base font-extrabold text-[#22C55E] tabular-nums">
                         KES {potentialWin.toLocaleString()}
                       </span>
                     </div>
 
                     {sharedSlipError && (
-                      <div className="rounded-lg bg-rose-500/15 border border-rose-500/30 px-3 py-2 text-xs text-rose-300 flex items-center gap-2">
+                      <div className="rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/30 px-3 py-2 text-xs text-[#EF4444] flex items-center gap-2">
                         <AlertCircle className="w-4 h-4 shrink-0" />
                         <span>{sharedSlipError}</span>
                       </div>
@@ -7582,7 +8536,7 @@ export default function App() {
                           clearSharedSlipPreview();
                           setMobileSlipOpen(true);
                         }}
-                        className="min-h-[44px] px-3.5 rounded-xl border border-slate-700 text-slate-200 hover:bg-slate-800 text-xs font-semibold cursor-pointer"
+                        className="min-h-[44px] px-3.5 rounded-xl border border-[#30445F] text-white hover:bg-[#172A42] text-xs font-semibold cursor-pointer"
                       >
                         Load into Slip
                       </button>
@@ -7609,7 +8563,7 @@ export default function App() {
                           clearSharedSlipPreview();
                           navigateTo('mybets', null);
                         }}
-                        className="flex-1 min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="sb-btn-lime flex-1 min-h-[44px] rounded-xl text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         <span>
@@ -7621,6 +8575,37 @@ export default function App() {
                 );
               })()}
             </div>
+          </div>
+        </div>
+      )}
+      {sessionClosedNotice && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-sm rounded-2xl border border-[#FFB020]/40 bg-[#101F33] p-5 text-white shadow-2xl flex flex-col gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#FFB020] font-extrabold text-sm">
+                <AlertCircle className="w-5 h-5 shrink-0" />
+                <span>Session Closed</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSessionClosedNotice(null)}
+                aria-label="Close notice"
+                className="text-[#AAB6C8] hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[#AAB6C8] leading-relaxed">{sessionClosedNotice}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setSessionClosedNotice(null);
+                if (!firebaseUser) navigateTo('login', null);
+              }}
+              className="sb-btn-lime w-full min-h-[40px] rounded-xl text-xs cursor-pointer"
+            >
+              {firebaseUser ? 'Got It' : 'Sign In Again'}
+            </button>
           </div>
         </div>
       )}

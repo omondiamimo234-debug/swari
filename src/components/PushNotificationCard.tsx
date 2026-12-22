@@ -170,14 +170,14 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
   };
 
   return (
-    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-4">
+    <div className="rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-5 flex flex-col gap-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Bell className="w-4 h-4 text-emerald-500" />
+            <Bell className="w-4 h-4 text-[#A3F500]" />
             <span>Push Notifications</span>
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-xs text-slate-500 dark:text-[#AAB6C8] mt-0.5">
             Receive verified deposit, bet settlement, and account alerts on Chrome desktop and supported devices.
           </p>
         </div>
@@ -188,7 +188,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
               type="button"
               disabled={busyAction !== null}
               onClick={() => void handleEnable()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold cursor-pointer min-h-[38px]"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl sb-btn-lime disabled:opacity-60 text-xs cursor-pointer min-h-[38px]"
             >
               {busyAction === 'enable' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -204,7 +204,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
                 type="button"
                 disabled={busyAction !== null}
                 onClick={() => void handleTestSelf()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-bold cursor-pointer min-h-[38px] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#00B8FF]/40 bg-[#00B8FF]/10 text-sky-700 dark:text-[#00B8FF] text-xs font-bold cursor-pointer min-h-[38px] disabled:opacity-60"
               >
                 {busyAction === 'test' ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -217,7 +217,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
                 type="button"
                 disabled={busyAction !== null}
                 onClick={() => void handleUnsubscribe()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:bg-rose-500/10 hover:border-rose-500/40 text-slate-700 dark:text-slate-200 hover:text-rose-500 text-xs font-semibold cursor-pointer min-h-[38px] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] hover:bg-[#EF4444]/10 hover:border-[#EF4444]/40 text-slate-700 dark:text-white hover:text-[#EF4444] text-xs font-semibold cursor-pointer min-h-[38px] disabled:opacity-60"
               >
                 <BellOff className="w-3.5 h-3.5" />
                 <span>Unsubscribe</span>
@@ -229,7 +229,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
 
       {/* Honest State Notices */}
       {permission === 'denied' && (
-        <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+        <div className="flex items-start gap-2.5 rounded-lg border border-[#FFB020]/30 bg-[#FFB020]/10 px-3 py-2.5 text-xs text-amber-800 dark:text-[#FFB020]">
           <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
           <span>
             Notifications are currently blocked in your browser. We will not prompt you again. To turn them on later, click the site settings icon beside the address bar and allow Notifications.
@@ -238,14 +238,14 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
       )}
 
       {permission === 'unsupported' && (
-        <div className="flex items-start gap-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300">
+        <div className="flex items-start gap-2.5 rounded-lg border border-slate-300 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] px-3 py-2.5 text-xs text-slate-600 dark:text-[#AAB6C8]">
           <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
           <span>This browser does not support Web Push notifications.</span>
         </div>
       )}
 
       {config && !config.vapidConfigured && (
-        <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+        <div className="flex items-start gap-2.5 rounded-lg border border-[#FFB020]/30 bg-[#FFB020]/10 px-3 py-2.5 text-xs text-amber-800 dark:text-[#FFB020]">
           <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
           <span>
             Web Push VAPID public key is pending setup by the site administrator. Device registration will activate once the key is saved.
@@ -257,8 +257,8 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
         <div
           className={`flex items-start gap-2 rounded-lg px-3 py-2 text-xs font-medium ${
             statusMsg.ok
-              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-              : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+              ? 'bg-[#22C55E]/10 text-[#22C55E]'
+              : 'bg-[#EF4444]/10 text-[#EF4444]'
           }`}
         >
           {statusMsg.ok ? (
@@ -272,20 +272,20 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
 
       {/* Status Row */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-3 py-2">
-          <div className="text-slate-400">Browser Permission</div>
+        <div className="rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] px-3 py-2">
+          <div className="text-[#AAB6C8]">Browser Permission</div>
           <div className="font-bold text-slate-900 dark:text-white capitalize mt-0.5">
             {permission}
           </div>
         </div>
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-3 py-2">
-          <div className="text-slate-400">This Device</div>
+        <div className="rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] px-3 py-2">
+          <div className="text-[#AAB6C8]">This Device</div>
           <div className="font-bold text-slate-900 dark:text-white mt-0.5">
             {currentDeviceRegistered ? 'Registered' : 'Not registered'}
           </div>
         </div>
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 px-3 py-2 col-span-2 sm:col-span-1">
-          <div className="text-slate-400">Active Devices</div>
+        <div className="rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] px-3 py-2 col-span-2 sm:col-span-1">
+          <div className="text-[#AAB6C8]">Active Devices</div>
           <div className="font-bold text-slate-900 dark:text-white mt-0.5">
             {loading ? '…' : devices.filter((d) => d.enabled).length}
           </div>
@@ -295,7 +295,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
       {/* Category Preferences */}
       {isLoggedIn && (
         <div className="flex flex-col gap-2">
-          <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
+          <div className="text-xs font-bold text-slate-700 dark:text-[#AAB6C8]">
             Notification Preferences
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -305,16 +305,16 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
               return (
                 <label
                   key={item.key}
-                  className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 px-3 py-2.5 cursor-pointer"
+                  className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50/70 dark:bg-[#071426] px-3 py-2.5 cursor-pointer"
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
                       <span>{item.label}</span>
                       {globalDisabled && (
-                        <span className="text-[10px] font-medium text-amber-500">Paused by admin</span>
+                        <span className="text-[10px] font-medium text-[#FFB020]">Paused by admin</span>
                       )}
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                    <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8] leading-snug">
                       {item.desc}
                     </div>
                   </div>
@@ -323,7 +323,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
                     checked={checked}
                     disabled={busyAction !== null}
                     onChange={() => void handleTogglePreference(item.key)}
-                    className="w-4 h-4 mt-0.5 accent-emerald-600 shrink-0"
+                    className="w-4 h-4 mt-0.5 accent-[#A3F500] shrink-0"
                   />
                 </label>
               );
@@ -335,10 +335,10 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
       {/* Registered Devices List */}
       {isLoggedIn && devices.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
+          <div className="text-xs font-bold text-slate-700 dark:text-[#AAB6C8]">
             Your Registered Devices
           </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
+          <div className="divide-y divide-slate-100 dark:divide-[#30445F] rounded-lg border border-slate-200 dark:border-[#30445F]">
             {devices.map((dev) => {
               const isThis = dev.tokenHash === localHash;
               return (
@@ -347,13 +347,13 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
                   className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <Smartphone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <Smartphone className="w-3.5 h-3.5 text-[#A3F500] shrink-0" />
                     <div className="min-w-0">
-                      <div className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                      <div className="font-semibold text-slate-800 dark:text-white truncate">
                         {dev.deviceLabel}
                         {isThis ? ' (This device)' : ''}
                       </div>
-                      <div className="text-[10px] text-slate-400 font-mono">
+                      <div className="text-[10px] text-[#AAB6C8] font-mono">
                         {dev.platform} · Token {dev.tokenSuffix}
                       </div>
                     </div>
@@ -362,7 +362,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
                     type="button"
                     disabled={busyAction !== null}
                     onClick={() => void handleUnsubscribe(dev.tokenHash)}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                    className="p-1.5 rounded-lg text-[#AAB6C8] hover:text-[#EF4444] hover:bg-[#EF4444]/10 cursor-pointer"
                     title="Remove device"
                     aria-label="Remove device"
                   >

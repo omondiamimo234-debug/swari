@@ -14,6 +14,9 @@ export type FreeFeedSportId =
   | 'rugby'
   | 'cricket'
   | 'hockey'
+  | 'handball'
+  | 'table_tennis'
+  | 'esoccer'
   | 'baseball'
   | 'american_football'
   | 'volleyball'
@@ -360,6 +363,7 @@ async function fetchLiveScoreFeeds(): Promise<{
     { url: 'https://prod-public-api.livescore.com/v1/api/app/live/basketball/3?locale=en&MD=1', sport: 'basketball', isLiveFeed: true },
     { url: 'https://prod-public-api.livescore.com/v1/api/app/live/hockey/3?locale=en&MD=1', sport: 'hockey', isLiveFeed: true },
     { url: 'https://prod-public-api.livescore.com/v1/api/app/live/cricket/3?locale=en&MD=1', sport: 'cricket', isLiveFeed: true },
+    { url: 'https://prod-public-api.livescore.com/v1/api/app/live/tennis/3?locale=en&MD=1', sport: 'tennis', isLiveFeed: true },
     { url: `https://prod-public-api.livescore.com/v1/api/app/date/soccer/${d0}/3?locale=en&MD=1`, sport: 'football', isLiveFeed: false },
     { url: `https://prod-public-api.livescore.com/v1/api/app/date/soccer/${d1}/3?locale=en&MD=1`, sport: 'football', isLiveFeed: false },
     { url: `https://prod-public-api.livescore.com/v1/api/app/date/soccer/${d2}/3?locale=en&MD=1`, sport: 'football', isLiveFeed: false },
@@ -369,6 +373,8 @@ async function fetchLiveScoreFeeds(): Promise<{
     { url: `https://prod-public-api.livescore.com/v1/api/app/date/hockey/${d1}/3?locale=en&MD=1`, sport: 'hockey', isLiveFeed: false },
     { url: `https://prod-public-api.livescore.com/v1/api/app/date/cricket/${d0}/3?locale=en&MD=1`, sport: 'cricket', isLiveFeed: false },
     { url: `https://prod-public-api.livescore.com/v1/api/app/date/cricket/${d1}/3?locale=en&MD=1`, sport: 'cricket', isLiveFeed: false },
+    { url: `https://prod-public-api.livescore.com/v1/api/app/date/tennis/${d0}/3?locale=en&MD=1`, sport: 'tennis', isLiveFeed: false },
+    { url: `https://prod-public-api.livescore.com/v1/api/app/date/tennis/${d1}/3?locale=en&MD=1`, sport: 'tennis', isLiveFeed: false },
   ];
 
   const payloads = await Promise.all(requests.map((r) => safeFetchJson(r.url, 5500)));
@@ -990,6 +996,9 @@ async function fetchTheSportsDbFeeds(): Promise<FreeFeedNormalizedMatch[]> {
   const daySports: Array<{ q: string; sport: FreeFeedSportId; fallbackLeague: string }> = [
     { q: 'Volleyball', sport: 'volleyball', fallbackLeague: 'International Volleyball' },
     { q: 'Ice Hockey', sport: 'hockey', fallbackLeague: 'International Ice Hockey' },
+    { q: 'Handball', sport: 'handball', fallbackLeague: 'International Handball' },
+    { q: 'Table Tennis', sport: 'table_tennis', fallbackLeague: 'International Table Tennis' },
+    { q: 'ESports', sport: 'esoccer', fallbackLeague: 'eSoccer' },
     { q: 'Rugby', sport: 'rugby', fallbackLeague: 'International Rugby' },
     { q: 'Cricket', sport: 'cricket', fallbackLeague: 'International Cricket' },
   ];

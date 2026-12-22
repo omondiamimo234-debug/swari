@@ -376,13 +376,13 @@ export const SupportModal: React.FC<SupportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={TOPIC_TITLES[topic]}
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+      className="fixed inset-0 z-50 bg-[#071426]/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
     >
-      <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+      <div className="sb-card-3d w-full max-w-lg rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-[#30445F] dark:bg-[#071426]/50 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            {topic === 'chat' && <MessageSquare className="w-4 h-4 text-emerald-500" />}
-            {topic === 'download_app' && <Smartphone className="w-4 h-4 text-emerald-500" />}
+            {topic === 'chat' && <MessageSquare className="w-4 h-4 text-[#A3F500]" />}
+            {topic === 'download_app' && <Smartphone className="w-4 h-4 text-[#A3F500]" />}
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               {TOPIC_TITLES[topic]}
             </h2>
@@ -391,13 +391,13 @@ export const SupportModal: React.FC<SupportModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="p-2 rounded-lg text-slate-500 dark:text-[#AAB6C8] hover:bg-slate-100 dark:hover:bg-[#172A42] hover:text-slate-900 dark:hover:text-white cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed overflow-y-auto space-y-3">
+        <div className="p-5 text-xs text-slate-600 dark:text-[#AAB6C8] leading-relaxed overflow-y-auto space-y-3">
           {topic === 'chat' && (
             <div className="flex flex-col gap-3">
               {/* Channel Switcher: Live Admin + 3 AI Specialists */}
@@ -415,8 +415,8 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                       }}
                       className={`px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
                         active
-                          ? 'bg-emerald-600 border-emerald-500 text-white'
-                          : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-emerald-500/60'
+                          ? 'bg-[#A3F500] border-[#A3F500] text-[#071426] font-extrabold shadow-sm shadow-[#A3F500]/25'
+                          : 'bg-slate-50 dark:bg-[#071426] border-slate-200 dark:border-[#30445F] text-slate-700 dark:text-[#AAB6C8] hover:border-[#A3F500]/60 dark:hover:text-white'
                       }`}
                     >
                       <div className="flex items-center gap-1 font-bold text-[11px] truncate">
@@ -428,12 +428,12 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                 })}
               </div>
 
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                Active desk: <strong className="text-slate-800 dark:text-slate-200">{activeMeta.role}</strong>
+              <div className="text-[11px] text-slate-500 dark:text-[#64748B]">
+                Active desk: <strong className="text-slate-800 dark:text-white">{activeMeta.role}</strong>
               </div>
 
               {channel === 'admin' && !isLoggedIn && (
-                <div className="px-3 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300">
+                <div className="px-3 py-2.5 rounded-xl bg-[#FFB020]/10 border border-[#FFB020]/35 flex items-center justify-between gap-2 text-xs text-amber-700 dark:text-[#FFB020]">
                   <span>Sign in to chat live with Admin Support, or pick an AI desk above.</span>
                   {onOpenLogin && (
                     <button
@@ -442,7 +442,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                         onClose();
                         onOpenLogin();
                       }}
-                      className="px-2.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold whitespace-nowrap cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg bg-[#A3F500] hover:bg-[#B4FF26] text-[#071426] font-extrabold whitespace-nowrap cursor-pointer"
                     >
                       Sign In
                     </button>
@@ -451,14 +451,14 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               )}
 
               {chatError && (
-                <div className="px-3 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs">
+                <div className="px-3 py-2 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/35 text-[#EF4444] text-xs font-medium">
                   {chatError}
                 </div>
               )}
 
-              <div className="space-y-2.5 max-h-64 min-h-[160px] overflow-y-auto pr-1 rounded-xl bg-slate-50 dark:bg-[#0D1420] p-3 border border-slate-200/70 dark:border-slate-800">
-                <div className="p-3 rounded-xl max-w-[88%] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200">
-                  <div className="text-[10px] font-bold text-emerald-500 mb-0.5">
+              <div className="space-y-2.5 max-h-64 min-h-[160px] overflow-y-auto pr-1 rounded-xl bg-slate-50 dark:bg-[#071426] p-3 border border-slate-200/70 dark:border-[#30445F]">
+                <div className="p-3 rounded-xl max-w-[88%] bg-white dark:bg-[#14243A] border border-slate-200 dark:border-[#30445F] text-slate-800 dark:text-white">
+                  <div className="text-[10px] font-bold text-[#A3F500] mb-0.5">
                     {activeMeta.label}
                   </div>
                   <p>{activeMeta.greeting}</p>
@@ -469,12 +469,12 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                     key={m.id}
                     className={`p-3 rounded-xl max-w-[88%] ${
                       m.sender === 'user'
-                        ? 'ml-auto bg-emerald-600 text-white'
-                        : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'
+                        ? 'ml-auto bg-[#A3F500] text-[#071426] font-semibold'
+                        : 'bg-white dark:bg-[#14243A] border border-slate-200 dark:border-[#30445F] text-slate-800 dark:text-white'
                     }`}
                   >
                     {m.sender !== 'user' && (
-                      <div className="text-[10px] font-bold text-amber-500 mb-0.5">
+                      <div className="text-[10px] font-bold text-[#FFB020] mb-0.5">
                         {m.agentName || activeMeta.label}
                       </div>
                     )}
@@ -489,12 +489,12 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                   placeholder={`Message ${activeMeta.label}...`}
-                  className="flex-1 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="sb-input flex-1 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs text-slate-900 dark:text-white placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#A3F500]"
                 />
                 <button
                   type="submit"
                   disabled={sending || !chatInput.trim()}
-                  className="px-3.5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  className="sb-btn-lime px-3.5 py-2.5 rounded-lg disabled:opacity-50 font-extrabold inline-flex items-center gap-1 cursor-pointer"
                 >
                   {sending ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -534,13 +534,13 @@ export const SupportModal: React.FC<SupportModalProps> = ({
             <div className="space-y-2.5">
               <p>
                 Need help with M-Pesa deposits, bet verification, or casino rounds? Open{' '}
-                <strong>Live Support</strong> or chat with our Odds, M-Pesa, and Casino AI specialists 24/7.
+                <strong className="text-slate-900 dark:text-white">Live Support</strong> or chat with our Odds, M-Pesa, and Casino AI specialists 24/7.
               </p>
               <p>
                 Email us anytime at{' '}
                 <a
                   href="mailto:support@swaribet.shop"
-                  className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                  className="font-semibold text-[#00B8FF] hover:underline"
                 >
                   support@swaribet.shop
                 </a>
@@ -558,7 +558,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                 Support Email:{' '}
                 <a
                   href="mailto:support@swaribet.shop"
-                  className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                  className="font-semibold text-[#00B8FF] hover:underline"
                 >
                   support@swaribet.shop
                 </a>
@@ -575,7 +575,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                 Official support desk:{' '}
                 <a
                   href="mailto:support@swaribet.shop"
-                  className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                  className="font-semibold text-[#00B8FF] hover:underline"
                 >
                   support@swaribet.shop
                 </a>
@@ -585,7 +585,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
 
           {topic === 'terms' && (
             <p>
-              Participants must be 18 years or older and reside in a jurisdiction where online sports wagering is permitted. All payouts and bonuses are governed by Betting Control and Licensing Board of Kenya regulations (<strong className="font-mono">BCLB 42098</strong>).
+              Participants must be 18 years or older and reside in a jurisdiction where online sports wagering is permitted. All payouts and bonuses are governed by Betting Control and Licensing Board of Kenya regulations (<strong className="font-mono text-slate-900 dark:text-white">BCLB 42098</strong>).
             </p>
           )}
 
@@ -600,7 +600,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               Gambling can be addictive, please play responsibly. Play within your personal budget or message Live Support or email{' '}
               <a
                 href="mailto:support@swaribet.shop"
-                className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                className="font-semibold text-[#00B8FF] hover:underline"
               >
                 support@swaribet.shop
               </a>{' '}
@@ -621,8 +621,8 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                 openingAnimationUrl={openingAnimationUrl}
               />
               <ul className="list-disc pl-5 space-y-1">
-                <li><strong>Chrome / Android / Desktop:</strong> Tap App above or open browser menu (⋮) → &ldquo;Add to Home screen&rdquo;.</li>
-                <li><strong>Safari / iOS:</strong> Tap Share → &ldquo;Add to Home Screen&rdquo;.</li>
+                <li><strong className="text-slate-900 dark:text-white">Chrome / Android / Desktop:</strong> Tap App above or open browser menu (⋮) → &ldquo;Add to Home screen&rdquo;.</li>
+                <li><strong className="text-slate-900 dark:text-white">Safari / iOS:</strong> Tap Share → &ldquo;Add to Home Screen&rdquo;.</li>
               </ul>
             </div>
           )}
@@ -633,7 +633,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                 Closing or pausing your SwariBet session signs you out of this device immediately. Reach out in Live Support or email{' '}
                 <a
                   href="mailto:support@swaribet.shop"
-                  className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                  className="font-semibold text-[#00B8FF] hover:underline"
                 >
                   support@swaribet.shop
                 </a>{' '}
@@ -646,7 +646,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                     onCloseAccount();
                     onClose();
                   }}
-                  className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-[#EF4444] hover:bg-red-600 text-white font-semibold cursor-pointer"
                 >
                   Sign Out &amp; Pause Session
                 </button>

@@ -17,6 +17,7 @@ import {
 import { auth } from '../../firebase';
 import { CasinoHouseMode } from '../../types/sportsbook';
 import { safeParseJson } from '../../utils/safeFetch';
+import { AdminCrashPromosPanel } from './AdminCrashPromosPanel';
 
 interface CrashPredictionItem {
   roundKey: string;
@@ -99,17 +100,17 @@ const MODE_LABELS: Record<CasinoHouseMode, { label: string; desc: string; classN
   house_favor: {
     label: 'House Favor',
     desc: 'Lower player win rate',
-    className: 'border-rose-500/40 bg-rose-500/15 text-rose-400',
+    className: 'border-[#EF4444]/40 bg-[#EF4444]/15 text-[#EF4444]',
   },
   balanced: {
     label: 'Balanced',
     desc: 'Standard fair odds',
-    className: 'border-amber-500/40 bg-amber-500/15 text-amber-400',
+    className: 'border-[#FFB020]/40 bg-[#FFB020]/15 text-[#FFB020]',
   },
   player_boost: {
     label: 'Player Boost',
     desc: 'Higher player win rate',
-    className: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400',
+    className: 'border-[#22C55E]/40 bg-[#22C55E]/15 text-[#22C55E]',
   },
 };
 
@@ -308,7 +309,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
 
   if (loading && !snapshot) {
     return (
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-10 text-center text-xs text-slate-400">
+      <div className="rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-10 text-center text-xs text-slate-400 dark:text-[#AAB6C8]">
         Loading live casino controls &amp; next predictions...
       </div>
     );
@@ -317,17 +318,19 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
   return (
     <div className="flex flex-col gap-5">
       {/* Global Control Bar */}
-      <div className="rounded-2xl border border-amber-500/30 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-4">
+      <AdminCrashPromosPanel onStatus={onStatus} />
+
+      <div className="rounded-2xl border border-[#FFB020]/35 bg-white dark:bg-[#101F33] p-5 flex flex-col gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-500 shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-[#FFB020]/15 border border-[#FFB020]/35 flex items-center justify-center text-[#FFB020] shrink-0">
               <Sliders className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
                 Global Casino Control &amp; Live Prediction Engine
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-[#AAB6C8]">
                 Global 95% RTP heavy-tail engine (5% sustainable house edge) reaching up to 30,000× across all crash games. Admin settings apply globally.
               </p>
             </div>
@@ -339,17 +342,17 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
               onClick={() => setLivePoll((v) => !v)}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
                 livePoll
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500'
-                  : 'border-slate-300 dark:border-slate-700 text-slate-500'
+                  ? 'border-[#22C55E]/40 bg-[#22C55E]/15 text-[#22C55E]'
+                  : 'border-slate-300 dark:border-[#30445F] text-slate-500 dark:text-[#64748B]'
               }`}
             >
-              <Activity className={`w-3.5 h-3.5 ${livePoll ? 'animate-pulse' : ''}`} />
+              <Activity className="w-3.5 h-3.5" />
               <span>{livePoll ? 'Live 4s' : 'Paused Sync'}</span>
             </button>
             <button
               type="button"
               onClick={() => void fetchSnapshot(false)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] hover:border-[#00B8FF] text-xs font-semibold text-slate-700 dark:text-white cursor-pointer transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -357,9 +360,9 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-2 border-t border-slate-200 dark:border-slate-800">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-2 border-t border-slate-200 dark:border-[#30445F]">
           <div className="md:col-span-5 flex flex-col gap-1.5">
-            <label className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <label className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-[#AAB6C8]">
               House Mode
             </label>
             <div className="grid grid-cols-3 gap-2">
@@ -374,7 +377,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                   className={`px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
                     globalMode === m
                       ? MODE_LABELS[m].className
-                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400'
+                      : 'border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] text-slate-600 dark:text-[#AAB6C8]'
                   }`}
                 >
                   <div className="text-[11px] font-bold">{MODE_LABELS[m].label}</div>
@@ -385,8 +388,8 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
           </div>
 
           <div className="md:col-span-3 flex flex-col gap-1.5">
-            <label className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-              Global Win Rate: <span className="font-mono text-amber-500">{globalWinRate}%</span>
+            <label className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-[#AAB6C8]">
+              Global Win Rate: <span className="font-mono tabular-nums text-[#A3F500]">{globalWinRate}%</span>
             </label>
             <input
               type="range"
@@ -394,16 +397,16 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
               max={95}
               value={globalWinRate}
               onChange={(e) => setGlobalWinRate(Number(e.target.value))}
-              className="w-full accent-amber-500 mt-2"
+              className="w-full accent-[#A3F500] mt-2"
             />
-            <div className="flex justify-between text-[10px] font-mono text-slate-400">
+            <div className="flex justify-between text-[10px] font-mono text-[#64748B]">
               <span>5% (Tight)</span>
               <span>95% (Loose)</span>
             </div>
           </div>
 
           <div className="md:col-span-2 flex flex-col gap-1.5">
-            <label className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+            <label className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-[#AAB6C8]">
               Max Cap (up to 30,000×)
             </label>
             <input
@@ -413,7 +416,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
               step={1}
               value={globalMaxCap}
               onChange={(e) => setGlobalMaxCap(Number(e.target.value))}
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono text-xs text-slate-900 dark:text-white"
+              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
             />
             <div className="flex flex-wrap gap-1">
               {[50, 300, 1000, 30000].map((cap) => (
@@ -423,8 +426,8 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                   onClick={() => setGlobalMaxCap(cap)}
                   className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer border ${
                     globalMaxCap === cap
-                      ? 'border-amber-500 bg-amber-500/20 text-amber-500'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-400 hover:text-white'
+                      ? 'border-[#A3F500] bg-[#A3F500]/20 text-[#A3F500]'
+                      : 'border-slate-200 dark:border-[#30445F] text-[#64748B] hover:text-white'
                   }`}
                 >
                   {cap >= 1000 ? `${cap / 1000}k×` : `${cap}×`}
@@ -438,7 +441,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
               type="button"
               disabled={savingGlobal}
               onClick={() => void handleSaveGlobal()}
-              className="w-full px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold cursor-pointer min-h-[40px]"
+              className="w-full px-4 py-2.5 rounded-xl bg-[#A3F500] hover:bg-[#93DF00] disabled:opacity-60 text-[#071426] text-xs font-extrabold cursor-pointer min-h-[40px] transition-colors"
             >
               {savingGlobal ? 'Saving...' : 'Apply Global'}
             </button>
@@ -447,15 +450,15 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
       </div>
 
       {/* Live Crash Games Section */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-4">
+      <div className="rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Flame className="w-5 h-5 text-rose-500" />
+            <Flame className="w-5 h-5 text-[#EF4444]" />
             <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
               Live Crash Games &amp; Upcoming Crash Predictions ({snapshot?.crashGames.length || 0})
             </h3>
           </div>
-          <span className="text-[11px] font-semibold text-rose-400 flex items-center gap-1">
+          <span className="text-[11px] font-semibold text-[#EF4444] flex items-center gap-1">
             <ShieldAlert className="w-3.5 h-3.5" />
             Admin-Only Forecast
           </span>
@@ -470,23 +473,23 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                 key={cg.gameId}
                 className={`rounded-xl border p-4 flex flex-col gap-3 ${
                   isPaused
-                    ? 'border-amber-500/40 bg-amber-500/5'
-                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50'
+                    ? 'border-[#FFB020]/45 bg-[#FFB020]/5'
+                    : 'border-slate-200 dark:border-[#30445F] bg-slate-50/70 dark:bg-[#14243A]'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-extrabold text-slate-900 dark:text-white">
                         {cg.title}
                       </span>
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase font-mono ${
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase font-mono tabular-nums ${
                           cg.phase === 'flying'
-                            ? 'bg-emerald-500/20 text-emerald-400'
+                            ? 'bg-[#22C55E]/20 text-[#22C55E]'
                             : cg.phase === 'crashed'
-                            ? 'bg-rose-500/20 text-rose-400'
-                            : 'bg-sky-500/20 text-sky-400'
+                            ? 'bg-[#EF4444]/20 text-[#EF4444]'
+                            : 'bg-[#00B8FF]/20 text-[#00B8FF]'
                         }`}
                       >
                         {cg.phase === 'flying'
@@ -496,12 +499,12 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                           : 'CRASHED'}
                       </span>
                       {isPaused && (
-                        <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 text-[10px] font-bold uppercase">
+                        <span className="px-2 py-0.5 rounded bg-[#FFB020]/20 text-[#FFB020] text-[10px] font-bold uppercase">
                           Paused
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    <div className="text-[11px] text-slate-500 dark:text-[#AAB6C8] mt-0.5">
                       {cg.provider} · Cap {cg.rule.maxMultiplierCap}x · Mode {MODE_LABELS[cg.rule.mode].label} ({cg.rule.winRatePct}%)
                     </div>
                   </div>
@@ -516,10 +519,10 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         `${cg.title} ${!isPaused ? 'paused' : 'resumed'} for all players.`
                       )
                     }
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
                       isPaused
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-amber-500 hover:text-slate-950'
+                        ? 'bg-[#A3F500] text-[#071426]'
+                        : 'bg-slate-200 dark:bg-[#071426] border border-transparent dark:border-[#30445F] text-slate-700 dark:text-[#AAB6C8] hover:bg-[#FFB020] hover:text-[#071426]'
                     }`}
                   >
                     {isPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
@@ -528,15 +531,15 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                 </div>
 
                 {/* Current Round Secret Crash Point */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/10 px-3 py-2">
                   <div>
-                    <div className="text-[10px] font-bold uppercase text-rose-400">
+                    <div className="text-[10px] font-bold uppercase text-[#EF4444]">
                       Current Round Secret Crash Point
                     </div>
-                    <div className="font-mono text-lg font-black text-rose-500 tabular-nums">
+                    <div className="font-mono text-lg font-black text-[#EF4444] tabular-nums">
                       {cg.currentCrashPoint.toFixed(2)}x
                       {cg.currentOverridden && (
-                        <span className="ml-2 text-[10px] font-bold uppercase text-amber-400">
+                        <span className="ml-2 text-[10px] font-bold uppercase text-[#FFB020]">
                           (Forced)
                         </span>
                       )}
@@ -553,7 +556,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         `Triggered instant crash on ${cg.title}!`
                       )
                     }
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white text-xs font-extrabold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#EF4444] hover:bg-[#DC2626] disabled:opacity-40 text-white text-xs font-extrabold cursor-pointer"
                   >
                     <Zap className="w-3.5 h-3.5" />
                     <span>Crash Now!</span>
@@ -562,7 +565,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
 
                 {/* Next 5 Predictions */}
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-[#64748B] mb-1.5">
                     Next {cg.nextPredictions.length} Upcoming Rounds
                   </div>
                   <div className="grid grid-cols-5 gap-1.5">
@@ -571,26 +574,26 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         key={np.roundKey}
                         className={`rounded-lg border p-2 text-center font-mono ${
                           np.overridden
-                            ? 'border-amber-500/50 bg-amber-500/15'
-                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/60'
+                            ? 'border-[#FFB020]/50 bg-[#FFB020]/15'
+                            : 'border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426]'
                         }`}
                       >
-                        <div className="text-[9px] text-slate-400">
+                        <div className="text-[9px] text-[#64748B]">
                           {i === 0 ? 'NEXT' : `+${i + 1}`}
                         </div>
                         <div
                           className={`text-xs font-black tabular-nums ${
                             np.crashPoint >= 5
-                              ? 'text-amber-400'
+                              ? 'text-[#FFB020]'
                               : np.crashPoint >= 2
-                              ? 'text-emerald-400'
-                              : 'text-rose-400'
+                              ? 'text-[#22C55E]'
+                              : 'text-[#EF4444]'
                           }`}
                         >
                           {np.crashPoint.toFixed(2)}x
                         </div>
                         {np.overridden && (
-                          <div className="text-[8px] font-bold uppercase text-amber-400">Forced</div>
+                          <div className="text-[8px] font-bold uppercase text-[#FFB020]">Forced</div>
                         )}
                       </div>
                     ))}
@@ -609,7 +612,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                       setCrashInputs((prev) => ({ ...prev, [cg.gameId]: e.target.value }))
                     }
                     placeholder="e.g. 1.20 or 12.50"
-                    className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs text-slate-900 dark:text-white"
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
                   />
                   <button
                     type="button"
@@ -626,7 +629,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         `Locked ${cg.title} NEXT round to crash at ${val.toFixed(2)}x.`
                       );
                     }}
-                    className="px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold whitespace-nowrap cursor-pointer"
+                    className="px-3 py-2 rounded-lg bg-[#FFB020] hover:bg-[#F59E0B] text-[#071426] text-xs font-extrabold whitespace-nowrap cursor-pointer"
                   >
                     Force Next Round
                   </button>
@@ -638,7 +641,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                       const next = presets.find((x) => x > current + 0.01) ?? presets[0];
                       setCrashInputs((prev) => ({ ...prev, [cg.gameId]: String(next) }));
                     }}
-                    className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-[10px] font-mono text-slate-500 cursor-pointer"
+                    className="px-2.5 py-2 rounded-lg border border-slate-300 dark:border-[#30445F] text-[10px] font-mono text-slate-500 dark:text-[#AAB6C8] hover:border-[#00B8FF] cursor-pointer"
                     title="Cycle preset multiplier"
                   >
                     Preset
@@ -651,10 +654,10 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
       </div>
 
       {/* All Other Casino Games */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-4">
+      <div className="rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-5 flex flex-col gap-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Gamepad2 className="w-5 h-5 text-amber-500" />
+            <Gamepad2 className="w-5 h-5 text-[#A3F500]" />
             <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
               All Casino Games Control &amp; Next Prediction ({filteredGames.length})
             </h3>
@@ -662,19 +665,19 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search games..."
-                className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white w-44 sm:w-56"
+                className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs text-slate-900 dark:text-white w-44 sm:w-56 focus:outline-none focus:border-[#A3F500]"
               />
             </div>
             <select
               value={engineFilter}
               onChange={(e) => setEngineFilter(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs text-slate-800 dark:text-white focus:outline-none focus:border-[#A3F500]"
             >
               {engineOptions.map((eng) => (
                 <option key={eng} value={eng}>
@@ -698,8 +701,8 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                 key={g.gameId}
                 className={`rounded-xl border p-3.5 flex flex-col gap-2.5 ${
                   isPaused
-                    ? 'border-amber-500/40 bg-amber-500/5'
-                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/45'
+                    ? 'border-[#FFB020]/45 bg-[#FFB020]/5'
+                    : 'border-slate-200 dark:border-[#30445F] bg-slate-50/60 dark:bg-[#14243A]'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -707,7 +710,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                     <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
                       {g.title}
                     </div>
-                    <div className="text-[10px] font-mono text-slate-500 uppercase">
+                    <div className="text-[10px] font-mono text-slate-500 dark:text-[#64748B] uppercase">
                       {g.engine} · {g.provider}
                     </div>
                   </div>
@@ -723,8 +726,8 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                     }
                     className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold shrink-0 cursor-pointer ${
                       isPaused
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                        ? 'bg-[#A3F500] text-[#071426]'
+                        : 'bg-slate-200 dark:bg-[#071426] border border-transparent dark:border-[#30445F] text-slate-700 dark:text-[#AAB6C8]'
                     }`}
                   >
                     {isPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
@@ -733,13 +736,13 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                 </div>
 
                 {/* Live Next Prediction */}
-                <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-2 flex items-center justify-between gap-2">
+                <div className="rounded-lg border border-[#00B8FF]/30 bg-[#00B8FF]/10 px-2.5 py-2 flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase text-sky-400">
+                    <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase text-[#00B8FF]">
                       <Sparkles className="w-3 h-3" />
                       <span>Next Prediction ({g.nextPrediction.source === 'forced' ? 'FORCED' : 'RNG'})</span>
                       {g.forcedCount > 0 && (
-                        <span className="text-amber-400">· {g.forcedCount} queued</span>
+                        <span className="text-[#FFB020]">· {g.forcedCount} queued</span>
                       )}
                     </div>
                     <div className="text-xs font-mono font-bold text-slate-900 dark:text-white truncate mt-0.5">
@@ -756,7 +759,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                           `Cleared forced queue for ${g.title}.`
                         )
                       }
-                      className="p-1.5 rounded bg-rose-500/20 text-rose-400 hover:bg-rose-500/30 cursor-pointer shrink-0"
+                      className="p-1.5 rounded bg-[#EF4444]/20 text-[#EF4444] hover:bg-[#EF4444]/30 cursor-pointer shrink-0"
                       title="Clear forced queue"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -775,7 +778,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         `Updated ${g.title} mode.`
                       )
                     }
-                    className="px-1.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[10px] font-semibold text-slate-800 dark:text-slate-100"
+                    className="px-1.5 py-1.5 rounded border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] text-[10px] font-semibold text-slate-800 dark:text-white focus:outline-none focus:border-[#A3F500]"
                   >
                     <option value="house_favor">House</option>
                     <option value="balanced">Balanced</option>
@@ -799,7 +802,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         );
                       }
                     }}
-                    className="px-1.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[10px] font-mono text-slate-800 dark:text-slate-100"
+                    className="px-1.5 py-1.5 rounded border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] text-[10px] font-mono text-slate-800 dark:text-white focus:outline-none focus:border-[#A3F500]"
                     title="Win Rate %"
                   />
                   <input
@@ -821,13 +824,13 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         );
                       }
                     }}
-                    className="px-1.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-[10px] font-mono text-slate-800 dark:text-slate-100"
+                    className="px-1.5 py-1.5 rounded border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] text-[10px] font-mono text-slate-800 dark:text-white focus:outline-none focus:border-[#A3F500]"
                     title="Max Multiplier Cap"
                   />
                 </div>
 
                 {/* Engine-Specific Force Next Outcome */}
-                <div className="pt-1 border-t border-slate-200/60 dark:border-slate-800/80 flex flex-wrap items-center gap-1.5">
+                <div className="pt-1 border-t border-slate-200/60 dark:border-[#30445F] flex flex-wrap items-center gap-1.5">
                   {g.engine === 'roulette' && (
                     <>
                       <input
@@ -838,7 +841,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         onChange={(e) =>
                           setRouletteNums((p) => ({ ...p, [g.gameId]: e.target.value }))
                         }
-                        className="w-16 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+                        className="w-16 px-2 py-1 rounded border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] font-mono text-[11px] text-slate-900 dark:text-white"
                         placeholder="0-36"
                       />
                       <button
@@ -851,7 +854,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             `Forced next ${g.title} spin to #${num}.`
                           );
                         }}
-                        className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 text-[10px] font-extrabold cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-[#FFB020] text-[#071426] text-[10px] font-extrabold cursor-pointer"
                       >
                         Force Number
                       </button>
@@ -869,7 +872,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             `Forced next ${g.title} spin to Loss.`
                           )
                         }
-                        className="px-2 py-1 rounded bg-rose-500/20 text-rose-400 text-[10px] font-bold cursor-pointer"
+                        className="px-2 py-1 rounded bg-[#EF4444]/20 text-[#EF4444] text-[10px] font-bold cursor-pointer"
                       >
                         Loss
                       </button>
@@ -883,7 +886,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             `Forced next ${g.title} spin to ${mult}x Win.`
                           );
                         }}
-                        className="px-2 py-1 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-bold cursor-pointer"
+                        className="px-2 py-1 rounded bg-[#22C55E]/20 text-[#22C55E] text-[10px] font-bold cursor-pointer"
                       >
                         Win
                       </button>
@@ -894,7 +897,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         step={0.5}
                         value={slotMults[g.gameId] ?? '5'}
                         onChange={(e) => setSlotMults((p) => ({ ...p, [g.gameId]: e.target.value }))}
-                        className="w-14 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[10px]"
+                        className="w-14 px-1.5 py-1 rounded border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] font-mono text-[10px] text-slate-900 dark:text-white"
                         title="Target multiplier"
                       />
                       <button
@@ -907,7 +910,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             `Forced next ${g.title} spin to ${mult}x Big Win.`
                           );
                         }}
-                        className="px-2 py-1 rounded bg-amber-500 text-slate-950 text-[10px] font-bold cursor-pointer"
+                        className="px-2 py-1 rounded bg-[#FFB020] text-[#071426] text-[10px] font-bold cursor-pointer"
                       >
                         Big
                       </button>
@@ -922,7 +925,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         max={20}
                         value={minesSafe[g.gameId] ?? '2'}
                         onChange={(e) => setMinesSafe((p) => ({ ...p, [g.gameId]: e.target.value }))}
-                        className="w-14 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+                        className="w-14 px-2 py-1 rounded border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] font-mono text-[11px] text-slate-900 dark:text-white"
                         title="Safe clicks before hitting a mine"
                       />
                       <button
@@ -935,7 +938,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             `Locked ${g.title} next round to ${safe} safe clicks.`
                           );
                         }}
-                        className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 text-[10px] font-extrabold cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-[#FFB020] text-[#071426] text-[10px] font-extrabold cursor-pointer"
                       >
                         Force Safe Clicks
                       </button>
@@ -952,7 +955,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         onChange={(e) =>
                           setPlinkoBuckets((p) => ({ ...p, [g.gameId]: e.target.value }))
                         }
-                        className="w-14 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+                        className="w-14 px-2 py-1 rounded border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] font-mono text-[11px] text-slate-900 dark:text-white"
                         title="Bucket index 0-10"
                       />
                       <button
@@ -965,7 +968,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             `Forced next ${g.title} drop to bucket #${b}.`
                           );
                         }}
-                        className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 text-[10px] font-extrabold cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-[#FFB020] text-[#071426] text-[10px] font-extrabold cursor-pointer"
                       >
                         Force Bucket (0–10)
                       </button>
@@ -980,7 +983,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         max={23}
                         value={wheelSegs[g.gameId] ?? '0'}
                         onChange={(e) => setWheelSegs((p) => ({ ...p, [g.gameId]: e.target.value }))}
-                        className="w-14 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+                        className="w-14 px-2 py-1 rounded border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] font-mono text-[11px] text-slate-900 dark:text-white"
                         title="Segment 0-23"
                       />
                       <button
@@ -993,7 +996,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             `Forced next ${g.title} spin to segment #${s}.`
                           );
                         }}
-                        className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 text-[10px] font-extrabold cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-[#FFB020] text-[#071426] text-[10px] font-extrabold cursor-pointer"
                       >
                         Force Segment (0–23)
                       </button>
@@ -1009,7 +1012,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                         step={0.1}
                         value={limboMults[g.gameId] ?? '1.20'}
                         onChange={(e) => setLimboMults((p) => ({ ...p, [g.gameId]: e.target.value }))}
-                        className="w-16 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+                        className="w-16 px-2 py-1 rounded border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] font-mono text-[11px] text-slate-900 dark:text-white"
                       />
                       <button
                         type="button"
@@ -1024,7 +1027,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             `Forced next ${g.title} crash to ${m.toFixed(2)}x.`
                           );
                         }}
-                        className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 text-[10px] font-extrabold cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-[#FFB020] text-[#071426] text-[10px] font-extrabold cursor-pointer"
                       >
                         Force Multiplier
                       </button>
@@ -1042,7 +1045,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             `Forced next ${g.title} roll to Player Win.`
                           )
                         }
-                        className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-bold cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-[#22C55E]/20 text-[#22C55E] text-[10px] font-bold cursor-pointer"
                       >
                         Force Win
                       </button>
@@ -1055,7 +1058,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             `Forced next ${g.title} roll to House Win.`
                           )
                         }
-                        className="px-2.5 py-1 rounded bg-rose-500/20 text-rose-400 text-[10px] font-bold cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-[#EF4444]/20 text-[#EF4444] text-[10px] font-bold cursor-pointer"
                       >
                         Force Loss
                       </button>
@@ -1077,10 +1080,10 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                           }
                           className={`px-2 py-1 rounded text-[10px] font-bold uppercase cursor-pointer ${
                             w === 'player'
-                              ? 'bg-emerald-500/20 text-emerald-400'
+                              ? 'bg-[#22C55E]/20 text-[#22C55E]'
                               : w === 'dealer'
-                              ? 'bg-rose-500/20 text-rose-400'
-                              : 'bg-sky-500/20 text-sky-400'
+                              ? 'bg-[#EF4444]/20 text-[#EF4444]'
+                              : 'bg-[#00B8FF]/20 text-[#00B8FF]'
                           }`}
                         >
                           {w}
@@ -1103,7 +1106,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             [g.gameId]: { h: p[g.gameId]?.h ?? '1', a: p[g.gameId]?.a ?? '0', box: e.target.value },
                           }))
                         }
-                        className="w-16 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+                        className="w-16 px-2 py-1 rounded border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] font-mono text-[11px] text-slate-900 dark:text-white"
                         placeholder="mult"
                       />
                       <button
@@ -1116,7 +1119,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             `Forced next ${g.title} box to ${boxMult}x.`
                           );
                         }}
-                        className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 text-[10px] font-extrabold cursor-pointer"
+                        className="px-2.5 py-1 rounded bg-[#FFB020] text-[#071426] text-[10px] font-extrabold cursor-pointer"
                       >
                         Force Box Mult
                       </button>
@@ -1136,10 +1139,10 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             [g.gameId]: { h: e.target.value, a: p[g.gameId]?.a ?? '1', box: p[g.gameId]?.box ?? '2' },
                           }))
                         }
-                        className="w-12 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+                        className="w-12 px-1.5 py-1 rounded border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] font-mono text-[11px] text-slate-900 dark:text-white"
                         title="Home goals"
                       />
-                      <span className="text-[10px] font-mono text-slate-400">–</span>
+                      <span className="text-[10px] font-mono text-[#64748B]">–</span>
                       <input
                         type="number"
                         min={0}
@@ -1151,7 +1154,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             [g.gameId]: { h: p[g.gameId]?.h ?? '2', a: e.target.value, box: p[g.gameId]?.box ?? '2' },
                           }))
                         }
-                        className="w-12 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-[11px]"
+                        className="w-12 px-1.5 py-1 rounded border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] font-mono text-[11px] text-slate-900 dark:text-white"
                         title="Away goals"
                       />
                       <button
@@ -1166,7 +1169,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                             `Forced next ${g.title} score to ${h}-${a}.`
                           );
                         }}
-                        className="px-2 py-1 rounded bg-amber-500 text-slate-950 text-[10px] font-extrabold cursor-pointer"
+                        className="px-2 py-1 rounded bg-[#FFB020] text-[#071426] text-[10px] font-extrabold cursor-pointer"
                       >
                         Set Score
                       </button>
@@ -1181,9 +1184,9 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
 
       {/* Live Recent Outcomes Feed */}
       {(snapshot?.recentOutcomes?.length || 0) > 0 && (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A27] p-5 flex flex-col gap-3">
+        <div className="rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-5 flex flex-col gap-3">
           <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-500" />
+            <AlertTriangle className="w-4 h-4 text-[#FFB020]" />
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
               Recent Server-Issued Casino Outcomes
             </h3>
@@ -1192,19 +1195,19 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
             {snapshot!.recentOutcomes.slice(0, 18).map((o) => (
               <div
                 key={o.id}
-                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
+                className="rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50/60 dark:bg-[#14243A] px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
               >
                 <div className="min-w-0">
-                  <div className="font-bold text-slate-800 dark:text-slate-100 truncate">
+                  <div className="font-bold text-slate-800 dark:text-white truncate">
                     {o.gameTitle}
                   </div>
-                  <div className="font-mono text-[10px] text-slate-500 truncate">{o.summary}</div>
+                  <div className="font-mono text-[10px] text-[#AAB6C8] truncate">{o.summary}</div>
                 </div>
                 <span
                   className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
                     o.source === 'forced'
-                      ? 'bg-amber-500/20 text-amber-400'
-                      : 'bg-slate-500/20 text-slate-400'
+                      ? 'bg-[#FFB020]/20 text-[#FFB020]'
+                      : 'bg-slate-500/20 text-[#AAB6C8]'
                   }`}
                 >
                   {o.source}

@@ -1197,6 +1197,10 @@ export interface ServerDepositCreditParams {
   phone?: string;
   providerMode: string;
   checkoutRequestId?: string;
+  /** When true, writes only the transaction receipt and paymentLedger doc without modifying users/{uid}.balance. */
+  recordTransactionOnly?: boolean;
+  /** When provided, sets users/{uid}.balance to this exact authoritative balance instead of adding params.amount. */
+  authoritativeBalance?: number;
 }
 
 export async function creditDepositTransactionAdmin(
@@ -1238,13 +1242,21 @@ export async function creditDepositTransactionAdmin(
           const [userSnap, existingTxSnap] = await Promise.all([tx.get(userRef), tx.get(txRef)]);
           if (existingTxSnap.exists) return;
 
-          if (userSnap.exists) {
-            const curBal = Number(userSnap.data()?.balance || 0);
-            const nextBal = Math.min(50_000_000, Number((curBal + params.amount).toFixed(2)));
-            tx.update(userRef, {
-              balance: nextBal,
-              updatedAt: FieldValue.serverTimestamp(),
-            });
+          if (userSnap.exists && !params.recordTransactionOnly) {
+            if (typeof params.authoritativeBalance === 'number' && Number.isFinite(params.authoritativeBalance)) {
+              const exactBal = Math.max(0, Math.min(50_000_000, Number(params.authoritativeBalance.toFixed(2))));
+              tx.update(userRef, {
+                balance: exactBal,
+                updatedAt: FieldValue.serverTimestamp(),
+              });
+            } else {
+              const curBal = Number(userSnap.data()?.balance || 0);
+              const nextBal = Math.min(50_000_000, Number((curBal + params.amount).toFixed(2)));
+              tx.update(userRef, {
+                balance: nextBal,
+                updatedAt: FieldValue.serverTimestamp(),
+              });
+            }
           }
 
           tx.set(txRef, {

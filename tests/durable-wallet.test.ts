@@ -568,8 +568,49 @@ async function run() {
     assert.ok(ledger.entries.some((e) => e.reference === 'DEP_REF_001' && e.type === 'deposit'));
   });
 
+  // 21. Exact deposit amount regression: 0 balance + KES 45 deposit must credit EXACTLY KES 45.00 once
+  await check('21. Exact deposit amount regression (0 + 45 = 45, no bonus doubling, no dup)', async () => {
+    const exactDb = new InMemoryFirestoreEmulator();
+    const exactWallet = makeService(exactDb);
+    const exactUid = 'exact_45_user';
+
+    const calls = await Promise.all([
+      exactWallet.creditVerifiedDeposit({
+        uid: exactUid,
+        amountCents: 4_500,
+        reference: 'DEP_EXACT_45',
+        receiptNumber: 'RCP_EXACT_45',
+        provider: 'sasapay',
+        grantWelcomeBonusUpToCents: 0,
+      }),
+      exactWallet.creditVerifiedDeposit({
+        uid: exactUid,
+        amountCents: 4_500,
+        reference: 'DEP_EXACT_45',
+        receiptNumber: 'RCP_EXACT_45',
+        provider: 'sasapay',
+        grantWelcomeBonusUpToCents: 0,
+      }),
+      exactWallet.creditVerifiedDeposit({
+        uid: exactUid,
+        amountCents: 4_500,
+        reference: 'DEP_EXACT_45_ALT',
+        receiptNumber: 'RCP_EXACT_45',
+        provider: 'sasapay',
+        grantWelcomeBonusUpToCents: 0,
+      }),
+    ]);
+
+    const creditedNow = calls.filter((c) => c.ok && !c.duplicate);
+    assert.equal(creditedNow.length, 1, 'Exactly one concurrent deposit credit call may mutate balance');
+    const finalAcct = await exactWallet.getAccount(exactUid);
+    assert.equal(finalAcct.account?.availableBalance, 4_500, 'Final balance must be exact KES 45.00');
+    assert.equal(finalAcct.account?.totalDeposits, 4_500, 'Total deposits must be exact KES 45.00');
+    assert.equal(finalAcct.account?.welcomeBonusClaimed, false, 'No surprise welcome bonus should be claimed');
+  });
+
   for (const line of results) console.log(line);
-  console.log(`\nTotal passed: ${results.length}/20`);
+  console.log(`\nTotal passed: ${results.length}/21`);
 }
 
 run().catch((err) => {

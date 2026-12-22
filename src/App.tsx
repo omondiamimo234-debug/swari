@@ -1315,6 +1315,85 @@ export default function App() {
     []
   );
 
+  const syncOpToServerWalletDetailed = useCallback(
+    async (
+      user: FirebaseUser,
+      payload: {
+        op?: {
+          id: string;
+          delta: number;
+          label: string;
+          before?: number;
+          after?: number;
+          timestamp?: string;
+          createdAtMs?: number;
+          status?: 'pending' | 'synced' | 'local';
+        };
+        kind?: 'real' | 'fake' | 'wager';
+        isDeposit?: boolean;
+        isWithdrawal?: boolean;
+        isCasinoWager?: boolean;
+        isCasinoCancelRefund?: boolean;
+        paymentRef?: string;
+      }
+    ): Promise<
+      | {
+          ok: boolean;
+          code?: string;
+          error?: string;
+          wallet?: {
+            balance: number;
+            fakeBalance: number;
+            realBalance: number;
+            updatedAtMs: number;
+          };
+        }
+      | null
+    > => {
+      try {
+        const token = await user.getIdToken();
+        const res = await fetch('/api/player/wallet', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(payload),
+        });
+        const json = await safeParseJson<{
+          ok?: boolean;
+          code?: string;
+          error?: string;
+          wallet?: {
+            balance: number;
+            fakeBalance: number;
+            realBalance: number;
+            updatedAtMs: number;
+          };
+          welcomeBonus?: WelcomeBonusStatus;
+        }>(res);
+        if (json?.welcomeBonus) {
+          setWelcomeBonusStatus(json.welcomeBonus);
+        }
+        if (!res.ok) {
+          return {
+            ok: false,
+            code: json?.code,
+            error: json?.error,
+            wallet: json?.wallet,
+          };
+        }
+        return {
+          ok: Boolean(json?.ok),
+          wallet: json?.wallet,
+        };
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
+
   const lastReconcileAtRef = useRef(0);
   const reconcileWalletWithServer = useCallback(
     async (userOverride?: FirebaseUser | null, force = false) => {
@@ -1349,6 +1428,7 @@ export default function App() {
             reference: string;
             provider: string;
             amount: number;
+            creditedAmount?: number;
             bonusAwarded?: number;
             phone?: string;
             currency?: string;
@@ -1447,15 +1527,23 @@ export default function App() {
         const appliedAdjustmentIds: string[] = [];
         const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-        // 1. Apply any server-confirmed completed deposits (webhooks / payment links) into Firestore
-        const unappliedDeposits = Array.isArray(json.unappliedDeposits)
-          ? json.unappliedDeposits
-          : [];
+        // 1. Apply any truly unapplied deposits ONLY when server wallet is not yet authoritative.
+        // Always use net creditedAmount (never gross pre-fee amount) so balances never inflate.
+        const unappliedDeposits =
+          json.authoritative && json.wallet
+            ? []
+            : Array.isArray(json.unappliedDeposits)
+            ? json.unappliedDeposits
+            : [];
         for (const dep of unappliedDeposits) {
-          if (!dep?.reference || !(Number(dep.amount) > 0)) continue;
+          const rawDepAmt =
+            dep?.creditedAmount !== undefined && Number.isFinite(Number(dep.creditedAmount))
+              ? Number(dep.creditedAmount)
+              : Number(dep?.amount);
+          if (!dep?.reference || !(rawDepAmt > 0)) continue;
           const safeRefId = dep.reference.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
           const depTxId = `tx_dep_${safeRefId}`;
-          const depAmount = Number(Number(dep.amount).toFixed(2));
+          const depAmount = Number(rawDepAmt.toFixed(2));
           const depBonus = Number(Number(dep.bonusAwarded || 0).toFixed(2));
           let txSucceeded = false;
           inFlightWalletOpsRef.current += 1;
@@ -3135,143 +3223,16 @@ export default function App() {
       const uid = firebaseUser.uid;
       const token = await firebaseUser.getIdToken().catch(() => '');
       const uncredited = requestsList.filter((r) => r.status === 'approved' && !r.creditedToWallet);
+      if (uncredited.length === 0) return;
+
+      // Server approval endpoint is the single source of truth for crediting manual deposits.
+      // Never run a client-side additive runTransaction on users/{uid}.balance here (prevents double-crediting).
+      let refreshedAny = false;
       for (const reqItem of uncredited) {
         if (!reqItem.id || creditingManualIdsRef.current.has(reqItem.id)) continue;
         creditingManualIdsRef.current.add(reqItem.id);
         try {
-          const creditedAmount = Number(Number(reqItem.amount || 0).toFixed(2));
-          if (!(creditedAmount > 0)) continue;
-          const userRef = doc(db, 'users', uid);
-          const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-          let beforeBal = optimisticBalanceRef.current ?? (profile?.balance ?? 0);
-          const bonusAwarded = Number(Number(reqItem.bonusAwarded || 0).toFixed(2));
-          let afterBal = beforeBal + creditedAmount + bonusAwarded;
-
-          const safeMdepId = reqItem.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
-          const depTxId = `tx_mdep_${safeMdepId}`;
-          const mdepPayRef = `mdep_${reqItem.id}`;
-          let firestoreSynced = false;
-
-          try {
-            await runTransaction(db, async (tx) => {
-              const txRef = doc(db, 'users', uid, 'transactions', depTxId);
-              const [snap, existingTx] = await Promise.all([tx.get(userRef), tx.get(txRef)]);
-              if (existingTx.exists()) {
-                firestoreSynced = true;
-                return;
-              }
-              if (!snap.exists()) throw new Error('User wallet profile not found.');
-              const current = snap.data() as UserProfileDoc;
-              beforeBal = current.balance;
-              afterBal = Math.min(
-                50_000_000,
-                Number((current.balance + creditedAmount + bonusAwarded).toFixed(2))
-              );
-              tx.update(userRef, {
-                balance: afterBal,
-                welcomeBonusAvailable: false,
-                updatedAt: serverTimestamp(),
-              });
-              tx.set(txRef, {
-                id: depTxId,
-                userId: uid,
-                type: 'deposit',
-                amount: creditedAmount,
-                currency: reqItem.currency,
-                countryCode: reqItem.countryCode,
-                reference: `${reqItem.accountLabel} · Ref ${reqItem.referenceCode}`,
-                providerMode: 'manual-account',
-                checkoutRequestId: mdepPayRef,
-                status: 'completed',
-                timestamp: nowLabel,
-                createdAt: serverTimestamp(),
-              });
-              if (bonusAwarded > 0) {
-                const bonusTxId = `tx_mbon_${safeMdepId}`;
-                tx.set(doc(db, 'users', uid, 'transactions', bonusTxId), {
-                  id: bonusTxId,
-                  userId: uid,
-                  type: 'win',
-                  amount: bonusAwarded,
-                  currency: reqItem.currency,
-                  countryCode: reqItem.countryCode,
-                  reference: '1st-Time Deposit Bonus (Play KES 10,000 in Casino to withdraw)',
-                  providerMode: 'manual-account',
-                  status: 'completed',
-                  timestamp: nowLabel,
-                  createdAt: serverTimestamp(),
-                });
-              }
-            });
-            firestoreSynced = true;
-          } catch (err) {
-            if (!isRecoverableWalletTxError(err)) continue;
-            afterBal = Math.min(
-              50_000_000,
-              Number((beforeBal + creditedAmount + bonusAwarded).toFixed(2))
-            );
-            const pendingOp: PendingWalletOp = {
-              id: depTxId,
-              delta: Number((creditedAmount + bonusAwarded).toFixed(2)),
-              label: `${reqItem.accountLabel} · Ref ${reqItem.referenceCode}`.slice(0, 140),
-              before: beforeBal,
-              after: afterBal,
-              timestamp: nowLabel,
-              createdAtMs: Date.now(),
-              kind: 'real',
-              txType: 'deposit',
-              providerMode: 'manual-account',
-              paymentRef: mdepPayRef,
-            };
-            pendingOpsRef.current = [
-              ...pendingOpsRef.current.filter((p) => p.id !== depTxId),
-              pendingOp,
-            ].slice(-40);
-            optimisticBalanceRef.current = afterBal;
-            setOptimisticBalance(afterBal);
-            setProfile((prev) => (prev ? { ...prev, balance: afterBal, welcomeBonusAvailable: false } : prev));
-          }
-
-          void syncOpToServerWallet(firebaseUser, {
-            op: {
-              id: depTxId,
-              delta: creditedAmount,
-              label: `Approved Deposit (${reqItem.referenceCode})`,
-              before: beforeBal,
-              after: afterBal,
-              timestamp: nowLabel,
-              createdAtMs: Date.now(),
-              status: firestoreSynced ? 'synced' : 'pending',
-            },
-            kind: 'real',
-            isDeposit: true,
-            paymentRef: mdepPayRef,
-          });
-          if (bonusAwarded > 0) {
-            void reconcileWalletWithServer(firebaseUser, true);
-          }
-
-          const ledgerEntry: WalletLedgerEntry = {
-            id: `led_${reqItem.id}`,
-            delta: Number((creditedAmount + bonusAwarded).toFixed(2)),
-            before: beforeBal,
-            after: afterBal,
-            label: `Approved Deposit (${reqItem.referenceCode})`,
-            timestamp: nowLabel,
-            createdAtMs: Date.now(),
-            status: firestoreSynced ? 'synced' : 'pending',
-          };
-          walletLedgerRef.current = [ledgerEntry, ...walletLedgerRef.current].slice(0, 30);
-          setWalletLedger(walletLedgerRef.current);
-          writePersistedUserWallet(uid, {
-            balance: afterBal,
-            fakeBalance: optimisticFakeBalanceRef.current ?? profileFakeBalanceRef.current,
-            updatedAtMs: Date.now(),
-            transactions: transactionsRef.current,
-            ledger: walletLedgerRef.current,
-            pendingOps: pendingOpsRef.current,
-          });
-
+          refreshedAny = true;
           await updateDoc(doc(db, 'manualDeposits', reqItem.id), {
             creditedToWallet: true,
             updatedAtIso: new Date().toISOString(),
@@ -3292,8 +3253,11 @@ export default function App() {
           creditingManualIdsRef.current.delete(reqItem.id);
         }
       }
+      if (refreshedAny && activeUidRef.current === uid) {
+        await reconcileWalletWithServer(firebaseUser, true);
+      }
     },
-    [firebaseUser, profile?.balance, profile?.welcomeBonusAvailable, hasPriorDepositOrBonus, syncOpToServerWallet]
+    [firebaseUser, reconcileWalletWithServer]
   );
 
   const syncApprovedManualDeposits = useCallback(async () => {
@@ -4950,8 +4914,18 @@ export default function App() {
         : `Deposit (${cleanPhone})`
       ).slice(0, 140);
 
+      const hasAuthoritativeServerWallet = Boolean(
+        serverConfirmedWallet && Number.isFinite(serverConfirmedWallet.balance)
+      );
+
       inFlightWalletOpsRef.current += 1;
       try {
+        if (hasAuthoritativeServerWallet && serverConfirmedWallet) {
+          // Server already atomically credited durableWallet / server wallet and mirrored to Firestore.
+          // Adopt its exact balance — NEVER run an additive client-side transaction on top!
+          ledgerAfter = Number(Math.max(0, serverConfirmedWallet.balance).toFixed(2));
+          firestoreSynced = true;
+        } else {
         try {
           await runTransaction(db, async (tx) => {
             const depositTxRef = doc(db, 'users', uid, 'transactions', depositTxId);
@@ -5068,6 +5042,7 @@ export default function App() {
             throw txErr;
           }
         }
+        }
       } finally {
         inFlightWalletOpsRef.current = Math.max(0, inFlightWalletOpsRef.current - 1);
       }
@@ -5141,12 +5116,20 @@ export default function App() {
       }
 
       const finalPersistedBal =
-        serverConfirmedWallet && Number.isFinite(serverConfirmedWallet.balance)
-          ? Math.max(ledgerAfter, serverConfirmedWallet.balance)
+        hasAuthoritativeServerWallet && serverConfirmedWallet
+          ? Number(Math.max(0, serverConfirmedWallet.balance).toFixed(2))
           : ledgerAfter;
       ledgerAfter = finalPersistedBal;
       if (!firestoreSynced && finalPersistedBal > 0) {
         serverUnappliedFloorRef.current = finalPersistedBal;
+      }
+      if (hasAuthoritativeServerWallet && serverConfirmedWallet) {
+        serverAuthoritativeBalanceRef.current = {
+          uid,
+          balance: finalPersistedBal,
+          fakeBalance: Number(Math.max(0, serverConfirmedWallet.fakeBalance || 0).toFixed(2)),
+          updatedAtMs: Date.now(),
+        };
       }
       optimisticBalanceRef.current = finalPersistedBal;
       setOptimisticBalance(finalPersistedBal);
@@ -5174,21 +5157,23 @@ export default function App() {
             }
       );
 
-      void syncOpToServerWallet(firebaseUser, {
-        op: {
-          id: depositTxId,
-          delta: creditedAmount,
-          label: receipt ? `Deposit ${receipt} (${cleanPhone})` : `Deposit (${cleanPhone})`,
-          before: ledgerBefore,
-          after: ledgerBefore + creditedAmount,
-          timestamp: nowLabel,
-          createdAtMs: Date.now(),
-          status: firestoreSynced ? 'synced' : 'pending',
-        },
-        kind: 'real',
-        isDeposit: true,
-        paymentRef: data.checkoutRequestId,
-      });
+      if (!hasAuthoritativeServerWallet) {
+        void syncOpToServerWallet(firebaseUser, {
+          op: {
+            id: depositTxId,
+            delta: creditedAmount,
+            label: receipt ? `Deposit ${receipt} (${cleanPhone})` : `Deposit (${cleanPhone})`,
+            before: ledgerBefore,
+            after: ledgerBefore + creditedAmount,
+            timestamp: nowLabel,
+            createdAtMs: Date.now(),
+            status: firestoreSynced ? 'synced' : 'pending',
+          },
+          kind: 'real',
+          isDeposit: true,
+          paymentRef: data.checkoutRequestId,
+        });
+      }
       if (firestoreSynced && data.checkoutRequestId) {
         void fetch('/api/player/wallet/mark-reconciled', {
           method: 'POST',
@@ -5337,16 +5322,26 @@ export default function App() {
         ok?: boolean;
         code?: string;
         mode?: 'sasapay-live' | 'astropay-live' | 'astropay-sandbox' | 'paystack-live' | 'custom-live' | 'daraja-live' | 'daraja-sandbox';
-        status?: 'pending' | 'completed' | 'failed';
+        status?: 'pending' | 'pending_review' | 'completed' | 'failed';
         checkoutRequestId?: string;
         receiptNumber?: string;
+        fee?: number;
+        totalDebit?: number;
         message?: string;
         error?: string;
+        wallet?: { balance: number; fakeBalance: number; realBalance: number; updatedAtMs?: number } | null;
       }>(res);
 
       if (!res.ok || !data?.ok) {
         if (data?.code === 'PAYMENT_API_NOT_CONFIGURED') {
           void refreshPaymentGatewayStatus();
+        }
+        if (data?.wallet && Number.isFinite(data.wallet.balance)) {
+          const restored = Number(Math.max(0, data.wallet.balance).toFixed(2));
+          optimisticBalanceRef.current = restored;
+          profileBalanceRef.current = restored;
+          setOptimisticBalance(restored);
+          setProfile((prev) => (prev ? { ...prev, balance: restored } : prev));
         }
         return {
           ok: false,
@@ -5354,11 +5349,40 @@ export default function App() {
         };
       }
 
-      let finalStatus: 'pending' | 'completed' | 'failed' = data.status || 'completed';
+      let finalStatus: 'pending' | 'pending_review' | 'completed' | 'failed' = data.status || 'completed';
       let receipt = data.receiptNumber;
       let finalMessage = data.message;
+      const effectiveDebit =
+        typeof data.totalDebit === 'number' && Number.isFinite(data.totalDebit) && data.totalDebit > 0
+          ? Number(data.totalDebit.toFixed(2))
+          : amount;
+      let serverConfirmedWithdrawWallet: {
+        balance: number;
+        fakeBalance: number;
+        realBalance: number;
+        updatedAtMs?: number;
+      } | null = data.wallet && Number.isFinite(data.wallet.balance) ? data.wallet : null;
 
-      // Poll Payment Gateway disbursement status every 3s up to 30s so failed payouts never debit wallet
+      // Immediately reflect server-reserved deduction in UI before polling
+      if (serverConfirmedWithdrawWallet) {
+        const reservedBal = Number(Math.max(0, serverConfirmedWithdrawWallet.balance).toFixed(2));
+        const reservedFake = Number(Math.max(0, Math.min(reservedBal, serverConfirmedWithdrawWallet.fakeBalance || 0)).toFixed(2));
+        serverAuthoritativeBalanceRef.current = {
+          uid: firebaseUser.uid,
+          balance: reservedBal,
+          fakeBalance: reservedFake,
+          updatedAtMs: serverConfirmedWithdrawWallet.updatedAtMs || Date.now(),
+        };
+        profileBalanceRef.current = reservedBal;
+        profileFakeBalanceRef.current = reservedFake;
+        optimisticBalanceRef.current = reservedBal;
+        optimisticFakeBalanceRef.current = reservedFake;
+        setOptimisticBalance(reservedBal);
+        setOptimisticFakeBalance(reservedFake);
+        setProfile((prev) => (prev ? { ...prev, balance: reservedBal, fakeBalance: reservedFake } : prev));
+      }
+
+      // Poll Payment Gateway disbursement status every 3s up to 30s so confirmed failures release cleanly
       if (finalStatus === 'pending' && data.checkoutRequestId) {
         const deadline = Date.now() + 30_000;
         while (Date.now() < deadline) {
@@ -5369,10 +5393,14 @@ export default function App() {
           );
           if (pollRes.ok) {
             const pollJson = await safeParseJson<{
-              status?: 'pending' | 'completed' | 'failed';
+              status?: 'pending' | 'pending_review' | 'completed' | 'failed';
               receiptNumber?: string;
               resultDesc?: string;
+              wallet?: { balance: number; fakeBalance: number; realBalance: number; updatedAtMs?: number } | null;
             }>(pollRes);
+            if (pollJson?.wallet && Number.isFinite(pollJson.wallet.balance)) {
+              serverConfirmedWithdrawWallet = pollJson.wallet;
+            }
             if (pollJson?.status === 'completed') {
               finalStatus = 'completed';
               receipt = pollJson.receiptNumber || receipt;
@@ -5380,6 +5408,7 @@ export default function App() {
               break;
             }
             if (pollJson?.status === 'failed') {
+              void reconcileWalletWithServer(firebaseUser, true);
               return {
                 ok: false,
                 error: pollJson.resultDesc || 'M-Pesa rejected the payout.',
@@ -5392,120 +5421,153 @@ export default function App() {
       const uid = firebaseUser.uid;
       const userRef = doc(db, 'users', uid);
       const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      let wdrBefore = optimisticBalanceRef.current ?? profileBalanceRef.current;
-      let wdrAfter = Math.max(0, wdrBefore - amount);
+      const wdrBefore = optimisticBalanceRef.current ?? profileBalanceRef.current;
+      let wdrAfter = serverConfirmedWithdrawWallet
+        ? Number(Math.max(0, serverConfirmedWithdrawWallet.balance).toFixed(2))
+        : Math.max(0, Number((wdrBefore - effectiveDebit).toFixed(2)));
       const txId = makeDocId('tx_wdr');
       let wdrFirestoreSynced = false;
+      const hasServerWithdrawWallet = Boolean(serverConfirmedWithdrawWallet);
+      const txStatusForDoc: 'pending' | 'completed' | 'failed' =
+        finalStatus === 'pending_review' ? 'pending' : finalStatus;
 
-      try {
-        await runTransaction(db, async (tx) => {
-          const snap = await tx.get(userRef);
-          if (!snap.exists()) {
-            throw new Error('User wallet profile not found.');
-          }
-          const current = snap.data() as UserProfileDoc;
-          const currentFake = Math.max(0, Math.min(current.balance || 0, Number(current.fakeBalance || 0)));
-          const currentReal = Math.max(0, Number(((current.balance || 0) - currentFake).toFixed(2)));
-          if (currentReal < amount) {
-            throw new Error('Insufficient withdrawable real balance.');
-          }
-          wdrBefore = current.balance;
-          const nextBalance = Number((current.balance - amount).toFixed(2));
-          wdrAfter = nextBalance;
-          tx.update(userRef, {
-            balance: nextBalance,
-            updatedAt: serverTimestamp(),
-          });
-
-          const txRef = doc(db, 'users', uid, 'transactions', txId);
-          tx.set(txRef, {
-            id: txId,
-            userId: uid,
-            type: 'withdraw',
-            amount,
-            currency: activeCurrency,
-            countryCode: activeCountry.code,
-            reference: receipt
-              ? `Payout ${receipt} (${cleanPhone})`
-              : `Payout (${cleanPhone})`,
-            phone: cleanPhone,
-            providerMode: data.mode || 'custom-live',
-            ...(data.checkoutRequestId ? { checkoutRequestId: data.checkoutRequestId } : {}),
-            status: finalStatus,
-            timestamp: nowLabel,
-            createdAt: serverTimestamp(),
-          });
-        });
+      if (hasServerWithdrawWallet && serverConfirmedWithdrawWallet) {
+        // Server ALREADY atomically deducted/reserved totalDebit in durableWallet & mirrored users/{uid}.
+        // Record only the transaction receipt locally — NEVER double-subtract in a client runTransaction!
+        wdrAfter = Number(Math.max(0, serverConfirmedWithdrawWallet.balance).toFixed(2));
         wdrFirestoreSynced = true;
-      } catch (txErr) {
-        if (!isRecoverableWalletTxError(txErr)) {
-          throw txErr;
-        }
-        wdrAfter = Math.max(0, Number((wdrBefore - amount).toFixed(2)));
-        const pendingWdrOp: PendingWalletOp = {
+        const wdrTxRecord: WalletTransaction = {
           id: txId,
-          delta: -amount,
-          label: receipt ? `Payout ${receipt} (${cleanPhone})` : `Payout (${cleanPhone})`,
-          before: wdrBefore,
-          after: wdrAfter,
-          timestamp: nowLabel,
-          createdAtMs: Date.now(),
-          kind: 'real',
-          txType: 'withdraw',
+          type: 'withdraw',
+          amount: effectiveDebit,
+          currency: activeCurrency,
+          countryCode: activeCountry.code,
+          reference: receipt ? `Payout ${receipt} (${cleanPhone})` : `Payout (${cleanPhone})`,
+          phone: cleanPhone,
           providerMode: data.mode || 'custom-live',
-          ...(data.checkoutRequestId ? { paymentRef: data.checkoutRequestId } : {}),
+          ...(data.checkoutRequestId ? { checkoutRequestId: data.checkoutRequestId } : {}),
+          status: txStatusForDoc,
+          timestamp: nowLabel,
         };
-        pendingOpsRef.current = [...pendingOpsRef.current, pendingWdrOp].slice(-40);
-        setProfile((prev) =>
-          prev
-            ? {
-                ...prev,
-                balance: wdrAfter,
-              }
-            : prev
-        );
-        setTransactions((prev) => [
-          {
+        setTransactions((prev) => [wdrTxRecord, ...prev.filter((t) => t.id !== txId)]);
+      } else {
+        try {
+          await runTransaction(db, async (tx) => {
+            const snap = await tx.get(userRef);
+            if (!snap.exists()) {
+              throw new Error('User wallet profile not found.');
+            }
+            const current = snap.data() as UserProfileDoc;
+            const currentFake = Math.max(0, Math.min(current.balance || 0, Number(current.fakeBalance || 0)));
+            const currentReal = Math.max(0, Number(((current.balance || 0) - currentFake).toFixed(2)));
+            if (currentReal < effectiveDebit) {
+              throw new Error('Insufficient withdrawable real balance.');
+            }
+            const nextBalance = Number((current.balance - effectiveDebit).toFixed(2));
+            wdrAfter = nextBalance;
+            tx.update(userRef, {
+              balance: nextBalance,
+              updatedAt: serverTimestamp(),
+            });
+
+            const txRef = doc(db, 'users', uid, 'transactions', txId);
+            tx.set(txRef, {
+              id: txId,
+              userId: uid,
+              type: 'withdraw',
+              amount: effectiveDebit,
+              currency: activeCurrency,
+              countryCode: activeCountry.code,
+              reference: receipt
+                ? `Payout ${receipt} (${cleanPhone})`
+                : `Payout (${cleanPhone})`,
+              phone: cleanPhone,
+              providerMode: data.mode || 'custom-live',
+              ...(data.checkoutRequestId ? { checkoutRequestId: data.checkoutRequestId } : {}),
+              status: txStatusForDoc,
+              timestamp: nowLabel,
+              createdAt: serverTimestamp(),
+            });
+          });
+          wdrFirestoreSynced = true;
+        } catch (txErr) {
+          if (!isRecoverableWalletTxError(txErr)) {
+            throw txErr;
+          }
+          wdrAfter = Math.max(0, Number((wdrBefore - effectiveDebit).toFixed(2)));
+          const pendingWdrOp: PendingWalletOp = {
             id: txId,
-            type: 'withdraw',
-            amount,
-            currency: activeCurrency,
-            countryCode: activeCountry.code,
-            reference: receipt
-              ? `Payout ${receipt} (${cleanPhone})`
-              : `Payout (${cleanPhone})`,
-            phone: cleanPhone,
-            providerMode: data.mode || 'custom-live',
-            status: finalStatus,
+            delta: -effectiveDebit,
+            label: receipt ? `Payout ${receipt} (${cleanPhone})` : `Payout (${cleanPhone})`,
+            before: wdrBefore,
+            after: wdrAfter,
             timestamp: nowLabel,
-          },
-          ...prev,
-        ]);
+            createdAtMs: Date.now(),
+            kind: 'real',
+            txType: 'withdraw',
+            providerMode: data.mode || 'custom-live',
+            ...(data.checkoutRequestId ? { paymentRef: data.checkoutRequestId } : {}),
+          };
+          pendingOpsRef.current = [...pendingOpsRef.current, pendingWdrOp].slice(-40);
+          setProfile((prev) => (prev ? { ...prev, balance: wdrAfter } : prev));
+          setTransactions((prev) => [
+            {
+              id: txId,
+              type: 'withdraw',
+              amount: effectiveDebit,
+              currency: activeCurrency,
+              countryCode: activeCountry.code,
+              reference: receipt
+                ? `Payout ${receipt} (${cleanPhone})`
+                : `Payout (${cleanPhone})`,
+              phone: cleanPhone,
+              providerMode: data.mode || 'custom-live',
+              status: txStatusForDoc,
+              timestamp: nowLabel,
+            },
+            ...prev,
+          ]);
+        }
       }
 
+      const wdrFake = serverConfirmedWithdrawWallet
+        ? Number(Math.max(0, Math.min(wdrAfter, serverConfirmedWithdrawWallet.fakeBalance || 0)).toFixed(2))
+        : optimisticFakeBalanceRef.current ?? profileFakeBalanceRef.current;
+      serverAuthoritativeBalanceRef.current = {
+        uid,
+        balance: wdrAfter,
+        fakeBalance: wdrFake,
+        updatedAtMs: serverConfirmedWithdrawWallet?.updatedAtMs || Date.now(),
+      };
+      profileBalanceRef.current = wdrAfter;
+      profileFakeBalanceRef.current = wdrFake;
       optimisticBalanceRef.current = wdrAfter;
+      optimisticFakeBalanceRef.current = wdrFake;
       setOptimisticBalance(wdrAfter);
-      setProfile((prev) => (prev ? { ...prev, balance: wdrAfter } : prev));
+      setOptimisticFakeBalance(wdrFake);
+      setProfile((prev) => (prev ? { ...prev, balance: wdrAfter, fakeBalance: wdrFake } : prev));
 
-      void syncOpToServerWallet(firebaseUser, {
-        op: {
-          id: txId,
-          delta: -amount,
-          label: receipt ? `Payout ${receipt} (${cleanPhone})` : `Payout (${cleanPhone})`,
-          before: wdrBefore,
-          after: wdrAfter,
-          timestamp: nowLabel,
-          createdAtMs: Date.now(),
-          status: wdrFirestoreSynced ? 'synced' : 'pending',
-        },
-        kind: 'real',
-        isWithdrawal: true,
-        paymentRef: data.checkoutRequestId,
-      });
+      if (!hasServerWithdrawWallet) {
+        void syncOpToServerWallet(firebaseUser, {
+          op: {
+            id: txId,
+            delta: -effectiveDebit,
+            label: receipt ? `Payout ${receipt} (${cleanPhone})` : `Payout (${cleanPhone})`,
+            before: wdrBefore,
+            after: wdrAfter,
+            timestamp: nowLabel,
+            createdAtMs: Date.now(),
+            status: wdrFirestoreSynced ? 'synced' : 'pending',
+          },
+          kind: 'real',
+          isWithdrawal: true,
+          paymentRef: data.checkoutRequestId,
+        });
+      }
 
       const wdrLedger: WalletLedgerEntry = {
         id: makeDocId('led_wdr'),
-        delta: -amount,
+        delta: -effectiveDebit,
         before: wdrBefore,
         after: wdrAfter,
         label: `Withdraw (${activeCurrency} · ${cleanPhone})`,
@@ -5517,8 +5579,8 @@ export default function App() {
       setWalletLedger(walletLedgerRef.current);
       writePersistedUserWallet(uid, {
         balance: wdrAfter,
-        fakeBalance: optimisticFakeBalanceRef.current ?? profileFakeBalanceRef.current,
-        updatedAtMs: Date.now(),
+        fakeBalance: wdrFake,
+        updatedAtMs: serverConfirmedWithdrawWallet?.updatedAtMs || Date.now(),
         transactions: transactionsRef.current,
         ledger: walletLedgerRef.current,
         pendingOps: pendingOpsRef.current,
@@ -5534,7 +5596,7 @@ export default function App() {
     }
   };
 
-  // Atomic Crash / Casino Wager & Win Sync (serialized + instant persistent optimistic balance + live deduction ledger)
+  // Atomic Crash / Casino Wager & Win Sync (single-source durable server commit, zero client race)
   const applyWalletDelta = useCallback(
     (delta: number, reference: string): boolean => {
       if (!firebaseUser) {
@@ -5549,11 +5611,11 @@ export default function App() {
         Math.min(currentEffective, optimisticFakeBalanceRef.current ?? profileFakeBalanceRef.current)
       );
 
-      if (delta < 0 && currentEffective + delta < 0) {
+      if (delta < 0 && Math.round(currentEffective * 100) + Math.round(delta * 100) < 0) {
         return false;
       }
 
-      const nextEffective = Math.min(50_000_000, Number((currentEffective + delta).toFixed(2)));
+      const nextEffective = Math.max(0, Math.min(50_000_000, Number((currentEffective + delta).toFixed(2))));
       const nextFakeEffective =
         delta < 0
           ? Number(Math.max(0, currentFake - Math.min(currentFake, Math.abs(delta))).toFixed(2))
@@ -5609,15 +5671,93 @@ export default function App() {
       const isCasinoWager = delta < 0;
       const isCasinoCancelRefund = delta > 0 && /Bet Cancelled/i.test(cleanRef);
 
-      void syncOpToServerWallet(firebaseUser, {
-        op: pendingOp,
-        kind: 'wager',
-        isCasinoWager,
-        isCasinoCancelRefund,
-      });
-
+      // Serialize EVERY stake, win, and cancel refund in FIFO order against the durable server wallet
+      // so wins ALWAYS persist after refresh and lost stakes stay permanently deleted.
       walletQueueRef.current = walletQueueRef.current
         .then(async () => {
+          const srvRes = await syncOpToServerWalletDetailed(firebaseUser, {
+            op: pendingOp,
+            kind: 'wager',
+            isCasinoWager,
+            isCasinoCancelRefund,
+          });
+
+          if (srvRes?.ok && srvRes.wallet && Number.isFinite(srvRes.wallet.balance)) {
+            const exactBal = Number(Math.max(0, srvRes.wallet.balance).toFixed(2));
+            const exactFake = Number(Math.max(0, Math.min(exactBal, srvRes.wallet.fakeBalance || 0)).toFixed(2));
+            const exactUpdatedMs = srvRes.wallet.updatedAtMs || Date.now();
+            serverAuthoritativeBalanceRef.current = {
+              uid,
+              balance: exactBal,
+              fakeBalance: exactFake,
+              updatedAtMs: exactUpdatedMs,
+            };
+            pendingOpsRef.current = pendingOpsRef.current.filter((p) => p.id !== txId);
+            walletLedgerRef.current = walletLedgerRef.current.map((item) =>
+              item.id === txId ? { ...item, status: 'synced', after: exactBal } : item
+            );
+            setWalletLedger(walletLedgerRef.current);
+            const txEntry: WalletTransaction = {
+              id: txId,
+              type: delta >= 0 ? 'win' : 'bet',
+              amount: Number(Math.abs(delta).toFixed(2)),
+              reference: cleanRef,
+              providerMode: 'wallet',
+              status: 'completed',
+              timestamp: nowLabel,
+            };
+            const nextTxs = [txEntry, ...transactionsRef.current.filter((t) => t.id !== txId)].slice(0, 50);
+            transactionsRef.current = nextTxs;
+            setTransactions(nextTxs);
+            profileBalanceRef.current = exactBal;
+            profileFakeBalanceRef.current = exactFake;
+            optimisticBalanceRef.current = exactBal;
+            optimisticFakeBalanceRef.current = exactFake;
+            setOptimisticBalance(exactBal);
+            setOptimisticFakeBalance(exactFake);
+            setProfile((prev) => (prev ? { ...prev, balance: exactBal, fakeBalance: exactFake } : prev));
+            writePersistedUserWallet(uid, {
+              balance: exactBal,
+              fakeBalance: exactFake,
+              updatedAtMs: exactUpdatedMs,
+              transactions: nextTxs,
+              ledger: walletLedgerRef.current,
+              pendingOps: pendingOpsRef.current,
+            });
+            return;
+          }
+
+          if (srvRes && !srvRes.ok && srvRes.code === 'insufficient_balance' && srvRes.wallet) {
+            const exactBal = Number(Math.max(0, srvRes.wallet.balance).toFixed(2));
+            const exactFake = Number(Math.max(0, Math.min(exactBal, srvRes.wallet.fakeBalance || 0)).toFixed(2));
+            serverAuthoritativeBalanceRef.current = {
+              uid,
+              balance: exactBal,
+              fakeBalance: exactFake,
+              updatedAtMs: srvRes.wallet.updatedAtMs || Date.now(),
+            };
+            pendingOpsRef.current = pendingOpsRef.current.filter((p) => p.id !== txId);
+            walletLedgerRef.current = walletLedgerRef.current.filter((item) => item.id !== txId);
+            setWalletLedger(walletLedgerRef.current);
+            profileBalanceRef.current = exactBal;
+            profileFakeBalanceRef.current = exactFake;
+            optimisticBalanceRef.current = exactBal;
+            optimisticFakeBalanceRef.current = exactFake;
+            setOptimisticBalance(exactBal);
+            setOptimisticFakeBalance(exactFake);
+            setProfile((prev) => (prev ? { ...prev, balance: exactBal, fakeBalance: exactFake } : prev));
+            writePersistedUserWallet(uid, {
+              balance: exactBal,
+              fakeBalance: exactFake,
+              updatedAtMs: srvRes.wallet.updatedAtMs || Date.now(),
+              transactions: transactionsRef.current,
+              ledger: walletLedgerRef.current,
+              pendingOps: pendingOpsRef.current,
+            });
+            return;
+          }
+
+          // Offline fallback: write directly to Firestore client transaction ONLY if server was unreachable
           let committedBalance: number | null = null;
           let committedFake: number | null = null;
           const runWagerTx = async (allowFakeField: boolean) => {
@@ -5671,9 +5811,7 @@ export default function App() {
           setWalletLedger(walletLedgerRef.current);
           if (committedBalance !== null) {
             profileBalanceRef.current = committedBalance;
-            if (committedFake !== null) {
-              profileFakeBalanceRef.current = committedFake;
-            }
+            if (committedFake !== null) profileFakeBalanceRef.current = committedFake;
             setProfile((prev) =>
               prev
                 ? {
@@ -5684,12 +5822,6 @@ export default function App() {
                 : prev
             );
           }
-          void syncOpToServerWallet(firebaseUser, {
-            op: { ...pendingOp, status: 'synced' },
-            kind: 'wager',
-            isCasinoWager,
-            isCasinoCancelRefund,
-          });
           writePersistedUserWallet(uid, {
             balance: optimisticBalanceRef.current ?? committedBalance ?? nextEffective,
             fakeBalance: optimisticFakeBalanceRef.current ?? committedFake ?? nextFakeEffective,
@@ -5701,30 +5833,11 @@ export default function App() {
         })
         .catch((err) => {
           if (isDegradableFirestoreError(err)) {
-            setProfile((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    balance: Math.min(50000000, Math.max(0, Number((prev.balance + delta).toFixed(2)))),
-                    fakeBalance: nextFakeEffective,
-                  }
-                : prev
-            );
-            const fallbackTx: WalletTransaction = {
-              id: txId,
-              type: delta >= 0 ? 'win' : 'bet',
-              amount: Number(Math.abs(delta).toFixed(2)),
-              reference: cleanRef,
-              providerMode: 'wallet',
-              status: 'completed',
-              timestamp: nowLabel,
-            };
-            setTransactions((prev) => [fallbackTx, ...prev]);
             writePersistedUserWallet(uid, {
               balance: optimisticBalanceRef.current ?? nextEffective,
               fakeBalance: optimisticFakeBalanceRef.current ?? nextFakeEffective,
               updatedAtMs: Date.now(),
-              transactions: [fallbackTx, ...transactionsRef.current],
+              transactions: transactionsRef.current,
               ledger: walletLedgerRef.current,
               pendingOps: pendingOpsRef.current,
             });
@@ -5744,7 +5857,7 @@ export default function App() {
 
       return true;
     },
-    [firebaseUser, navigateTo, syncOpToServerWallet]
+    [firebaseUser, navigateTo, syncOpToServerWalletDetailed]
   );
 
   const recordGameLossSettlement = useCallback(
@@ -5984,6 +6097,111 @@ export default function App() {
 
     walletQueueRef.current = walletQueueRef.current
       .then(async () => {
+        // Server-first atomic bet stake deduction via durableWallet (single source of truth)
+        let serverHandled = false;
+        try {
+          const token = await firebaseUser.getIdToken();
+          const res = await fetch('/api/bets/place', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              betId,
+              txId,
+              ticketCode,
+              placedAt,
+              type: ticketType,
+              selections: ticketSelections,
+              stake: safeStake,
+              bonusAmount: safeBonusAmount,
+              potentialWin: safePotentialWin,
+              label: `Bet Ticket ${ticketCode}`,
+            }),
+          });
+          const json = await safeParseJson<{
+            ok?: boolean;
+            error?: string;
+            wallet?: { balance: number; fakeBalance: number; updatedAtMs?: number };
+          }>(res);
+          if (res.ok && json?.ok && json.wallet) {
+            serverHandled = true;
+            const srvBal = Number(Math.max(0, json.wallet.balance || 0).toFixed(2));
+            const srvFake = Number(Math.max(0, Math.min(srvBal, json.wallet.fakeBalance || 0)).toFixed(2));
+            serverAuthoritativeBalanceRef.current = {
+              uid,
+              balance: srvBal,
+              fakeBalance: srvFake,
+              updatedAtMs: json.wallet.updatedAtMs || Date.now(),
+            };
+            serverSavedBetsRef.current = [
+              newPlacedBet,
+              ...serverSavedBetsRef.current.filter((b) => b.id !== betId),
+            ].slice(0, 50);
+            pendingOpsRef.current = pendingOpsRef.current.filter((p) => p.id !== txId);
+            walletLedgerRef.current = walletLedgerRef.current.map((item) =>
+              item.id === txId ? { ...item, status: 'synced', after: srvBal } : item
+            );
+            setWalletLedger(walletLedgerRef.current);
+            profileBalanceRef.current = srvBal;
+            profileFakeBalanceRef.current = srvFake;
+            optimisticBalanceRef.current = srvBal;
+            optimisticFakeBalanceRef.current = srvFake;
+            setOptimisticBalance(srvBal);
+            setOptimisticFakeBalance(srvFake);
+            setProfile((prev) => (prev ? { ...prev, balance: srvBal, fakeBalance: srvFake } : prev));
+            const fallbackTx: WalletTransaction = {
+              id: txId,
+              type: 'bet',
+              amount: safeStake,
+              reference: `Bet Ticket ${ticketCode}`,
+              providerMode: 'wallet',
+              status: 'completed',
+              timestamp: placedAt,
+            };
+            const nextTxs = [fallbackTx, ...transactionsRef.current.filter((t) => t.id !== txId)].slice(0, 50);
+            transactionsRef.current = nextTxs;
+            setTransactions(nextTxs);
+            writePersistedUserWallet(uid, {
+              balance: srvBal,
+              fakeBalance: srvFake,
+              updatedAtMs: json.wallet.updatedAtMs || Date.now(),
+              transactions: nextTxs,
+              ledger: walletLedgerRef.current,
+              pendingOps: pendingOpsRef.current,
+            });
+            // Persist bet ticket document for match evaluation WITHOUT touching users/{uid}.balance
+            void updateDoc(doc(db, 'users', uid, 'bets', betId), { updatedAt: serverTimestamp() }).catch(() => {
+              void setDoc(doc(db, 'users', uid, 'bets', betId), {
+                id: betId,
+                userId: uid,
+                ticketCode,
+                placedAt,
+                type: ticketType,
+                selections: ticketSelections,
+                stake: safeStake,
+                totalOdds: safeTotalOdds,
+                bonusAmount: safeBonusAmount,
+                potentialWin: safePotentialWin,
+                status: 'open',
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+            });
+            return;
+          }
+          if (res.status >= 400 && res.status < 500 && !json?.ok) {
+            throw new Error(json?.error || 'Insufficient wallet balance.');
+          }
+        } catch (srvErr) {
+          if (srvErr instanceof Error && /insufficient|invalid/i.test(srvErr.message)) {
+            throw srvErr;
+          }
+        }
+        if (serverHandled) return;
+
+        // Offline fallback ONLY when server endpoint was unreachable
         try {
           await runBetTx(true);
         } catch (err) {
@@ -6019,10 +6237,6 @@ export default function App() {
             pendingOps: pendingOpsRef.current,
           });
         }
-        void syncOpToServerWallet(firebaseUser, {
-          op: { ...betPendingOp, status: 'synced' },
-          kind: 'wager',
-        });
       })
       .catch(async (err) => {
         console.error('Bet placement transaction failed:', err);
@@ -6726,12 +6940,18 @@ export default function App() {
 
       try {
         if (!won) {
+          // Record losing bet durably — stake remains permanently deleted forever
+          recordGameLossSettlement(
+            bet.stake,
+            `bet_${betId}`,
+            `Sportsbook ticket ${bet.ticketCode} lost — stake retained`
+          );
           const batch = writeBatch(db);
           batch.update(doc(db, 'users', uid, 'bets', betId), {
             status: 'lost',
             updatedAt: serverTimestamp(),
           });
-          await batch.commit();
+          await batch.commit().catch(() => {});
           void reportVerifiedBetStatusEvent(firebaseUser, betId);
           return;
         }
@@ -6751,8 +6971,47 @@ export default function App() {
           txType: 'win',
           providerMode: 'wallet',
         };
-        let winSynced = false;
 
+        // Credit win FIRST on the durable server wallet (single source of truth; mirrors users/{uid})
+        const srvRes = await syncOpToServerWalletDetailed(firebaseUser, {
+          op: winOp,
+          kind: 'wager',
+        });
+
+        if (srvRes?.ok && srvRes.wallet && Number.isFinite(srvRes.wallet.balance)) {
+          const exactBal = Number(Math.max(0, srvRes.wallet.balance).toFixed(2));
+          const exactFake = Number(Math.max(0, Math.min(exactBal, srvRes.wallet.fakeBalance || 0)).toFixed(2));
+          serverAuthoritativeBalanceRef.current = {
+            uid,
+            balance: exactBal,
+            fakeBalance: exactFake,
+            updatedAtMs: srvRes.wallet.updatedAtMs || Date.now(),
+          };
+          profileBalanceRef.current = exactBal;
+          profileFakeBalanceRef.current = exactFake;
+          optimisticBalanceRef.current = exactBal;
+          optimisticFakeBalanceRef.current = exactFake;
+          setOptimisticBalance(exactBal);
+          setOptimisticFakeBalance(exactFake);
+          setProfile((prev) => (prev ? { ...prev, balance: exactBal, fakeBalance: exactFake } : prev));
+          writePersistedUserWallet(uid, {
+            balance: exactBal,
+            fakeBalance: exactFake,
+            updatedAtMs: srvRes.wallet.updatedAtMs || Date.now(),
+            transactions: transactionsRef.current,
+            ledger: walletLedgerRef.current,
+            pendingOps: pendingOpsRef.current,
+          });
+          // Update bet status doc without touching users/{uid}.balance again (no double-credit!)
+          await updateDoc(doc(db, 'users', uid, 'bets', betId), {
+            status: 'won',
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+          void reportVerifiedBetStatusEvent(firebaseUser, betId);
+          return;
+        }
+
+        // Offline fallback when server was unreachable
         await runTransaction(db, async (tx) => {
           const userRef = doc(db, 'users', uid);
           const betRef = doc(db, 'users', uid, 'bets', betId);
@@ -6782,11 +7041,6 @@ export default function App() {
             createdAt: serverTimestamp(),
           });
         });
-        winSynced = true;
-        void syncOpToServerWallet(firebaseUser, {
-          op: { ...winOp, status: winSynced ? 'synced' : 'pending' },
-          kind: 'wager',
-        });
         void reportVerifiedBetStatusEvent(firebaseUser, betId);
       } catch (err) {
         if (!isDegradableFirestoreError(err)) {
@@ -6796,7 +7050,7 @@ export default function App() {
         settlingBetIdsRef.current.delete(betId);
       }
     },
-    [firebaseUser, placedBets, syncOpToServerWallet]
+    [firebaseUser, placedBets, recordGameLossSettlement, syncOpToServerWalletDetailed]
   );
 
   // Real-time Bet & Jackpot Evaluation Loop (no fake money; waits until match/jackpot end times)

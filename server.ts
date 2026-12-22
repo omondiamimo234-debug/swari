@@ -1124,6 +1124,7 @@ function recordPaymentCallbackLog(entry: Omit<PaymentCallbackLogEntry, 'id' | 't
 
 const usedProviderReceipts = new Map<string, string>();
 const inFlightDepositCredits = new Set<string>();
+const inFlightDepositPromises = new Map<string, Promise<void>>();
 const inFlightVerificationRefs = new Set<string>();
 
 try {
@@ -7257,6 +7258,7 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
     appliedToFirestore: boolean;
   }
 
+  const AUTO_WELCOME_BONUS_ENABLED = process.env.WELCOME_BONUS_ENABLED === 'true';
   const WELCOME_BONUS_MAX_KES = 10_000;
   const WELCOME_BONUS_CASINO_WAGER_KES = 10_000;
 
@@ -7387,7 +7389,7 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       wagerRequired > 0 ? Math.max(0, Number((wagerRequired - wagerProgress).toFixed(2))) : 0;
     const withdrawalUnlocked = !claimed || wagerRequired <= 0 || wagerProgress >= wagerRequired;
     const hasPriorDeposits = (wallet?.totalDepositedReal || 0) > 0;
-    const eligible = !claimed && !hasPriorDeposits;
+    const eligible = AUTO_WELCOME_BONUS_ENABLED && !claimed && !hasPriorDeposits;
     return {
       eligible,
       claimed,
@@ -7528,6 +7530,461 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
         );
       });
     durableWalletStepChains.set(uid, nextChain);
+  }
+
+  async function runDurableWalletStep<T>(uid: string, task: () => Promise<T>): Promise<T> {
+    if (!uid) return task();
+    const prevChain = durableWalletStepChains.get(uid) || Promise.resolve();
+    let result!: T;
+    let caughtErr: unknown;
+    let hasErr = false;
+    const nextChain = prevChain
+      .catch(() => {})
+      .then(async () => {
+        try {
+          result = await task();
+        } catch (err) {
+          hasErr = true;
+          caughtErr = err;
+        }
+      });
+    durableWalletStepChains.set(uid, nextChain);
+    await nextChain;
+    if (hasErr) throw caughtErr;
+    return result;
+  }
+
+  function syncPlayersWalletFromDurableAccount(
+    uid: string,
+    acct: {
+      availableBalance: number;
+      fakeBalance: number;
+      totalDeposits: number;
+      totalWithdrawals: number;
+      welcomeBonusClaimed?: boolean;
+      welcomeBonusAmountCents?: number;
+      casinoWagerProgressCents?: number;
+      casinoWagerRequiredCents?: number;
+      updatedAt?: string;
+    },
+    extra?: {
+      existing?: PlayerWalletRecord;
+      ledger?: PlayerWalletLedgerItem[];
+      opId?: string;
+      paymentRef?: string;
+      adminAdjustment?: AdminWalletAdjustment;
+      broadcast?: Record<string, unknown>;
+    }
+  ): PlayerWalletRecord {
+    const existing = extra?.existing || getOrInitServerWallet(uid);
+    const dbFake = centsToMajor(acct.fakeBalance);
+    const dbReal = centsToMajor(acct.availableBalance);
+    const dbTotal = Number((dbReal + dbFake).toFixed(2));
+    const dbUpdatedMs = Date.parse(acct.updatedAt || '') || Date.now();
+    const updated = normalizeServerWalletRecord({
+      ...existing,
+      uid,
+      balance: dbTotal,
+      realBalance: dbReal,
+      fakeBalance: dbFake,
+      totalDepositedReal: centsToMajor(acct.totalDeposits),
+      totalWithdrawnReal: centsToMajor(acct.totalWithdrawals),
+      welcomeBonusClaimed: Boolean(existing.welcomeBonusClaimed || acct.welcomeBonusClaimed),
+      welcomeBonusAmount: Math.max(
+        existing.welcomeBonusAmount || 0,
+        centsToMajor(acct.welcomeBonusAmountCents || 0)
+      ),
+      casinoWagerProgress: Math.max(
+        existing.casinoWagerProgress || 0,
+        centsToMajor(acct.casinoWagerProgressCents || 0)
+      ),
+      casinoWagerRequired: Math.max(
+        existing.casinoWagerRequired || 0,
+        centsToMajor(acct.casinoWagerRequiredCents || 0)
+      ),
+      updatedAtMs: Math.max(existing.updatedAtMs || 0, dbUpdatedMs),
+      ...(extra?.ledger ? { ledger: extra.ledger } : {}),
+      appliedOpIds: extra?.opId
+        ? [extra.opId, ...existing.appliedOpIds.filter((id) => id !== extra.opId)].slice(0, 160)
+        : existing.appliedOpIds,
+      creditedPaymentRefs: extra?.paymentRef
+        ? Array.from(new Set([extra.paymentRef, ...existing.creditedPaymentRefs])).slice(0, 120)
+        : existing.creditedPaymentRefs,
+      adminAdjustments: extra?.adminAdjustment
+        ? [extra.adminAdjustment, ...existing.adminAdjustments].slice(0, 40)
+        : existing.adminAdjustments,
+    });
+    playersWalletStore.set(uid, updated);
+    persistPlayersWalletSync();
+    syncMonitorFromWallet(uid, updated);
+    broadcastRealtimeEvent('walletUpdate', {
+      uid,
+      balance: updated.balance,
+      realBalance: updated.realBalance,
+      fakeBalance: updated.fakeBalance,
+      welcomeBonus: buildWelcomeBonusSummary(updated),
+      updatedAtMs: updated.updatedAtMs,
+      ...(extra?.broadcast || {}),
+    });
+    return updated;
+  }
+
+  async function commitServerWalletChangeDurable(params: {
+    uid: string;
+    delta: number;
+    kind: 'real' | 'fake' | 'wager';
+    label: string;
+    opId: string;
+    isWithdrawal?: boolean;
+    isRefund?: boolean;
+    isCasinoWager?: boolean;
+    isCasinoCancelRefund?: boolean;
+    paymentRef?: string;
+    actor?: string;
+  }): Promise<{ ok: boolean; code?: string; error?: string; wallet: PlayerWalletRecord; duplicate?: boolean }> {
+    const existing = await hydrateServerWalletFromFirestoreIfUninitialized(params.uid);
+    const deltaCents = toMinorUnits(Number(params.delta) || 0);
+    if (!Number.isFinite(deltaCents) || deltaCents === 0) {
+      return { ok: true, wallet: existing };
+    }
+    const stepRef = params.paymentRef || params.opId;
+    const stepLabel = String(params.label || 'Wallet Transaction').slice(0, 180);
+    const primaryReady = await durableWallet.isAvailable().catch(() => false);
+
+    if (primaryReady) {
+      const durRes = await runDurableWalletStep(params.uid, async () => {
+        if (params.isWithdrawal && deltaCents < 0) {
+          return durableWallet.adminAdjustWallet({
+            uid: params.uid,
+            deltaCents,
+            kind: params.kind === 'fake' ? 'fake' : 'real',
+            reference: stepRef,
+            reason: stepLabel,
+            actor: params.actor || params.uid,
+          });
+        }
+        if ((params.isRefund || params.isCasinoCancelRefund) && deltaCents > 0) {
+          const r = await durableWallet.adminAdjustWallet({
+            uid: params.uid,
+            deltaCents,
+            kind: 'real',
+            reference: stepRef,
+            reason: stepLabel,
+            actor: params.actor || 'system:refund',
+          });
+          if (r.ok && !r.duplicate && params.isCasinoCancelRefund) {
+            await durableWallet.adjustCasinoWagerProgress({
+              uid: params.uid,
+              deltaCents: -deltaCents,
+              reference: stepRef,
+            });
+          }
+          return r;
+        }
+        if (deltaCents < 0) {
+          return durableWallet.deductBetStake({
+            uid: params.uid,
+            stakeCents: Math.abs(deltaCents),
+            betId: params.opId,
+            description: stepLabel,
+            actor: params.actor || params.uid,
+            consumeFakeFirst: params.kind === 'wager',
+            isCasinoWager: Boolean(params.isCasinoWager),
+          });
+        }
+        return durableWallet.creditBetWin({
+          uid: params.uid,
+          payoutCents: deltaCents,
+          betId: params.opId,
+          description: stepLabel,
+          actor: params.actor || 'system:settlement',
+        });
+      });
+
+      if (durRes.ok && durRes.account) {
+        const beforeTotal = existing.balance;
+        const dbFake = centsToMajor(durRes.account.fakeBalance);
+        const dbReal = centsToMajor(durRes.account.availableBalance);
+        const dbTotal = Number((dbReal + dbFake).toFixed(2));
+        const now = Date.now();
+        const uiLedgerItem: PlayerWalletLedgerItem = {
+          id: params.opId,
+          label: stepLabel.slice(0, 140),
+          before: beforeTotal,
+          delta: fromMinorUnits(toMinorUnits(dbTotal) - toMinorUnits(beforeTotal)),
+          after: dbTotal,
+          timestamp: new Date(now).toTimeString().slice(0, 5),
+          createdAtMs: now,
+          status: 'synced',
+        };
+        const nextLedger = durRes.duplicate
+          ? existing.ledger
+          : [uiLedgerItem, ...existing.ledger.filter((x) => x.id !== params.opId)].slice(0, 40);
+        const updated = syncPlayersWalletFromDurableAccount(params.uid, durRes.account, {
+          existing,
+          ledger: nextLedger,
+          opId: params.opId,
+          paymentRef: params.paymentRef,
+        });
+        if (!durRes.duplicate) {
+          if (deltaCents < 0 && !params.isWithdrawal) {
+            void walletLedger.deductBetStake({
+              uid: params.uid,
+              stake: fromMinorUnits(Math.abs(deltaCents)),
+              betId: params.opId,
+              reason: stepLabel,
+              actor: params.actor || params.uid,
+            });
+          } else if (deltaCents > 0 && !params.isRefund && !params.isCasinoCancelRefund) {
+            void walletLedger.settleBetWin({
+              uid: params.uid,
+              payout: fromMinorUnits(deltaCents),
+              betId: params.opId,
+              reason: stepLabel,
+              actor: params.actor || 'system:settlement',
+            });
+          }
+        }
+        return { ok: true, duplicate: Boolean(durRes.duplicate), wallet: updated };
+      }
+
+      if (!durRes.ok && durRes.code === 'insufficient_balance') {
+        const synced = durRes.account
+          ? syncPlayersWalletFromDurableAccount(params.uid, durRes.account, { existing })
+          : existing;
+        return {
+          ok: false,
+          code: 'insufficient_balance',
+          error: durRes.error || `Insufficient balance. Available KSh ${synced.balance.toFixed(2)}.`,
+          wallet: synced,
+        };
+      }
+      // Fall through to in-memory mirror if primary Firestore transiently errored
+    }
+
+    // Fallback ONLY when primary Firestore durable wallet is unavailable
+    if (deltaCents < 0) {
+      const stakeCents = Math.abs(deltaCents);
+      const availCents =
+        params.kind === 'fake'
+          ? toMinorUnits(existing.fakeBalance)
+          : params.kind === 'real'
+          ? toMinorUnits(existing.realBalance)
+          : toMinorUnits(existing.balance);
+      if (availCents < stakeCents) {
+        return {
+          ok: false,
+          code: 'insufficient_balance',
+          error: `Insufficient balance. Available KSh ${fromMinorUnits(availCents).toFixed(2)}.`,
+          wallet: existing,
+        };
+      }
+    }
+    const updated = applyServerWalletChange({
+      uid: params.uid,
+      delta: fromMinorUnits(deltaCents),
+      kind: params.kind,
+      label: stepLabel,
+      opId: params.opId,
+      status: 'synced',
+      isDeposit: false,
+      isWithdrawal: params.isWithdrawal,
+      isRefund: params.isRefund,
+      isCasinoWager: params.isCasinoWager,
+      isCasinoCancelRefund: params.isCasinoCancelRefund,
+      paymentRef: params.paymentRef,
+      skipDurableStep: true,
+    });
+    return { ok: true, wallet: updated };
+  }
+
+  async function reserveWithdrawalFundsAtomic(
+    entry: PaymentLedgerEntry,
+    actor?: string
+  ): Promise<{ ok: boolean; error?: string; code?: string; wallet: PlayerWalletRecord }> {
+    const existing = await hydrateServerWalletFromFirestoreIfUninitialized(entry.uid);
+    const debitMajor = Math.max(0, Number(entry.totalDebit ?? entry.amount) || 0);
+    const debitCents = majorToCentsSafe(debitMajor);
+    if (!(debitCents > 0)) {
+      return { ok: false, code: 'invalid_amount', error: 'Invalid withdrawal amount.', wallet: existing };
+    }
+    const primaryReady = await durableWallet.isAvailable().catch(() => false);
+    if (primaryReady) {
+      const durRes = await runDurableWalletStep(entry.uid, () =>
+        durableWallet.reserveWithdrawal({
+          uid: entry.uid,
+          totalDebitCents: debitCents,
+          reference: entry.reference,
+          currency: entry.currency || 'KES',
+          description: `Withdrawal reserved (${entry.reference} · ${entry.phone || entry.provider})`,
+          actor: actor || entry.uid,
+        })
+      );
+      if (durRes.ok && durRes.account) {
+        const beforeTotal = existing.balance;
+        const dbTotal = Number((centsToMajor(durRes.account.availableBalance) + centsToMajor(durRes.account.fakeBalance)).toFixed(2));
+        const now = Date.now();
+        const nextLedger = durRes.duplicate
+          ? existing.ledger
+          : [
+              {
+                id: `wdr_res_${entry.reference}`,
+                label: `Withdrawal Reserved (${entry.reference})`,
+                before: beforeTotal,
+                delta: fromMinorUnits(toMinorUnits(dbTotal) - toMinorUnits(beforeTotal)),
+                after: dbTotal,
+                timestamp: new Date(now).toTimeString().slice(0, 5),
+                createdAtMs: now,
+                status: 'synced' as const,
+              },
+              ...existing.ledger.filter((x) => x.id !== `wdr_res_${entry.reference}`),
+            ].slice(0, 40);
+        const updated = syncPlayersWalletFromDurableAccount(entry.uid, durRes.account, {
+          existing,
+          ledger: nextLedger,
+          opId: `srv_wdr_${entry.reference}`,
+          paymentRef: entry.reference,
+        });
+        entry.walletCreditStatus = 'credited';
+        if (!durRes.duplicate) {
+          void walletLedger.deductWithdrawal({
+            uid: entry.uid,
+            amount: debitMajor,
+            reference: entry.reference,
+            reason: `Withdrawal reserved (${entry.reference})`,
+            actor: actor || entry.uid,
+          });
+        }
+        return { ok: true, wallet: updated };
+      }
+      if (!durRes.ok) {
+        return {
+          ok: false,
+          code: durRes.code || 'insufficient_balance',
+          error: durRes.error || `Insufficient available real balance.`,
+          wallet: durRes.account
+            ? syncPlayersWalletFromDurableAccount(entry.uid, durRes.account, { existing })
+            : existing,
+        };
+      }
+    }
+
+    // Fallback when primary Firestore durable wallet is unavailable
+    if (toMinorUnits(existing.realBalance) < debitCents) {
+      return {
+        ok: false,
+        code: 'insufficient_balance',
+        error: `Insufficient available real balance. Available KSh ${existing.realBalance.toFixed(2)}.`,
+        wallet: existing,
+      };
+    }
+    const updated = applyServerWalletChange({
+      uid: entry.uid,
+      delta: -debitMajor,
+      kind: 'real',
+      label: `Withdrawal (${entry.reference})`,
+      opId: `srv_wdr_${entry.reference}`,
+      status: 'synced',
+      isWithdrawal: true,
+      paymentRef: entry.reference,
+      skipDurableStep: true,
+    });
+    entry.walletCreditStatus = 'credited';
+    return { ok: true, wallet: updated };
+  }
+
+  async function finalizeWithdrawalFundsAtomic(
+    entry: PaymentLedgerEntry,
+    reason?: string
+  ): Promise<PlayerWalletRecord | null> {
+    if (!entry.uid || entry.type !== 'withdraw') return null;
+    if (entry.status !== 'completed' && entry.status !== 'failed') return null;
+    const existing = await hydrateServerWalletFromFirestoreIfUninitialized(entry.uid);
+    const debitMajor = Math.max(0, Number(entry.totalDebit ?? entry.amount) || 0);
+    const primaryReady = await durableWallet.isAvailable().catch(() => false);
+
+    if (entry.status === 'completed') {
+      if (primaryReady) {
+        const res = await runDurableWalletStep(entry.uid, () =>
+          durableWallet.confirmWithdrawalPaid({
+            uid: entry.uid,
+            reference: entry.reference,
+            receiptNumber: entry.receiptNumber,
+            actor: `provider:${entry.provider}`,
+          })
+        );
+        if (res.ok && res.account) {
+          return syncPlayersWalletFromDurableAccount(entry.uid, res.account, {
+            existing,
+            opId: `srv_wdr_paid_${entry.reference}`,
+            paymentRef: entry.reference,
+          });
+        }
+        // Legacy unreserved withdrawal fallback: deduct once now
+        if (!existing.appliedOpIds.includes(`srv_wdr_${entry.reference}`) && debitMajor > 0) {
+          const adj = await commitServerWalletChangeDurable({
+            uid: entry.uid,
+            delta: -debitMajor,
+            kind: 'real',
+            label: `Withdrawal Paid (${entry.reference})`,
+            opId: `srv_wdr_${entry.reference}`,
+            isWithdrawal: true,
+            paymentRef: entry.reference,
+            actor: `provider:${entry.provider}`,
+          });
+          return adj.wallet;
+        }
+      } else if (!existing.appliedOpIds.includes(`srv_wdr_${entry.reference}`) && debitMajor > 0) {
+        return applyServerWalletChange({
+          uid: entry.uid,
+          delta: -debitMajor,
+          kind: 'real',
+          label: `Withdrawal Paid (${entry.reference})`,
+          opId: `srv_wdr_${entry.reference}`,
+          status: 'synced',
+          isWithdrawal: true,
+          paymentRef: entry.reference,
+          skipDurableStep: true,
+        });
+      }
+      return existing;
+    }
+
+    // status === 'failed': release reserved funds ONLY if previously reserved
+    if (primaryReady) {
+      const rel = await runDurableWalletStep(entry.uid, () =>
+        durableWallet.releaseFailedWithdrawal({
+          uid: entry.uid,
+          reference: entry.reference,
+          reason: reason || entry.resultDesc || 'Withdrawal failed — reserved funds returned',
+          actor: `provider:${entry.provider}`,
+        })
+      );
+      if (rel.ok && rel.account) {
+        return syncPlayersWalletFromDurableAccount(entry.uid, rel.account, {
+          existing,
+          opId: `srv_wdr_rel_${entry.reference}`,
+          paymentRef: entry.reference,
+        });
+      }
+    } else if (
+      existing.appliedOpIds.includes(`srv_wdr_${entry.reference}`) &&
+      !existing.appliedOpIds.includes(`srv_wdr_rel_${entry.reference}`) &&
+      debitMajor > 0
+    ) {
+      return applyServerWalletChange({
+        uid: entry.uid,
+        delta: debitMajor,
+        kind: 'real',
+        label: `Withdrawal Refunded (${entry.reference})`,
+        opId: `srv_wdr_rel_${entry.reference}`,
+        status: 'synced',
+        isRefund: true,
+        paymentRef: entry.reference,
+        skipDurableStep: true,
+      });
+    }
+    return existing;
   }
 
   function mapDurableLedgerToUiItems(entries: DurableLedgerRecord[]): PlayerWalletLedgerItem[] {
@@ -8014,131 +8471,239 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
   };
 
   onPaymentEntryFinalized = (entry: PaymentLedgerEntry) => {
-    if (!entry.uid || entry.type !== 'deposit' || entry.status !== 'completed') return;
+    if (!entry.uid) return;
+    if (entry.type === 'withdraw' && (entry.status === 'completed' || entry.status === 'failed')) {
+      if (inFlightDepositCredits.has(`wdr_${entry.reference}`)) return;
+      inFlightDepositCredits.add(`wdr_${entry.reference}`);
+      const wp = finalizeWithdrawalFundsAtomic(entry)
+        .then(() => {
+          entry.updatedAt = Date.now();
+          persistPaymentLedgerSync();
+        })
+        .catch((err) => {
+          console.error(
+            `[withdrawal-finalize] failed ref=${entry.reference}:`,
+            err instanceof Error ? err.message : String(err)
+          );
+        })
+        .finally(() => {
+          inFlightDepositCredits.delete(`wdr_${entry.reference}`);
+          inFlightDepositPromises.delete(entry.reference);
+        });
+      inFlightDepositPromises.set(entry.reference, wp);
+      return;
+    }
+    if (entry.type !== 'deposit' || entry.status !== 'completed') return;
     if (inFlightDepositCredits.has(entry.reference)) return;
     inFlightDepositCredits.add(entry.reference);
 
-    const walletCreditAmount = Number(
-      (entry.creditedAmount !== undefined && Number.isFinite(entry.creditedAmount)
-        ? entry.creditedAmount
-        : entry.amount
-      ).toFixed(2)
-    );
-    const existing = getOrInitServerWallet(entry.uid);
-    const alreadyInServerWallet = existing.creditedPaymentRefs.includes(entry.reference);
-    if (!alreadyInServerWallet) {
-      const eligibleForFirstBonus =
-        !existing.welcomeBonusClaimed && (existing.totalDepositedReal || 0) <= 0 && walletCreditAmount > 0;
-      const welcomeBonus = eligibleForFirstBonus
-        ? Math.min(WELCOME_BONUS_MAX_KES, Number(walletCreditAmount.toFixed(2)))
-        : 0;
-      entry.bonusAwarded = welcomeBonus;
+    const runCredit = async () => {
+      const walletCreditAmount = Number(
+        (entry.creditedAmount !== undefined && Number.isFinite(entry.creditedAmount)
+          ? entry.creditedAmount
+          : entry.amount
+        ).toFixed(2)
+      );
+      if (!(walletCreditAmount > 0)) return;
 
-      // Primary Firestore durable credit (non-blocking if primary SA not yet mounted on preview host)
-      void durableWallet
-        .isAvailable()
-        .then((ready) => {
-          if (!ready) return;
-          return durableWallet.creditVerifiedDeposit({
+      const existing = getOrInitServerWallet(entry.uid);
+      const alreadyInServerWallet = existing.creditedPaymentRefs.includes(entry.reference);
+      let newlyCredited = false;
+      let welcomeBonus = 0;
+      let updated: PlayerWalletRecord = existing;
+      let usedDurablePrimary = false;
+      let durableAlreadyFinalized = false;
+
+      const primaryReady = await durableWallet.isAvailable().catch(() => false);
+      if (primaryReady) {
+        const durRes = await durableWallet.creditVerifiedDeposit({
+          uid: entry.uid,
+          amountCents: majorToCentsSafe(walletCreditAmount),
+          currency: entry.currency || 'KES',
+          reference: entry.reference,
+          receiptNumber: entry.receiptNumber,
+          provider: entry.provider,
+          description: `Verified ${entry.provider.toUpperCase()} deposit ${entry.receiptNumber || entry.reference}`,
+          actor: `provider:${entry.provider}`,
+          grantWelcomeBonusUpToCents: AUTO_WELCOME_BONUS_ENABLED ? majorToCentsSafe(WELCOME_BONUS_MAX_KES) : 0,
+          casinoWagerRequiredCents: majorToCentsSafe(WELCOME_BONUS_CASINO_WAGER_KES),
+        });
+
+        if (durRes.ok && durRes.account) {
+          usedDurablePrimary = true;
+          const acct = durRes.account;
+          const dbFake = centsToMajor(acct.fakeBalance);
+          const dbReal = centsToMajor(acct.availableBalance);
+          const dbTotal = Number((dbReal + dbFake).toFixed(2));
+          const dbUpdatedMs = Date.parse(acct.updatedAt || '') || Date.now();
+          welcomeBonus = centsToMajor(durRes.bonusCents || 0);
+          const ledRes = await durableWallet.listLedger(entry.uid, 40).catch(() => null);
+          const dbLedger =
+            ledRes?.ok && Array.isArray(ledRes.entries) && ledRes.entries.length > 0
+              ? mapDurableLedgerToUiItems(ledRes.entries)
+              : existing.ledger;
+
+          updated = normalizeServerWalletRecord({
+            ...existing,
             uid: entry.uid,
-            amountCents: majorToCentsSafe(walletCreditAmount),
-            currency: entry.currency || 'KES',
-            reference: entry.reference,
-            receiptNumber: entry.receiptNumber,
-            provider: entry.provider,
-            description: `Verified ${entry.provider.toUpperCase()} deposit ${entry.receiptNumber || entry.reference}`,
-            actor: `provider:${entry.provider}`,
-            grantWelcomeBonusUpToCents: majorToCentsSafe(WELCOME_BONUS_MAX_KES),
-            casinoWagerRequiredCents: majorToCentsSafe(WELCOME_BONUS_CASINO_WAGER_KES),
+            balance: dbTotal,
+            realBalance: dbReal,
+            fakeBalance: dbFake,
+            totalDepositedReal: centsToMajor(acct.totalDeposits),
+            totalWithdrawnReal: centsToMajor(acct.totalWithdrawals),
+            welcomeBonusClaimed: Boolean(existing.welcomeBonusClaimed || acct.welcomeBonusClaimed),
+            welcomeBonusAmount: Math.max(
+              existing.welcomeBonusAmount || 0,
+              centsToMajor(acct.welcomeBonusAmountCents || 0)
+            ),
+            casinoWagerProgress: Math.max(
+              existing.casinoWagerProgress || 0,
+              centsToMajor(acct.casinoWagerProgressCents || 0)
+            ),
+            casinoWagerRequired: Math.max(
+              existing.casinoWagerRequired || 0,
+              centsToMajor(acct.casinoWagerRequiredCents || 0)
+            ),
+            updatedAtMs: Math.max(existing.updatedAtMs || 0, dbUpdatedMs),
+            ledger: dbLedger,
+            creditedPaymentRefs: Array.from(new Set([entry.reference, ...existing.creditedPaymentRefs])).slice(0, 120),
           });
-        })
-        .catch(() => {});
+          playersWalletStore.set(entry.uid, updated);
+          persistPlayersWalletSync();
+          syncMonitorFromWallet(entry.uid, updated);
 
-      let updated = applyServerWalletChange({
-        uid: entry.uid,
-        delta: walletCreditAmount,
-        kind: 'real',
-        label: `Deposit ${entry.receiptNumber || entry.reference} (${entry.provider.toUpperCase()})`,
-        opId: `srv_dep_${entry.reference}`,
-        status: 'synced',
-        isDeposit: true,
-        paymentRef: entry.reference,
-      });
+          entry.bonusAwarded = welcomeBonus;
+          entry.creditedOnServer = true;
+          entry.appliedToFirestore = true;
+          entry.walletCreditStatus = 'credited';
+          entry.walletCreditError = undefined;
+          newlyCredited = !durRes.duplicate && !alreadyInServerWallet;
 
-      if (welcomeBonus > 0) {
+          if (newlyCredited) {
+            void walletLedger.recordVerifiedDeposit({
+              uid: entry.uid,
+              amount: walletCreditAmount,
+              reference: entry.reference,
+              reason: `Deposit ${entry.receiptNumber || entry.reference} (${entry.provider.toUpperCase()})`,
+              actor: `provider:${entry.provider}`,
+            });
+          }
+        } else if (durRes.code === 'already_finalized') {
+          durableAlreadyFinalized = true;
+          entry.creditedOnServer = true;
+          entry.appliedToFirestore = true;
+          entry.walletCreditStatus = 'credited';
+          entry.walletCreditError = durRes.error;
+        }
+      }
+
+      // Single-source fallback ONLY when primary Firestore durable wallet is unavailable
+      if (!usedDurablePrimary && !durableAlreadyFinalized && !alreadyInServerWallet) {
+        const eligibleForFirstBonus =
+          AUTO_WELCOME_BONUS_ENABLED &&
+          !existing.welcomeBonusClaimed &&
+          (existing.totalDepositedReal || 0) <= 0 &&
+          walletCreditAmount > 0;
+        welcomeBonus = eligibleForFirstBonus
+          ? Math.min(WELCOME_BONUS_MAX_KES, Number(walletCreditAmount.toFixed(2)))
+          : 0;
+        entry.bonusAwarded = welcomeBonus;
+
         updated = applyServerWalletChange({
           uid: entry.uid,
-          delta: welcomeBonus,
+          delta: walletCreditAmount,
           kind: 'real',
-          label: `100% First-Time Real Bonus (Play KES ${WELCOME_BONUS_CASINO_WAGER_KES.toLocaleString()} Casino to Withdraw)`,
-          opId: `srv_wbon_${entry.reference}`,
+          label: `Deposit ${entry.receiptNumber || entry.reference} (${entry.provider.toUpperCase()})`,
+          opId: `srv_dep_${entry.reference}`,
           status: 'synced',
-          isBonus: true,
-          welcomeBonusGrant: {
-            amount: welcomeBonus,
-            wagerRequired: WELCOME_BONUS_CASINO_WAGER_KES,
-          },
-          paymentRef: `wbon_${entry.reference}`,
+          isDeposit: true,
+          paymentRef: entry.reference,
           skipDurableStep: true,
         });
+
+        if (welcomeBonus > 0) {
+          updated = applyServerWalletChange({
+            uid: entry.uid,
+            delta: welcomeBonus,
+            kind: 'real',
+            label: `100% First-Time Real Bonus (Play KES ${WELCOME_BONUS_CASINO_WAGER_KES.toLocaleString()} Casino to Withdraw)`,
+            opId: `srv_wbon_${entry.reference}`,
+            status: 'synced',
+            isBonus: true,
+            welcomeBonusGrant: {
+              amount: welcomeBonus,
+              wagerRequired: WELCOME_BONUS_CASINO_WAGER_KES,
+            },
+            paymentRef: `wbon_${entry.reference}`,
+            skipDurableStep: true,
+          });
+        }
+
+        entry.creditedOnServer = true;
+        entry.walletCreditStatus = 'credited';
+        entry.walletCreditError = undefined;
+        newlyCredited = true;
+      } else if (!usedDurablePrimary && !durableAlreadyFinalized) {
+        entry.creditedOnServer = true;
       }
 
-      entry.creditedOnServer = true;
-      entry.walletCreditStatus = 'credited';
-      entry.walletCreditError = undefined;
-      broadcastRealtimeEvent('walletUpdate', {
-        uid: entry.uid,
-        balance: updated.balance,
-        realBalance: updated.realBalance,
-        fakeBalance: updated.fakeBalance,
-        welcomeBonus: buildWelcomeBonusSummary(updated),
-        updatedAtMs: updated.updatedAtMs,
-        depositConfirmed: true,
-        amount: walletCreditAmount,
-        bonusAwarded: welcomeBonus,
-        currency: entry.currency || 'KES',
-        reference: entry.receiptNumber || entry.reference,
-      });
-      // Trigger verified deposit push notification immediately (idempotent on reference)
-      void sendVerifiedDepositNotification({
-        uid: entry.uid,
-        reference: entry.reference,
-        amount: walletCreditAmount,
-        currency: entry.currency || 'KES',
-        receiptNumber: entry.receiptNumber,
-      }).catch(() => {});
-      // Trigger Auto SMS receipt if enabled permanently in Admin settings
-      if (smsConfigStore.autoSmsEnabled && smsConfigStore.smsOnDeposit && entry.phone) {
-        void sendConfiguredSms(
-          entry.phone,
-          `SwariBet: Deposit confirmed! ${entry.currency || 'KES'} ${walletCreditAmount.toLocaleString()}${welcomeBonus > 0 ? ` + ${entry.currency || 'KES'} ${welcomeBonus.toLocaleString()} 1st-Time Bonus` : ''} credited (Ref ${entry.receiptNumber || entry.reference}).`
-        ).catch(() => {});
+      if (newlyCredited) {
+        broadcastRealtimeEvent('walletUpdate', {
+          uid: entry.uid,
+          balance: updated.balance,
+          realBalance: updated.realBalance,
+          fakeBalance: updated.fakeBalance,
+          welcomeBonus: buildWelcomeBonusSummary(updated),
+          updatedAtMs: updated.updatedAtMs,
+          depositConfirmed: true,
+          amount: walletCreditAmount,
+          bonusAwarded: welcomeBonus,
+          currency: entry.currency || 'KES',
+          reference: entry.receiptNumber || entry.reference,
+        });
+        // Trigger verified deposit push notification immediately (idempotent on reference)
+        void sendVerifiedDepositNotification({
+          uid: entry.uid,
+          reference: entry.reference,
+          amount: walletCreditAmount,
+          currency: entry.currency || 'KES',
+          receiptNumber: entry.receiptNumber,
+        }).catch(() => {});
+        // Trigger Auto SMS receipt if enabled permanently in Admin settings
+        if (smsConfigStore.autoSmsEnabled && smsConfigStore.smsOnDeposit && entry.phone) {
+          void sendConfiguredSms(
+            entry.phone,
+            `SwariBet: Deposit confirmed! ${entry.currency || 'KES'} ${walletCreditAmount.toLocaleString()}${welcomeBonus > 0 ? ` + ${entry.currency || 'KES'} ${welcomeBonus.toLocaleString()} 1st-Time Bonus` : ''} credited (Ref ${entry.receiptNumber || entry.reference}).`
+          ).catch(() => {});
+        }
       }
-    } else {
-      entry.creditedOnServer = true;
-    }
 
-    const providerMode =
-      entry.provider === 'sasapay'
-        ? 'sasapay-live'
-        : entry.provider === 'paystack'
-        ? 'paystack-live'
-        : entry.provider === 'daraja'
-        ? 'daraja-live'
-        : 'custom-live';
-    void creditDepositTransactionAdmin({
-      uid: entry.uid,
-      reference: entry.reference,
-      receiptNumber: entry.receiptNumber,
-      amount: walletCreditAmount,
-      currency: entry.currency || 'KES',
-      countryCode: entry.countryCode || 'KE',
-      phone: entry.phone,
-      providerMode,
-      checkoutRequestId: entry.providerRef || entry.reference,
-    })
-      .then(({ creditedCount, lastError }) => {
-        if (creditedCount > 0) {
+      // CRITICAL: Write ONLY the immutable transaction receipt and paymentLedger doc here —
+      // NEVER add params.amount on top of users/{uid}.balance (durableWallet / mirror owns balance!).
+      const providerMode =
+        entry.provider === 'sasapay'
+          ? 'sasapay-live'
+          : entry.provider === 'paystack'
+          ? 'paystack-live'
+          : entry.provider === 'daraja'
+          ? 'daraja-live'
+          : entry.provider === 'astropay'
+          ? 'astropay-live'
+          : 'custom-live';
+      try {
+        const { creditedCount, lastError } = await creditDepositTransactionAdmin({
+          uid: entry.uid,
+          reference: entry.reference,
+          receiptNumber: entry.receiptNumber,
+          amount: walletCreditAmount,
+          currency: entry.currency || 'KES',
+          countryCode: entry.countryCode || 'KE',
+          phone: entry.phone,
+          providerMode,
+          checkoutRequestId: entry.providerRef || entry.reference,
+          recordTransactionOnly: true,
+        });
+        if (creditedCount > 0 || usedDurablePrimary) {
           entry.appliedToFirestore = true;
           entry.walletCreditStatus = 'credited';
           entry.walletCreditError = undefined;
@@ -8148,19 +8713,30 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
           entry.walletCreditError =
             lastError || 'Firestore backup pending — server wallet credited; will retry automatically.';
         }
+      } catch (err) {
+        if (!usedDurablePrimary) {
+          entry.appliedToFirestore = false;
+          entry.walletCreditError =
+            err instanceof Error ? err.message : 'Firestore deposit backup failed; will retry.';
+        }
+      } finally {
         entry.updatedAt = Date.now();
         persistPaymentLedgerSync();
-      })
+      }
+    };
+
+    const p = runCredit()
       .catch((err) => {
-        entry.appliedToFirestore = false;
-        entry.walletCreditError =
-          err instanceof Error ? err.message : 'Firestore deposit backup failed; will retry.';
-        entry.updatedAt = Date.now();
-        persistPaymentLedgerSync();
+        console.error(
+          `[deposit-credit] failed ref=${entry.reference}:`,
+          err instanceof Error ? err.message : String(err)
+        );
       })
       .finally(() => {
         inFlightDepositCredits.delete(entry.reference);
+        inFlightDepositPromises.delete(entry.reference);
       });
+    inFlightDepositPromises.set(entry.reference, p);
   };
 
   app.post('/api/player/sync', requireFirebaseAuth, async (req, res) => {
@@ -8569,6 +9145,12 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
   app.get('/api/player/wallet/reconcile', requireFirebaseAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const authUser = (req as express.Request & { authUser: { uid: string } }).authUser;
+    // Always wait for any in-flight durable bet/win/withdrawal write to commit before reading balance
+    // so refreshing immediately after winning, losing, or withdrawing NEVER shows a stale balance!
+    const pendingDurableChain = durableWalletStepChains.get(authUser.uid);
+    if (pendingDurableChain) {
+      await pendingDurableChain.catch(() => {});
+    }
     let wallet = await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid);
     let authoritative = hasRecordedWalletActivity(wallet);
 
@@ -8583,7 +9165,7 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
           const dbFake = centsToMajor(acct.fakeBalance);
           const dbUpdatedMs = Date.parse(acct.updatedAt || '') || 0;
           authoritative = true;
-          if (dbUpdatedMs >= (wallet.updatedAtMs || 0) || !hasRecordedWalletActivity(wallet)) {
+          if (dbUpdatedMs >= (wallet.updatedAtMs || 0) || dbTotal !== wallet.balance || !hasRecordedWalletActivity(wallet)) {
             let dbLedger = wallet.ledger;
             if (dbLedger.length === 0 || dbTotal !== wallet.balance) {
               const ledRes = await durableWallet.listLedger(authUser.uid, 40).catch(() => null);
@@ -8644,7 +9226,12 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       .map((d) => ({
         reference: d.reference,
         provider: d.provider,
-        amount: d.amount,
+        amount: Number(
+          (d.creditedAmount !== undefined && Number.isFinite(d.creditedAmount)
+            ? d.creditedAmount
+            : d.amount
+          ).toFixed(2)
+        ),
         bonusAwarded: d.bonusAwarded || 0,
         currency: d.currency,
         countryCode: d.countryCode,
@@ -8655,17 +9242,38 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
         updatedAt: d.updatedAt,
       }));
 
+    // CRITICAL: Never send already-credited deposits to the browser to be added onto users/{uid}.balance again!
+    // And always normalize amount to net creditedAmount (never gross pre-fee chargeAmount).
+    const unappliedDeposits = authoritative
+      ? []
+      : Array.from(uniqueLedger.values())
+          .filter((d) => !d.creditedOnServer)
+          .map((d) => ({
+            ...d,
+            amount: Number(
+              (d.creditedAmount !== undefined && Number.isFinite(d.creditedAmount)
+                ? d.creditedAmount
+                : d.amount
+              ).toFixed(2)
+            ),
+          }));
+
     const unappliedAdjustments = wallet.adminAdjustments.filter((a) => !a.appliedToFirestore);
     res.json({
       ok: true,
       authoritative,
       wallet,
       welcomeBonus: buildWelcomeBonusSummary(wallet),
-      unappliedDeposits: Array.from(uniqueLedger.values()),
+      unappliedDeposits,
       pendingDeposits: Array.from(pendingLedger.values()).map((p) => ({
         reference: p.reference,
         provider: p.provider,
-        amount: p.amount,
+        amount: Number(
+          (p.creditedAmount !== undefined && Number.isFinite(p.creditedAmount)
+            ? p.creditedAmount
+            : p.amount
+          ).toFixed(2)
+        ),
         currency: p.currency,
         phone: p.phone,
         updatedAt: p.updatedAt,
@@ -8789,22 +9397,29 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
           deltaCents > 0 &&
           /Bet Cancelled/i.test(labelStr);
 
-        const updated = applyServerWalletChange({
+        const commitRes = await commitServerWalletChangeDurable({
           uid: authUser.uid,
           delta: fromMinorUnits(deltaCents),
           kind,
           label: labelStr,
           opId,
-          status: 'synced',
-          isDeposit: false,
           isCasinoWager,
           isCasinoCancelRefund,
           paymentRef,
         });
+        if (!commitRes.ok) {
+          res.status(400).json({
+            ok: false,
+            code: commitRes.code || 'insufficient_balance',
+            error: commitRes.error || 'Insufficient balance.',
+            wallet: commitRes.wallet,
+          });
+          return;
+        }
         res.json({
           ok: true,
-          wallet: updated,
-          welcomeBonus: buildWelcomeBonusSummary(updated),
+          wallet: commitRes.wallet,
+          welcomeBonus: buildWelcomeBonusSummary(commitRes.wallet),
         });
         return;
       } else if (op.status === 'synced') {
@@ -8848,15 +9463,18 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       reason,
       actor: 'system:game_settlement',
     });
-    enqueueDurableWalletStep(authUser.uid, async () => {
-      await durableWallet.settleBetLoss({
-        uid: authUser.uid,
-        stakeCents: majorToCentsSafe(Number(stake.toFixed(2))),
-        betId,
-        description: reason,
-        actor: 'system:game_settlement',
-      });
-    });
+    const primaryReady = await durableWallet.isAvailable().catch(() => false);
+    if (primaryReady) {
+      await runDurableWalletStep(authUser.uid, () =>
+        durableWallet.settleBetLoss({
+          uid: authUser.uid,
+          stakeCents: majorToCentsSafe(Number(stake.toFixed(2))),
+          betId,
+          description: reason,
+          actor: 'system:game_settlement',
+        })
+      );
+    }
     res.json({ ok: result.ok, duplicate: Boolean(result.duplicate) });
   });
 
@@ -9219,14 +9837,23 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       )
     );
 
-    const updatedWallet = applyServerWalletChange({
+    const betCommit = await commitServerWalletChangeDurable({
       uid: authUser.uid,
       delta: -safeStake,
       kind: 'wager',
       label: String(body?.label || `Bet Ticket ${ticketCode}`).slice(0, 140),
       opId: txId,
-      status: 'synced',
     });
+    if (!betCommit.ok) {
+      res.status(400).json({
+        ok: false,
+        code: betCommit.code || 'insufficient_balance',
+        error: betCommit.error || 'Insufficient wallet balance.',
+        wallet: betCommit.wallet,
+      });
+      return;
+    }
+    const updatedWallet = betCommit.wallet;
 
     const betRecord: ServerPlacedBet = {
       id: betId,
@@ -10215,26 +10842,16 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       }
     }
 
-    const updated = applyServerWalletChange({
+    const commitAdm = await commitServerWalletChangeDurable({
       uid: targetUid,
       delta: -safeAmount,
       kind,
       label: `Admin Withdrawal: ${reason}`,
       opId: ref,
-      status: 'synced',
       isWithdrawal: kind === 'real',
-      skipLedgerMirror: true,
-      adminAdjustment: {
-        id: ref,
-        uid: targetUid,
-        kind,
-        delta: -safeAmount,
-        note: `Admin withdrawal: ${reason}`,
-        adminEmail: authUser.email || 'admin',
-        createdAtIso: new Date().toISOString(),
-        appliedToFirestore: false,
-      },
+      actor: authUser.email || authUser.uid,
     });
+    const updated = commitAdm.wallet;
 
     res.json({
       ok: true,
@@ -13689,40 +14306,113 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     ).catch(() => ({ mirroredCount: 0 }));
     if (status === 'approved' && !item.creditedToWallet && item.userId) {
       const existingW = await hydrateServerWalletFromFirestoreIfUninitialized(item.userId);
-      const eligibleBonus =
-        !existingW.welcomeBonusClaimed && (existingW.totalDepositedReal || 0) <= 0 && item.amount > 0;
-      const welcomeBonus = eligibleBonus
-        ? Math.min(WELCOME_BONUS_MAX_KES, Number(Number(item.amount).toFixed(2)))
-        : 0;
-      item.bonusAwarded = welcomeBonus;
-      applyServerWalletChange({
-        uid: item.userId,
-        delta: item.amount,
-        kind: 'real',
-        label: `Approved Manual Deposit (${item.referenceCode})`,
-        opId: `mdep_${item.id}`,
-        status: 'synced',
-        isDeposit: true,
-        paymentRef: `mdep_${item.id}`,
-      });
-      if (welcomeBonus > 0) {
-        applyServerWalletChange({
-          uid: item.userId,
-          delta: welcomeBonus,
-          kind: 'real',
-          label: `100% First-Time Real Bonus (Play KES ${WELCOME_BONUS_CASINO_WAGER_KES.toLocaleString()} Casino to Withdraw)`,
-          opId: `mbon_${item.id}`,
-          status: 'synced',
-          isBonus: true,
-          welcomeBonusGrant: {
-            amount: welcomeBonus,
-            wagerRequired: WELCOME_BONUS_CASINO_WAGER_KES,
-          },
-          paymentRef: `mbon_${item.id}`,
-        });
+      const manualAmt = Number(Number(item.amount || 0).toFixed(2));
+      if (manualAmt > 0) {
+        const primaryReady = await durableWallet.isAvailable().catch(() => false);
+        let manualCredited = false;
+        let welcomeBonus = 0;
+
+        if (primaryReady) {
+          const durRes = await durableWallet.creditVerifiedDeposit({
+            uid: item.userId,
+            amountCents: majorToCentsSafe(manualAmt),
+            currency: item.currency || 'KES',
+            reference: `mdep_${item.id}`,
+            receiptNumber: item.referenceCode || item.id,
+            provider: 'manual',
+            description: `Approved Manual Deposit (${item.referenceCode})`,
+            actor: 'admin:manual_deposit',
+            grantWelcomeBonusUpToCents: AUTO_WELCOME_BONUS_ENABLED ? majorToCentsSafe(WELCOME_BONUS_MAX_KES) : 0,
+            casinoWagerRequiredCents: majorToCentsSafe(WELCOME_BONUS_CASINO_WAGER_KES),
+          });
+          if (durRes.ok && durRes.account) {
+            manualCredited = true;
+            welcomeBonus = centsToMajor(durRes.bonusCents || 0);
+            const acct = durRes.account;
+            const dbFake = centsToMajor(acct.fakeBalance);
+            const dbReal = centsToMajor(acct.availableBalance);
+            const dbTotal = Number((dbReal + dbFake).toFixed(2));
+            const updatedW = normalizeServerWalletRecord({
+              ...existingW,
+              uid: item.userId,
+              balance: dbTotal,
+              realBalance: dbReal,
+              fakeBalance: dbFake,
+              totalDepositedReal: centsToMajor(acct.totalDeposits),
+              totalWithdrawnReal: centsToMajor(acct.totalWithdrawals),
+              welcomeBonusClaimed: Boolean(existingW.welcomeBonusClaimed || acct.welcomeBonusClaimed),
+              welcomeBonusAmount: Math.max(
+                existingW.welcomeBonusAmount || 0,
+                centsToMajor(acct.welcomeBonusAmountCents || 0)
+              ),
+              updatedAtMs: Math.max(existingW.updatedAtMs || 0, Date.parse(acct.updatedAt || '') || Date.now()),
+              creditedPaymentRefs: Array.from(new Set([`mdep_${item.id}`, ...existingW.creditedPaymentRefs])).slice(0, 120),
+            });
+            playersWalletStore.set(item.userId, updatedW);
+            persistPlayersWalletSync();
+            syncMonitorFromWallet(item.userId, updatedW);
+            broadcastRealtimeEvent('walletUpdate', {
+              uid: item.userId,
+              balance: updatedW.balance,
+              realBalance: updatedW.realBalance,
+              fakeBalance: updatedW.fakeBalance,
+              welcomeBonus: buildWelcomeBonusSummary(updatedW),
+              updatedAtMs: updatedW.updatedAtMs,
+              depositConfirmed: true,
+              amount: manualAmt,
+              bonusAwarded: welcomeBonus,
+              currency: item.currency || 'KES',
+              reference: item.referenceCode || item.id,
+            });
+          } else if (durRes.code === 'already_finalized') {
+            manualCredited = true;
+          }
+        }
+
+        if (!manualCredited) {
+          const eligibleBonus =
+            AUTO_WELCOME_BONUS_ENABLED &&
+            !existingW.welcomeBonusClaimed &&
+            (existingW.totalDepositedReal || 0) <= 0;
+          welcomeBonus = eligibleBonus
+            ? Math.min(WELCOME_BONUS_MAX_KES, manualAmt)
+            : 0;
+          applyServerWalletChange({
+            uid: item.userId,
+            delta: manualAmt,
+            kind: 'real',
+            label: `Approved Manual Deposit (${item.referenceCode})`,
+            opId: `mdep_${item.id}`,
+            status: 'synced',
+            isDeposit: true,
+            paymentRef: `mdep_${item.id}`,
+            skipDurableStep: true,
+          });
+          if (welcomeBonus > 0) {
+            applyServerWalletChange({
+              uid: item.userId,
+              delta: welcomeBonus,
+              kind: 'real',
+              label: `100% First-Time Real Bonus (Play KES ${WELCOME_BONUS_CASINO_WAGER_KES.toLocaleString()} Casino to Withdraw)`,
+              opId: `mbon_${item.id}`,
+              status: 'synced',
+              isBonus: true,
+              welcomeBonusGrant: {
+                amount: welcomeBonus,
+                wagerRequired: WELCOME_BONUS_CASINO_WAGER_KES,
+              },
+              paymentRef: `mbon_${item.id}`,
+              skipDurableStep: true,
+            });
+          }
+        }
+
+        item.bonusAwarded = welcomeBonus;
+        // Mark credited immediately so browser clients never add this deposit a second time!
+        item.creditedToWallet = true;
+        persistManualDepositsSync();
+        void mirrorAdminDocSet('manualDeposits', item.id, item as unknown as Record<string, unknown>).catch(() => {});
       }
-      persistManualDepositsSync();
-      void mirrorAdminDocSet('manualDeposits', item.id, item as unknown as Record<string, unknown>).catch(() => {});
     }
     res.json({ ok: true, request: item, requests: manualDepositsStore, firebaseSaved: mirrorRes.mirroredCount > 0 });
   });
@@ -14505,46 +15195,14 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       }
 
       if (action === 'mark_paid') {
-        const debitAmount = Math.max(0, Number(entry.totalDebit ?? entry.amount) || 0);
         entry.status = 'completed';
         entry.resultDesc = note || `Marked paid manually by ${authUser.email || authUser.uid}.`;
         entry.reviewedBy = authUser.email || authUser.uid;
         entry.reviewedAtIso = new Date().toISOString();
         entry.updatedAt = Date.now();
-        finalizePaymentLedgerEntry(entry);
+        savePaymentLedgerEntry(entry);
 
-        const updatedWallet = applyServerWalletChange({
-          uid: entry.uid,
-          delta: -debitAmount,
-          kind: 'real',
-          label: `Withdrawal Paid (${entry.reference})`,
-          opId: `srv_wdr_${entry.reference}`,
-          status: 'synced',
-          isWithdrawal: true,
-          paymentRef: entry.reference,
-        });
-
-        // Best-effort sync to Firestore Admin so player's cloud wallet stays aligned
-        try {
-          await getPrimaryAdminDb();
-          for (const dbEntry of getAdminDbEntries()) {
-            await dbEntry.db
-              .collection('users')
-              .doc(entry.uid)
-              .set(
-                {
-                  balance: updatedWallet.balance,
-                  realBalance: updatedWallet.realBalance,
-                  fakeBalance: updatedWallet.fakeBalance,
-                  updatedAtMs: updatedWallet.updatedAtMs,
-                },
-                { merge: true }
-              )
-              .catch(() => {});
-          }
-        } catch {
-          // Non-fatal: SSE walletUpdate already pushed authoritative balance to player
-        }
+        const updatedWallet = (await finalizeWithdrawalFundsAtomic(entry, entry.resultDesc)) || getOrInitServerWallet(entry.uid);
 
         recordFinancialAudit({
           event: 'withdraw_approved',
@@ -14559,7 +15217,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           status: 'completed',
           note: entry.resultDesc,
         });
-        res.json({ ok: true, status: entry.status, entry, walletBalance: updatedWallet.balance });
+        res.json({ ok: true, status: entry.status, entry, walletBalance: updatedWallet.balance, wallet: updatedWallet });
         return;
       }
 
@@ -14569,7 +15227,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         entry.reviewedBy = authUser.email || authUser.uid;
         entry.reviewedAtIso = new Date().toISOString();
         entry.updatedAt = Date.now();
-        finalizePaymentLedgerEntry(entry);
+        savePaymentLedgerEntry(entry);
+        const restoredWallet = await finalizeWithdrawalFundsAtomic(entry, entry.resultDesc);
         recordFinancialAudit({
           event: 'withdraw_rejected',
           reference: entry.reference,
@@ -14583,7 +15242,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           status: 'failed',
           note: entry.resultDesc,
         });
-        res.json({ ok: true, status: entry.status, entry });
+        res.json({ ok: true, status: entry.status, entry, ...(restoredWallet ? { wallet: restoredWallet, walletBalance: restoredWallet.balance } : {}) });
         return;
       }
 
@@ -15398,7 +16057,9 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         item.uid === authUser.uid &&
         item.type === 'withdraw' &&
         (item.status === 'pending' || item.status === 'pending_review') &&
-        !seenPendingWithdrawRefs.has(item.reference)
+        !seenPendingWithdrawRefs.has(item.reference) &&
+        !walletRec?.creditedPaymentRefs?.includes(item.reference) &&
+        !walletRec?.appliedOpIds?.includes(`srv_wdr_${item.reference}`)
       ) {
         seenPendingWithdrawRefs.add(item.reference);
         pendingWithdrawTotal += Number(item.totalDebit ?? item.amount) || 0;
@@ -15445,28 +16106,44 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         : cfg.paybillCode || cfg.tillCode) || cfg.merchantCode
     );
 
+    // Atomically reserve/deduct totalDebit from spendable balance immediately so withdrawn funds
+    // are deleted right away and NEVER resurrected on refresh!
+    const preReserveEntry: PaymentLedgerEntry = {
+      reference,
+      uid: authUser.uid,
+      provider: 'sasapay',
+      type: 'withdraw',
+      flow: 'sasapay-b2c',
+      channel,
+      networkCode,
+      amount,
+      fee,
+      totalDebit,
+      phone: localPhone,
+      currency: 'KES',
+      countryCode: 'KE',
+      merchantCode: effectiveMerchantCode,
+      status: amount >= requireManualApprovalAbove ? 'pending_review' : 'pending',
+      resultDesc:
+        amount >= requireManualApprovalAbove
+          ? `Queued for admin approval (≥ KES ${requireManualApprovalAbove.toLocaleString()}). Funds reserved.`
+          : 'Withdrawal funds reserved; submitting payout.',
+      updatedAt: Date.now(),
+    };
+    const reserveRes = await reserveWithdrawalFundsAtomic(preReserveEntry, authUser.uid);
+    if (!reserveRes.ok) {
+      res.status(400).json({
+        ok: false,
+        code: reserveRes.code || 'insufficient_balance',
+        error: reserveRes.error || 'Insufficient available real balance.',
+        wallet: reserveRes.wallet,
+      });
+      return;
+    }
+
     // Reserve funds for manual admin review when amount exceeds threshold
     if (amount >= requireManualApprovalAbove) {
-      const entry: PaymentLedgerEntry = {
-        reference,
-        uid: authUser.uid,
-        provider: 'sasapay',
-        type: 'withdraw',
-        flow: 'sasapay-b2c',
-        channel,
-        networkCode,
-        amount,
-        fee,
-        totalDebit,
-        phone: localPhone,
-        currency: 'KES',
-        countryCode: 'KE',
-        merchantCode: effectiveMerchantCode,
-        status: 'pending_review',
-        resultDesc: `Queued for admin approval (≥ KES ${requireManualApprovalAbove.toLocaleString()}). Funds reserved.`,
-        updatedAt: Date.now(),
-      };
-      savePaymentLedgerEntry(entry);
+      savePaymentLedgerEntry(preReserveEntry);
       recordFinancialAudit({
         event: 'withdraw_manual_review',
         reference,
@@ -15490,32 +16167,17 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         fee,
         totalDebit,
         netPayout,
-        message: `Withdrawal of KES ${amount.toLocaleString()} to ${internationalPhone} is queued for manual review. Funds are reserved.`,
+        wallet: reserveRes.wallet,
+        message: `Withdrawal of KES ${amount.toLocaleString()} to ${internationalPhone} is queued for manual review. KES ${totalDebit.toLocaleString()} deducted from your balance.`,
       });
       return;
     }
 
     const queueForPayoutProcessing = (reasonForAdmin: string) => {
-      const queuedEntry: PaymentLedgerEntry = {
-        reference,
-        uid: authUser.uid,
-        provider: 'sasapay',
-        type: 'withdraw',
-        flow: 'sasapay-b2c',
-        channel,
-        networkCode,
-        amount,
-        fee,
-        totalDebit,
-        phone: localPhone,
-        currency: 'KES',
-        countryCode: 'KE',
-        merchantCode: effectiveMerchantCode,
-        status: 'pending_review',
-        resultDesc: reasonForAdmin,
-        updatedAt: Date.now(),
-      };
-      savePaymentLedgerEntry(queuedEntry);
+      preReserveEntry.status = 'pending_review';
+      preReserveEntry.resultDesc = reasonForAdmin;
+      preReserveEntry.updatedAt = Date.now();
+      savePaymentLedgerEntry(preReserveEntry);
       recordFinancialAudit({
         event: 'withdraw_manual_review',
         reference,
@@ -15539,7 +16201,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         fee,
         totalDebit,
         netPayout,
-        message: `Withdrawal request of KES ${amount.toLocaleString()} to ${internationalPhone} received! Your payout is queued for processing and will arrive shortly.`,
+        wallet: reserveRes.wallet,
+        message: `Withdrawal request of KES ${amount.toLocaleString()} to ${internationalPhone} received! KES ${totalDebit.toLocaleString()} deducted from your balance and queued for processing.`,
       });
     };
 
@@ -15589,6 +16252,11 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           );
           return;
         }
+        preReserveEntry.status = 'failed';
+        preReserveEntry.resultDesc = errMsg;
+        preReserveEntry.updatedAt = Date.now();
+        savePaymentLedgerEntry(preReserveEntry);
+        const restoredWallet = await finalizeWithdrawalFundsAtomic(preReserveEntry, errMsg);
         recordFinancialAudit({
           event: 'withdraw_failed_reversed',
           reference,
@@ -15600,11 +16268,12 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           fee,
           currency: 'KES',
           status: 'failed',
-          note: `SasaPay rejected payout before debit (raw provider message): ${errMsg}`,
+          note: `SasaPay rejected payout; reserved funds released: ${errMsg}`,
         });
         res.status(response.status >= 400 ? response.status : 502).json({
           ok: false,
           error: errMsg,
+          wallet: restoredWallet || reserveRes.wallet,
         });
         return;
       }
@@ -15654,7 +16323,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         fee,
         totalDebit,
         netPayout,
-        message: data.detail || `SasaPay payout submitted to ${internationalPhone} (${networkCode}).`,
+        wallet: reserveRes.wallet,
+        message: data.detail || `SasaPay payout submitted to ${internationalPhone} (${networkCode}). KES ${totalDebit.toLocaleString()} deducted from your balance.`,
       });
       return;
 
@@ -15667,6 +16337,11 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         );
         return;
       }
+      preReserveEntry.status = 'failed';
+      preReserveEntry.resultDesc = rawErr;
+      preReserveEntry.updatedAt = Date.now();
+      savePaymentLedgerEntry(preReserveEntry);
+      const restoredWallet = await finalizeWithdrawalFundsAtomic(preReserveEntry, rawErr);
       recordFinancialAudit({
         event: 'withdraw_failed_reversed',
         reference,
@@ -15683,6 +16358,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       res.status(502).json({
         ok: false,
         error: rawErr,
+        wallet: restoredWallet || reserveRes.wallet,
       });
     }
   });
@@ -15841,6 +16517,10 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
 
     if (entry.status === 'completed' || entry.status === 'failed') {
       finalizePaymentLedgerEntry(entry);
+    }
+    const pendingDepPromise = inFlightDepositPromises.get(entry.reference);
+    if (pendingDepPromise) {
+      await pendingDepPromise;
     }
 
     const statusWallet = playersWalletStore.get(authUser.uid) || null;
@@ -16732,7 +17412,9 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         item.uid === authUser.uid &&
         item.type === 'withdraw' &&
         (item.status === 'pending' || item.status === 'pending_review') &&
-        !seenPending.has(item.reference)
+        !seenPending.has(item.reference) &&
+        !walletRec?.creditedPaymentRefs?.includes(item.reference) &&
+        !walletRec?.appliedOpIds?.includes(`srv_wdr_${item.reference}`)
       ) {
         seenPending.add(item.reference);
         pendingWithdrawTotal += Number(item.totalDebit ?? item.amount) || 0;
@@ -16752,6 +17434,34 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     const astroBase = resolveAstroPayBaseUrl(cfg.baseUrl, cfg.environment);
     const callbackUrl = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/astropay/callback', req);
 
+    const preAstroWithdraw: PaymentLedgerEntry = {
+      reference,
+      providerRef: reference,
+      uid: authUser.uid,
+      provider: 'astropay',
+      type: 'withdraw',
+      flow: 'astropay-cashout',
+      amount,
+      fee: 0,
+      totalDebit: amount,
+      phone: rawPhone,
+      currency: requestedCurrency,
+      countryCode: requestedCountry,
+      status: 'pending',
+      resultDesc: 'AstroPay payout funds reserved; initiating transfer.',
+      updatedAt: Date.now(),
+    };
+    const astroReserve = await reserveWithdrawalFundsAtomic(preAstroWithdraw, authUser.uid);
+    if (!astroReserve.ok) {
+      res.status(400).json({
+        ok: false,
+        code: astroReserve.code || 'insufficient_balance',
+        error: astroReserve.error || 'Insufficient available real balance.',
+        wallet: astroReserve.wallet,
+      });
+      return;
+    }
+
     const result = await initAstroPayCashout({
       baseUrl: astroBase,
       apiKey: cfg.apiKey,
@@ -16767,6 +17477,11 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     });
 
     if (!result.ok) {
+      preAstroWithdraw.status = 'failed';
+      preAstroWithdraw.resultDesc = result.error || 'AstroPay cashout failed.';
+      preAstroWithdraw.updatedAt = Date.now();
+      savePaymentLedgerEntry(preAstroWithdraw);
+      const restored = await finalizeWithdrawalFundsAtomic(preAstroWithdraw, preAstroWithdraw.resultDesc);
       recordFinancialAudit({
         event: 'withdraw_failed_reversed',
         reference,
@@ -16775,36 +17490,28 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         amount,
         currency: requestedCurrency,
         status: 'failed',
-        note: result.error || 'AstroPay cashout failed.',
+        note: result.error || 'AstroPay cashout failed; reserved funds released.',
       });
-      res.status(502).json({ ok: false, error: result.error || 'AstroPay cashout failed.' });
+      res.status(502).json({
+        ok: false,
+        error: result.error || 'AstroPay cashout failed.',
+        wallet: restored || astroReserve.wallet,
+      });
       return;
     }
 
-    const entry: PaymentLedgerEntry = {
-      reference,
-      providerRef: result.cashoutId || reference,
-      uid: authUser.uid,
-      provider: 'astropay',
-      type: 'withdraw',
-      flow: 'astropay-cashout',
-      amount,
-      fee: 0,
-      totalDebit: amount,
-      phone: rawPhone,
-      currency: requestedCurrency,
-      countryCode: requestedCountry,
-      status: 'pending',
-      resultDesc: `AstroPay payout initiated (${result.status || 'PENDING'}).`,
-      updatedAt: Date.now(),
-    };
-    savePaymentLedgerEntry(entry, result.cashoutId);
+    preAstroWithdraw.providerRef = result.cashoutId || reference;
+    preAstroWithdraw.resultDesc = `AstroPay payout initiated (${result.status || 'PENDING'}).`;
+    preAstroWithdraw.updatedAt = Date.now();
+    savePaymentLedgerEntry(preAstroWithdraw, result.cashoutId);
     res.json({
       ok: true,
       mode: cfg.environment === 'production' ? 'astropay-live' : 'astropay-sandbox',
       status: 'pending',
       checkoutRequestId: reference,
-      message: `AstroPay payout of ${requestedCurrency} ${amount.toLocaleString()} submitted.`,
+      totalDebit: amount,
+      wallet: astroReserve.wallet,
+      message: `AstroPay payout of ${requestedCurrency} ${amount.toLocaleString()} submitted and deducted from your balance.`,
     });
   });
 
@@ -16890,6 +17597,10 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           }
         }
       }
+    }
+    const pendingAstroPromise = inFlightDepositPromises.get(entry.reference);
+    if (pendingAstroPromise) {
+      await pendingAstroPromise;
     }
     const walletRec = playersWalletStore.get(entry.uid) || null;
     res.json({

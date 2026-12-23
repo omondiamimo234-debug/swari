@@ -21,7 +21,8 @@ service cloud.firestore {
 
     function isAdmin() {
       return isEmailVerified() &&
-        request.auth.token.email in ['omondiamimo234@gmail.com', 'amivoncompanyltd@gmail.com', 'amishnetke@gmail.com'];
+        request.auth.token.email == 'amivoncompanyltd@gmail.com' &&
+        request.auth.token.firebase.sign_in_provider == 'google.com';
     }
 
     function isOwner(userId) {

@@ -19,6 +19,30 @@ export const SECURITY_TEST_CASES = [
     expected: 'DENY',
   },
   {
+    name: 'Denies password login or any other account claiming admin role',
+    path: '/users',
+    op: 'list',
+    auth: {
+      uid: 'password_admin',
+      email: 'amivoncompanyltd@gmail.com',
+      email_verified: true,
+      firebase: { sign_in_provider: 'password' },
+    },
+    expected: 'DENY',
+  },
+  {
+    name: 'Denies non-admin Google accounts from accessing admin resources',
+    path: '/users',
+    op: 'list',
+    auth: {
+      uid: 'other_google_user',
+      email: 'omondiamimo234@gmail.com',
+      email_verified: true,
+      firebase: { sign_in_provider: 'google.com' },
+    },
+    expected: 'DENY',
+  },
+  {
     name: 'Denies player listing all users to prevent phone number enumeration',
     path: '/users',
     op: 'list',

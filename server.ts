@@ -423,12 +423,7 @@ async function verifyFirebaseIdToken(
   };
 }
 
-const DEFAULT_ADMIN_EMAILS = ['omondiamimo234@gmail.com', 'amivoncompanyltd@gmail.com', 'amishnetke@gmail.com'];
-const ENV_ADMIN_EMAILS = (process.env.ADMIN_EMAILS || '')
-  .split(',')
-  .map((e) => e.trim().toLowerCase())
-  .filter(Boolean);
-const ADMIN_EMAILS = Array.from(new Set([...DEFAULT_ADMIN_EMAILS, ...ENV_ADMIN_EMAILS]));
+const ADMIN_EMAILS = ['amivoncompanyltd@gmail.com'];
 
 function isServerAdminEmail(email?: string): boolean {
   return Boolean(email && ADMIN_EMAILS.includes(email.toLowerCase()));
@@ -482,9 +477,13 @@ function requireAdminAuth(
   ).authUser;
   if (
     !isServerAdminEmail(authUser?.email) ||
-    (!authUser?.emailVerified && authUser?.signInProvider !== 'google.com')
+    !authUser?.emailVerified ||
+    authUser?.signInProvider !== 'google.com'
   ) {
-    res.status(403).json({ ok: false, error: 'Administrator authentication required.' });
+    res.status(403).json({
+      ok: false,
+      error: 'Administrator access requires Google Sign-In with amivoncompanyltd@gmail.com.',
+    });
     return;
   }
   next();
@@ -7418,21 +7417,35 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
   const walletLedger = new WalletLedgerEngine({
     filePath: path.join(dataDir, 'wallet_ledger_v2.json'),
   });
-  for (const w of playersWalletStore.values()) {
-    if (w.realBalance > 0 && !walletLedger.hasEntries(w.uid)) {
-      void walletLedger.seedOpeningBalance({
-        uid: w.uid,
-        balance: w.realBalance,
-      });
+
+  function hasVerifiedCompletedDeposit(uid: string): boolean {
+    if (!uid) return false;
+    for (const dep of paymentLedger.values()) {
+      if (dep?.uid === uid && dep.type === 'deposit' && dep.status === 'completed') {
+        return true;
+      }
     }
+    return false;
   }
-  const getRealBalancesMap = (): Map<string, number> => {
-    const map = new Map<string, number>();
-    for (const [uid, w] of playersWalletStore.entries()) {
-      map.set(uid, w.realBalance);
-    }
-    return map;
-  };
+
+  function hasPositiveAdminAdjustment(wallet: PlayerWalletRecord | null | undefined): boolean {
+    return Boolean(
+      wallet?.adminAdjustments?.some((a) => Number(a?.delta || 0) > 0)
+    );
+  }
+
+  function isWalletBackedByDepositOrAdmin(
+    uid: string,
+    wallet?: PlayerWalletRecord | null,
+    acctTotalDepositsCents = 0
+  ): boolean {
+    if ((wallet?.totalDepositedReal || 0) > 0) return true;
+    if ((wallet?.creditedPaymentRefs?.length || 0) > 0) return true;
+    if (acctTotalDepositsCents > 0) return true;
+    if (hasVerifiedCompletedDeposit(uid)) return true;
+    if (hasPositiveAdminAdjustment(wallet)) return true;
+    return false;
+  }
 
   function persistPlayersWalletSync() {
     try {
@@ -7448,6 +7461,71 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       // Non-fatal
     }
   }
+
+  // Strictly reset any unfunded account (no verified deposit and no explicit admin credit) to KES 0.00 on startup
+  {
+    let walletZeroed = false;
+    let monitorZeroed = false;
+    for (const [uid, w] of playersWalletStore.entries()) {
+      if (!isWalletBackedByDepositOrAdmin(uid, w)) {
+        if (w.balance > 0 || w.realBalance > 0 || w.fakeBalance > 0 || w.welcomeBonusClaimed) {
+          const resetRec = normalizeServerWalletRecord({
+            ...w,
+            balance: 0,
+            fakeBalance: 0,
+            realBalance: 0,
+            welcomeBonusClaimed: false,
+            welcomeBonusAmount: 0,
+            casinoWagerProgress: 0,
+            casinoWagerRequired: 0,
+            updatedAtMs: Date.now(),
+          });
+          playersWalletStore.set(uid, resetRec);
+          walletZeroed = true;
+        }
+        const ledgerCents = walletLedger.getBalanceCents(uid);
+        if (ledgerCents > 0) {
+          void walletLedger.adminAdjust({
+            uid,
+            delta: -fromMinorUnits(ledgerCents),
+            reference: `zero_unfunded_${uid}_${Date.now()}`,
+            reason: 'Enforce KES 0.00 balance until verified deposit is completed',
+            actor: 'system:zero_unfunded_startup',
+          });
+        }
+      } else if (w.realBalance > 0 && !walletLedger.hasEntries(w.uid)) {
+        void walletLedger.seedOpeningBalance({
+          uid: w.uid,
+          balance: w.realBalance,
+        });
+      }
+    }
+    for (const [uid, m] of playersMonitorStore.entries()) {
+      const w = playersWalletStore.get(uid);
+      if (!isWalletBackedByDepositOrAdmin(uid, w) && (m.totalDeposited || 0) <= 0) {
+        if (m.balance > 0 || (m.realBalance || 0) > 0 || (m.fakeBalance || 0) > 0) {
+          playersMonitorStore.set(uid, {
+            ...m,
+            balance: 0,
+            realBalance: 0,
+            fakeBalance: 0,
+            updatedAtIso: new Date().toISOString(),
+          });
+          monitorZeroed = true;
+        }
+      }
+    }
+    if (walletZeroed) persistPlayersWalletSync();
+    if (monitorZeroed) persistPlayersMonitorSync();
+  }
+
+  const getRealBalancesMap = (): Map<string, number> => {
+    const map = new Map<string, number>();
+    for (const [uid, w] of playersWalletStore.entries()) {
+      map.set(uid, w.realBalance);
+    }
+    return map;
+  };
 
   const adminPayoutsFile = path.join(dataDir, 'admin_payouts.json');
   let adminPayoutsStore: AdminBankPayout[] = [];
@@ -8011,10 +8089,146 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
     });
   }
 
+  async function resetAccountToZero(
+    uid: string,
+    opts: {
+      reason: string;
+      actor: string;
+      forceAll?: boolean;
+      durableAccount?: { availableBalance: number; fakeBalance: number; totalDeposits: number } | null;
+      broadcast?: boolean;
+    }
+  ): Promise<{ reset: boolean; wallet: PlayerWalletRecord }> {
+    const existing = playersWalletStore.get(uid) || normalizeServerWalletRecord({ uid, updatedAtMs: 0 });
+    const now = Date.now();
+    let changed = false;
+
+    const primaryReady = await durableWallet.isAvailable().catch(() => false);
+    if (primaryReady) {
+      const acct =
+        opts.durableAccount ??
+        (await durableWallet.getAccount(uid).then((r) => (r.ok ? r.account : null)).catch(() => null));
+      if (acct) {
+        const shouldResetDurable =
+          Boolean(opts.forceAll) || (acct.totalDeposits <= 0 && !hasVerifiedCompletedDeposit(uid));
+        if (shouldResetDurable && acct.availableBalance > 0) {
+          const rReal = await runDurableWalletStep(uid, () =>
+            durableWallet.adminAdjustWallet({
+              uid,
+              deltaCents: -acct.availableBalance,
+              kind: 'real',
+              reference: `zero_real_${uid}_${now}_${crypto.randomBytes(2).toString('hex')}`,
+              reason: opts.reason,
+              actor: opts.actor,
+            })
+          ).catch(() => null);
+          if (rReal?.ok) changed = true;
+        }
+        if (shouldResetDurable && acct.fakeBalance > 0) {
+          const rFake = await runDurableWalletStep(uid, () =>
+            durableWallet.adminAdjustWallet({
+              uid,
+              deltaCents: -acct.fakeBalance,
+              kind: 'fake',
+              reference: `zero_fake_${uid}_${now}_${crypto.randomBytes(2).toString('hex')}`,
+              reason: opts.reason,
+              actor: opts.actor,
+            })
+          ).catch(() => null);
+          if (rFake?.ok) changed = true;
+        }
+      }
+    }
+
+    const ledgerCents = walletLedger.getBalanceCents(uid);
+    if (ledgerCents > 0) {
+      await walletLedger.adminAdjust({
+        uid,
+        delta: -fromMinorUnits(ledgerCents),
+        reference: `zero_ledger_${uid}_${now}_${crypto.randomBytes(2).toString('hex')}`,
+        reason: opts.reason,
+        actor: opts.actor,
+      });
+      changed = true;
+    }
+
+    if (
+      existing.balance > 0 ||
+      existing.realBalance > 0 ||
+      existing.fakeBalance > 0 ||
+      existing.welcomeBonusClaimed ||
+      opts.forceAll
+    ) {
+      changed = true;
+    }
+
+    const zeroed = normalizeServerWalletRecord({
+      ...existing,
+      uid,
+      balance: 0,
+      realBalance: 0,
+      fakeBalance: 0,
+      ...(opts.forceAll
+        ? {
+            totalDepositedReal: 0,
+            totalWithdrawnReal: 0,
+            adminAdjustments: [],
+          }
+        : {}),
+      welcomeBonusClaimed: false,
+      welcomeBonusAmount: 0,
+      casinoWagerProgress: 0,
+      casinoWagerRequired: 0,
+      updatedAtMs: now,
+    });
+    playersWalletStore.set(uid, zeroed);
+    persistPlayersWalletSync();
+
+    const prevMon = playersMonitorStore.get(uid);
+    if (prevMon) {
+      playersMonitorStore.set(uid, {
+        ...prevMon,
+        balance: 0,
+        realBalance: 0,
+        fakeBalance: 0,
+        ...(opts.forceAll ? { totalDeposited: 0, totalWithdrawn: 0 } : {}),
+        updatedAtIso: new Date(now).toISOString(),
+      });
+      persistPlayersMonitorSync();
+    }
+
+    if (changed) {
+      mirrorWalletToFirestoreBestEffort(uid, zeroed);
+      if (opts.broadcast !== false) {
+        broadcastRealtimeEvent('walletUpdate', {
+          uid,
+          balance: 0,
+          realBalance: 0,
+          fakeBalance: 0,
+          resetZero: true,
+          welcomeBonus: buildWelcomeBonusSummary(zeroed),
+          updatedAtMs: now,
+        });
+      }
+    }
+
+    return { reset: changed, wallet: zeroed };
+  }
+
   async function hydrateServerWalletFromFirestoreIfUninitialized(uid: string): Promise<PlayerWalletRecord> {
     const existing = playersWalletStore.get(uid);
-    // CRITICAL: Never overwrite a wallet that already has recorded activity (even if its balance is now KSh 0.00!).
     if (existing && (hasRecordedWalletActivity(existing) || existing.updatedAtMs > 0)) {
+      if (
+        (existing.balance > 0 || existing.realBalance > 0 || existing.fakeBalance > 0) &&
+        !isWalletBackedByDepositOrAdmin(uid, existing)
+      ) {
+        const res = await resetAccountToZero(uid, {
+          reason: 'Enforce KES 0.00 balance until verified deposit is completed',
+          actor: 'system:unfunded_guard',
+          broadcast: false,
+        });
+        return res.wallet;
+      }
       return existing;
     }
     // 1) PRIMARY authority: durable Firestore walletAccounts/{uid} (integer cents + immutable step-by-step ledger)
@@ -8028,15 +8242,43 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
           const fakeMajor = centsToMajor(acct.fakeBalance);
           const totalMajor = Number((availMajor + fakeMajor).toFixed(2));
           const updatedAtMs = Date.parse(acct.updatedAt || '') || Date.now();
+          let rawEntries: DurableLedgerRecord[] = [];
           let hydratedLedger: PlayerWalletLedgerItem[] = [];
           try {
             const ledRes = await durableWallet.listLedger(uid, 40);
             if (ledRes.ok && Array.isArray(ledRes.entries)) {
+              rawEntries = ledRes.entries;
               hydratedLedger = mapDurableLedgerToUiItems(ledRes.entries);
             }
           } catch {
             // Keep wallet balance hydrated even if ledger list read fails
           }
+
+          const hasExplicitDbCredit = rawEntries.some(
+            (e) =>
+              e.status === 'completed' &&
+              (e.type === 'deposit' ||
+                (e.type === 'admin_adjustment' &&
+                  e.direction === 'credit' &&
+                  e.actor !== 'system:firestore_hydration' &&
+                  e.actor !== 'system:migration'))
+          );
+          const backed =
+            acct.totalDeposits > 0 ||
+            hasVerifiedCompletedDeposit(uid) ||
+            hasExplicitDbCredit ||
+            hasPositiveAdminAdjustment(existing);
+
+          if (!backed && (availMajor > 0 || fakeMajor > 0 || acct.welcomeBonusClaimed)) {
+            const res = await resetAccountToZero(uid, {
+              reason: 'Enforce KES 0.00 balance until verified deposit is completed',
+              actor: 'system:unfunded_guard',
+              durableAccount: acct,
+              broadcast: false,
+            });
+            return res.wallet;
+          }
+
           const seeded = normalizeServerWalletRecord({
             uid,
             balance: totalMajor,
@@ -8056,57 +8298,23 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
         }
       }
     } catch {
-      // Fall through to legacy users doc read only when durable wallet is not initialized
+      // Fall through to strict zero-init when durable wallet is not initialized
     }
-    // 2) Legacy fallback: users/{uid} (never overwrites an accountVersion > 0 durable wallet)
-    try {
-      const fsUser = await readAdminDoc<Record<string, unknown>>('users', uid);
-      if (fsUser) {
-        const fsTotal = Math.max(0, Number(fsUser.balance) || 0);
-        const fsFake = Math.max(0, Math.min(fsTotal, Number(fsUser.fakeBalance) || 0));
-        const fsReal =
-          fsUser.realBalance !== undefined && Number.isFinite(Number(fsUser.realBalance))
-            ? Math.max(0, Math.min(fsTotal, Number(fsUser.realBalance)))
-            : Math.max(0, Number((fsTotal - fsFake).toFixed(2)));
-        const seeded = normalizeServerWalletRecord({
-          uid,
-          balance: Number((fsReal + fsFake).toFixed(2)),
-          fakeBalance: Number(fsFake.toFixed(2)),
-          totalDepositedReal: existing?.totalDepositedReal ?? 0,
-          totalWithdrawnReal: existing?.totalWithdrawnReal ?? 0,
-          updatedAtMs: Date.now(),
-        });
-        playersWalletStore.set(uid, seeded);
-        persistPlayersWalletSync();
-        if (seeded.realBalance > 0) {
-          void walletLedger.seedOpeningBalance({
-            uid,
-            balance: seeded.realBalance,
-            actor: 'system:firestore_hydration',
-            reference: `opening_${uid}`,
-          });
-        }
-        return seeded;
-      }
-    } catch {
-      // Non-fatal fallback
-    }
+    // 2) Uninitialized / legacy users/{uid}: NEVER inherit stale pre-deposit balances.
+    // All accounts strictly start at KES 0.00 until a verified deposit completes.
     return getOrInitServerWallet(uid);
   }
 
   function getOrInitServerWallet(uid: string): PlayerWalletRecord {
     const existing = playersWalletStore.get(uid);
     if (existing) return existing;
-    const mon = playersMonitorStore.get(uid);
-    const hasSeedBalance =
-      (mon?.balance || 0) > 0 || (mon?.totalDeposited || 0) > 0 || (mon?.totalWithdrawn || 0) > 0;
     const created = normalizeServerWalletRecord({
       uid,
-      balance: mon?.balance ?? 0,
-      fakeBalance: mon?.fakeBalance ?? 0,
-      totalDepositedReal: mon?.totalDeposited ?? 0,
-      totalWithdrawnReal: mon?.totalWithdrawn ?? 0,
-      updatedAtMs: hasSeedBalance ? Date.now() : 0,
+      balance: 0,
+      fakeBalance: 0,
+      totalDepositedReal: 0,
+      totalWithdrawnReal: 0,
+      updatedAtMs: 0,
     });
     playersWalletStore.set(uid, created);
     return created;
@@ -8765,11 +8973,8 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       placedAt: String(b.placedAt || '').slice(0, 40),
     }));
 
-    // Always hydrate from authoritative primary Firestore before deciding whether reqBalance can seed a brand-new account
-    await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid);
-    const existingWallet = playersWalletStore.get(authUser.uid);
-    const reqBalance = Math.max(0, Number(req.body?.balance) || 0);
-    const reqFake = Math.max(0, Math.min(reqBalance, Number(req.body?.fakeBalance) || 0));
+    // Always hydrate from authoritative primary Firestore before storing player monitor snapshot
+    const existingWallet = await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid);
     let hasUnappliedServerDeposit = false;
     for (const dep of paymentLedger.values()) {
       if (dep?.uid === authUser.uid && dep.type === 'deposit' && dep.status === 'completed' && !dep.appliedToFirestore) {
@@ -8778,17 +8983,16 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       }
     }
     const serverWalletIsAuthoritative = Boolean(
-      existingWallet && (hasUnappliedServerDeposit || hasRecordedWalletActivity(existingWallet))
+      existingWallet &&
+        (hasUnappliedServerDeposit ||
+          hasRecordedWalletActivity(existingWallet))
     );
-    // CRITICAL: Never use Math.max() to resurrect spent balances!
-    // If server wallet has authoritative activity (including KSh 0.00 after spending all funds), use its exact balance.
-    // Otherwise accept the synced balance (including KSh 0.00).
-    const effectiveBalance = serverWalletIsAuthoritative && existingWallet
-      ? existingWallet.balance
-      : reqBalance;
-    const effectiveFake = serverWalletIsAuthoritative && existingWallet
-      ? existingWallet.fakeBalance
-      : reqFake;
+    // CRITICAL: NEVER accept browser-supplied balance or totalDeposited on sync!
+    // Unfunded accounts are strictly KES 0.00 until a verified deposit completes.
+    const effectiveBalance =
+      serverWalletIsAuthoritative && existingWallet ? existingWallet.balance : 0;
+    const effectiveFake =
+      serverWalletIsAuthoritative && existingWallet ? existingWallet.fakeBalance : 0;
     const effectiveReal = Math.max(0, Number((effectiveBalance - effectiveFake).toFixed(2)));
 
     const prevMon = playersMonitorStore.get(authUser.uid);
@@ -8805,8 +9009,8 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       openBetsCount: Math.max(0, Math.round(Number(req.body?.openBetsCount) || 0)),
       totalBetsCount: Math.max(0, Math.round(Number(req.body?.totalBetsCount) || 0)),
       totalStaked: Math.max(0, Number(req.body?.totalStaked) || 0),
-      totalDeposited: Math.max(prevMon?.totalDeposited || 0, Number(req.body?.totalDeposited) || 0, existingWallet?.totalDepositedReal || 0),
-      totalWithdrawn: Math.max(prevMon?.totalWithdrawn || 0, Number(req.body?.totalWithdrawn) || 0, existingWallet?.totalWithdrawnReal || 0),
+      totalDeposited: existingWallet?.totalDepositedReal || 0,
+      totalWithdrawn: existingWallet?.totalWithdrawnReal || 0,
       recentBets,
       updatedAtIso: new Date().toISOString(),
     };
@@ -8994,19 +9198,21 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
             const d = docSnap.data() as Record<string, unknown>;
             const uid = String(d.uid || docSnap.id);
             seenSummaryIds.add(uid);
-            const bal = Number(d.balance) || 0;
-            const fake = Math.max(0, Math.min(bal, Number(d.fakeBalance) || 0));
+            const depTotal = Number(d.totalDeposited) || 0;
+            const backed = depTotal > 0 || (ledgerDeposits.get(uid) || 0) > 0;
+            const bal = backed ? Number(d.balance) || 0 : 0;
+            const fake = backed ? Math.max(0, Math.min(bal, Number(d.fakeBalance) || 0)) : 0;
             mergePlayer({
               uid,
               displayName: String(d.displayName || 'SwariBet Player'),
               phoneNumber: String(d.phoneNumber || ''),
               balance: bal,
               fakeBalance: fake,
-              realBalance: Math.max(0, Number((d.realBalance ?? bal - fake)) || 0),
+              realBalance: backed ? Math.max(0, Number((d.realBalance ?? bal - fake)) || 0) : 0,
               openBetsCount: Number(d.openBetsCount) || 0,
               totalBetsCount: Number(d.totalBetsCount) || 0,
               totalStaked: Number(d.totalStaked) || 0,
-              totalDeposited: Number(d.totalDeposited) || 0,
+              totalDeposited: depTotal,
               totalWithdrawn: Number(d.totalWithdrawn) || 0,
               recentBets: Array.isArray(d.recentBets)
                 ? (d.recentBets as PlayerMonitorEntry['recentBets'])
@@ -9020,8 +9226,9 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
             const d = docSnap.data() as Record<string, unknown>;
             const uid = String(d.uid || docSnap.id);
             seenUserIds.add(uid);
-            const bal = Number(d.balance) || 0;
-            const fake = Math.max(0, Math.min(bal, Number(d.fakeBalance) || 0));
+            const backed = (ledgerDeposits.get(uid) || 0) > 0 || (playersWalletStore.get(uid)?.totalDepositedReal || 0) > 0 || hasPositiveAdminAdjustment(playersWalletStore.get(uid));
+            const bal = backed ? Number(d.balance) || 0 : 0;
+            const fake = backed ? Math.max(0, Math.min(bal, Number(d.fakeBalance) || 0)) : 0;
             mergePlayer({
               uid,
               displayName: String(d.displayName || 'SwariBet Player'),
@@ -9029,7 +9236,7 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
               phoneNumber: String(d.phoneNumber || ''),
               balance: bal,
               fakeBalance: fake,
-              realBalance: Math.max(0, Number((d.realBalance ?? bal - fake)) || 0),
+              realBalance: backed ? Math.max(0, Number((d.realBalance ?? bal - fake)) || 0) : 0,
               updatedAtIso: toIsoSafe(d.updatedAt || d.createdAt) || new Date(0).toISOString(),
             });
           }
@@ -9182,9 +9389,9 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       await pendingDurableChain.catch(() => {});
     }
     let wallet = await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid);
-    let authoritative = hasRecordedWalletActivity(wallet);
+    let authoritative = true;
 
-    // If primary Firestore durable wallet has history (including KSh 0.00 or KSh 40.00), always return exact DB state & ledger steps
+    // If primary Firestore durable wallet has history (including KSh 0.00 or KSh 40.00), verify deposit backing & return exact DB state
     try {
       const primaryReady = await durableWallet.isAvailable();
       if (primaryReady) {
@@ -9194,14 +9401,35 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
           const dbTotal = Number((centsToMajor(acct.availableBalance) + centsToMajor(acct.fakeBalance)).toFixed(2));
           const dbFake = centsToMajor(acct.fakeBalance);
           const dbUpdatedMs = Date.parse(acct.updatedAt || '') || 0;
-          authoritative = true;
-          if (dbUpdatedMs >= (wallet.updatedAtMs || 0) || dbTotal !== wallet.balance || !hasRecordedWalletActivity(wallet)) {
+          const ledRes = await durableWallet.listLedger(authUser.uid, 40).catch(() => null);
+          const rawEntries = ledRes?.ok && Array.isArray(ledRes.entries) ? ledRes.entries : [];
+          const hasExplicitDbCredit = rawEntries.some(
+            (e) =>
+              e.status === 'completed' &&
+              (e.type === 'deposit' ||
+                (e.type === 'admin_adjustment' &&
+                  e.direction === 'credit' &&
+                  e.actor !== 'system:firestore_hydration' &&
+                  e.actor !== 'system:migration'))
+          );
+          const backed =
+            acct.totalDeposits > 0 ||
+            hasVerifiedCompletedDeposit(authUser.uid) ||
+            hasExplicitDbCredit ||
+            hasPositiveAdminAdjustment(wallet);
+
+          if (!backed && (dbTotal > 0 || dbFake > 0 || acct.welcomeBonusClaimed)) {
+            const z = await resetAccountToZero(authUser.uid, {
+              reason: 'Enforce KES 0.00 balance until verified deposit is completed',
+              actor: 'system:unfunded_reconcile',
+              durableAccount: acct,
+              broadcast: false,
+            });
+            wallet = z.wallet;
+          } else if (dbUpdatedMs >= (wallet.updatedAtMs || 0) || dbTotal !== wallet.balance || !hasRecordedWalletActivity(wallet)) {
             let dbLedger = wallet.ledger;
-            if (dbLedger.length === 0 || dbTotal !== wallet.balance) {
-              const ledRes = await durableWallet.listLedger(authUser.uid, 40).catch(() => null);
-              if (ledRes?.ok && Array.isArray(ledRes.entries) && ledRes.entries.length > 0) {
-                dbLedger = mapDurableLedgerToUiItems(ledRes.entries);
-              }
+            if (rawEntries.length > 0 && (dbLedger.length === 0 || dbTotal !== wallet.balance)) {
+              dbLedger = mapDurableLedgerToUiItems(rawEntries);
             }
             wallet = normalizeServerWalletRecord({
               ...wallet,
@@ -9232,6 +9460,18 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       }
     } catch {
       // Non-fatal fallback to in-memory hydrated record
+    }
+
+    if (
+      (wallet.balance > 0 || wallet.realBalance > 0 || wallet.fakeBalance > 0) &&
+      !isWalletBackedByDepositOrAdmin(authUser.uid, wallet)
+    ) {
+      const z = await resetAccountToZero(authUser.uid, {
+        reason: 'Enforce KES 0.00 balance until verified deposit is completed',
+        actor: 'system:unfunded_reconcile',
+        broadcast: false,
+      });
+      wallet = z.wallet;
     }
 
     const uniqueLedger = new Map<string, PaymentLedgerEntry>();
@@ -10666,6 +10906,146 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       duplicate: Boolean(result.duplicate),
       account: result.account,
       ledgerEntry: result.ledgerEntry,
+    });
+  });
+
+  // Admin: Reset unfunded (no deposit) OR all player accounts to strict KES 0.00
+  app.post('/api/admin/wallets/reset-zero', requireFirebaseAuth, requireAdminAuth, adminWalletRateLimit, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const mode: 'unfunded' | 'all' = req.body?.mode === 'all' ? 'all' : 'unfunded';
+    const reason = String(
+      req.body?.reason ||
+        (mode === 'all'
+          ? 'Admin reset all player balances to KES 0.00 until new deposit'
+          : 'Admin reset unfunded accounts to KES 0.00 until verified deposit')
+    )
+      .trim()
+      .slice(0, 180);
+
+    const targetUids = new Set<string>();
+    const adminUids = new Set<string>();
+    for (const [uid] of playersWalletStore.entries()) targetUids.add(uid);
+    for (const [uid, m] of playersMonitorStore.entries()) {
+      if (isServerAdminEmail(m.email)) adminUids.add(uid);
+      else targetUids.add(uid);
+    }
+
+    const durableAccountsMap = new Map<
+      string,
+      { availableBalance: number; fakeBalance: number; totalDeposits: number }
+    >();
+
+    try {
+      const dbEntries = getAdminDbEntries();
+      for (const entry of dbEntries) {
+        const [waSnap, usersSnap, sumSnap] = await Promise.allSettled([
+          entry.db.collection('walletAccounts').limit(500).get(),
+          entry.db.collection('users').limit(500).get(),
+          entry.db.collection('playerSummaries').limit(500).get(),
+        ]);
+        if (waSnap.status === 'fulfilled') {
+          for (const d of waSnap.value.docs) {
+            const raw = d.data() as Record<string, unknown>;
+            const uid = String(raw.uid || d.id).trim();
+            if (!uid) continue;
+            targetUids.add(uid);
+            durableAccountsMap.set(uid, {
+              availableBalance: Math.max(0, Math.trunc(Number(raw.availableBalance) || 0)),
+              fakeBalance: Math.max(0, Math.trunc(Number(raw.fakeBalance) || 0)),
+              totalDeposits: Math.max(0, Math.trunc(Number(raw.totalDeposits) || 0)),
+            });
+          }
+        }
+        if (usersSnap.status === 'fulfilled') {
+          for (const d of usersSnap.value.docs) {
+            const raw = d.data() as Record<string, unknown>;
+            const uid = String(raw.uid || d.id).trim();
+            if (!uid) continue;
+            if (isServerAdminEmail(typeof raw.email === 'string' ? raw.email : undefined)) {
+              adminUids.add(uid);
+            } else {
+              targetUids.add(uid);
+            }
+          }
+        }
+        if (sumSnap.status === 'fulfilled') {
+          for (const d of sumSnap.value.docs) {
+            const uid = String((d.data() as Record<string, unknown>)?.uid || d.id).trim();
+            if (uid) targetUids.add(uid);
+          }
+        }
+      }
+    } catch {
+      // Non-fatal fallback to local stores
+    }
+
+    try {
+      const adminApp = await getPrimaryAdminApp();
+      if (adminApp) {
+        const { getAuth } = await import('firebase-admin/auth');
+        const listRes = await getAuth(adminApp).listUsers(1000);
+        for (const u of listRes.users) {
+          if (isServerAdminEmail(u.email)) {
+            adminUids.add(u.uid);
+          } else {
+            targetUids.add(u.uid);
+          }
+        }
+      }
+    } catch {
+      // Optional Auth enumeration
+    }
+
+    let resetCount = 0;
+    let scannedCount = 0;
+    for (const uid of targetUids) {
+      if (!uid || adminUids.has(uid)) continue;
+      scannedCount += 1;
+      const existingWallet = playersWalletStore.get(uid);
+      const durableAcct = durableAccountsMap.get(uid) || null;
+      const hasDeposit =
+        (existingWallet?.totalDepositedReal || 0) > 0 ||
+        (durableAcct?.totalDeposits || 0) > 0 ||
+        hasVerifiedCompletedDeposit(uid);
+      if (mode === 'unfunded' && hasDeposit) {
+        continue;
+      }
+      const resZero = await resetAccountToZero(uid, {
+        reason,
+        actor: authUser.email || authUser.uid,
+        forceAll: mode === 'all',
+        durableAccount: durableAcct,
+        broadcast: true,
+      });
+      if (resZero.reset || mode === 'all') {
+        resetCount += 1;
+      } else {
+        // Also ensure Firestore users & playerSummaries documents hold 0.00
+        mirrorWalletToFirestoreBestEffort(uid, resZero.wallet);
+      }
+    }
+
+    recordFinancialAudit({
+      event: 'config_updated',
+      reference: `zero_${mode}_${Date.now()}`,
+      uid: authUser.uid,
+      actorEmail: authUser.email || authUser.uid,
+      amount: 0,
+      currency: 'KES',
+      status: 'completed',
+      note: `Bulk balance reset (${mode}): ${resetCount} of ${scannedCount} accounts set to KES 0.00`,
+    });
+
+    res.json({
+      ok: true,
+      mode,
+      scannedCount,
+      resetCount,
+      message:
+        mode === 'all'
+          ? `Reset ${resetCount} player account(s) to KES 0.00 across server, database, and live tabs.`
+          : `Zeroed ${resetCount} unfunded account(s) to KES 0.00 (verified deposited accounts preserved).`,
     });
   });
 
@@ -13062,7 +13442,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     }
   });
 
-  // Multi-Database Free Cloud Backup & Failover (Turso, Neon Postgres)
+  // Multi-Database Cloud Backup & Failover (MongoDB / Firestore Mongo API, Turso, Neon Postgres)
   app.get('/api/admin/free-db/status', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, status: getFreeDbPublicStatus() });
@@ -13077,6 +13457,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       tursoUrl: strOrUndef('tursoUrl'),
       tursoAuthToken: strOrUndef('tursoAuthToken'),
       neonDatabaseUrl: strOrUndef('neonDatabaseUrl'),
+      mongoUri: strOrUndef('mongoUri'),
     });
     if (!saved.ok) {
       res.status(400).json({ ok: false, error: saved.error });
@@ -13088,8 +13469,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
   app.post('/api/admin/free-db/test', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const rawProvider = String(req.body?.provider || '').trim().toLowerCase();
-    if (rawProvider !== 'turso' && rawProvider !== 'neon') {
-      res.status(400).json({ ok: false, error: 'Unsupported free database provider.' });
+    if (rawProvider !== 'turso' && rawProvider !== 'neon' && rawProvider !== 'mongodb') {
+      res.status(400).json({ ok: false, error: 'Unsupported database provider.' });
       return;
     }
     const result = await testFreeDbProvider(rawProvider as FreeExternalDbProvider);
@@ -13099,8 +13480,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
   app.delete('/api/admin/free-db/:provider', requireFirebaseAuth, requireAdminAuth, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const rawProvider = String(req.params.provider || '').trim().toLowerCase();
-    if (rawProvider !== 'turso' && rawProvider !== 'neon') {
-      res.status(400).json({ ok: false, error: 'Unsupported free database provider.' });
+    if (rawProvider !== 'turso' && rawProvider !== 'neon' && rawProvider !== 'mongodb') {
+      res.status(400).json({ ok: false, error: 'Unsupported database provider.' });
       return;
     }
     const status = clearFreeDbProvider(rawProvider as FreeExternalDbProvider);
@@ -13113,7 +13494,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     if (currentStatus.activeCount === 0) {
       res.status(400).json({
         ok: false,
-        error: 'Configure at least one free backup database (Turso or Neon) first.',
+        error: 'Configure at least one backup database (MongoDB, Turso, or Neon) first.',
       });
       return;
     }
@@ -13121,6 +13502,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       let syncedCount = 0;
       const siteSync = await mirrorRecordToFreeDbs('siteConfig', 'public', siteConfig);
       if (siteSync.synced.length > 0) syncedCount += 1;
+      const intSync = await mirrorRecordToFreeDbs('adminIntegrations', 'config', adminIntegrationsStore);
+      if (intSync.synced.length > 0) syncedCount += 1;
 
       const walletList = Array.from(playersWalletStore.values()).slice(0, 150);
       for (const w of walletList) {
@@ -13456,6 +13839,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     } catch {
       // Non-fatal runtime cache write error
     }
+    void mirrorRecordToFreeDbs('adminIntegrations', 'config', adminIntegrationsStore).catch(() => {});
     clearSasaPayTokenCache();
 
     // Clear sportsbook and jackpot caches so updated Sports API config applies immediately

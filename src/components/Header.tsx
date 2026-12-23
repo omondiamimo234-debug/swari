@@ -76,11 +76,12 @@ export const Header: React.FC<HeaderProps> = ({
     setLogoLoadFailed(false);
   }, [displayLogo]);
   const safeBalance = Number.isFinite(Number(balance)) ? Number(balance) : 0;
-  const formattedWhole = Math.floor(safeBalance).toLocaleString('en-KE');
   const formattedExact = safeBalance.toLocaleString('en-KE', {
-    minimumFractionDigits: safeBalance > 0 ? 2 : 0,
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+  const formattedWhole =
+    safeBalance === 0 ? '0.00' : Math.floor(safeBalance).toLocaleString('en-KE');
 
   return (
     <header className="sticky top-0 z-40 w-full max-w-full overflow-x-clip border-b border-slate-200 dark:border-[#30445F] bg-white/95 dark:bg-[#071426]/95 backdrop-blur-md">

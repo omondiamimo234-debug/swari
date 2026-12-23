@@ -1,18 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { MongoClient } from 'mongodb';
 
-export type FreeExternalDbProvider = 'turso' | 'neon';
+export type FreeExternalDbProvider = 'turso' | 'neon' | 'mongodb';
 
 export interface FreeExternalDbConfig {
   tursoUrl?: string;
   tursoAuthToken?: string;
   neonDatabaseUrl?: string;
+  mongoUri?: string;
   updatedAtIso?: string;
 }
 
 export interface FreeExternalDbStatus {
   turso: { configured: boolean; host: string; tokenSet: boolean };
   neon: { configured: boolean; host: string };
+  mongodb: { configured: boolean; host: string; dbName: string; uriSet: boolean };
   activeCount: number;
   updatedAtIso: string;
 }
@@ -24,6 +27,8 @@ const REQUEST_TIMEOUT_MS = 10_000;
 let cachedConfig: FreeExternalDbConfig | null = null;
 let tursoSchemaReadyFor = '';
 let neonSchemaReadyFor = '';
+let cachedMongoClient: MongoClient | null = null;
+let cachedMongoUriKey = '';
 
 function ensurePrivateDir(): void {
   if (!fs.existsSync(PRIVATE_DIR)) {
@@ -42,6 +47,7 @@ function readStoredConfig(): FreeExternalDbConfig {
           tursoUrl: typeof parsed.tursoUrl === 'string' ? parsed.tursoUrl : undefined,
           tursoAuthToken: typeof parsed.tursoAuthToken === 'string' ? parsed.tursoAuthToken : undefined,
           neonDatabaseUrl: typeof parsed.neonDatabaseUrl === 'string' ? parsed.neonDatabaseUrl : undefined,
+          mongoUri: typeof parsed.mongoUri === 'string' ? parsed.mongoUri : undefined,
           updatedAtIso: typeof parsed.updatedAtIso === 'string' ? parsed.updatedAtIso : undefined,
         };
         return cachedConfig;
@@ -110,14 +116,77 @@ function parseNeonEndpoint(rawConn: string): { httpSqlUrl: string; connString: s
   }
 }
 
+function parseMongoEndpoint(rawUri: string): {
+  uri: string;
+  host: string;
+  dbName: string;
+} | null {
+  const clean = rawUri.trim();
+  if (!clean) return null;
+  if (/<username>|<password>/i.test(clean)) return null;
+  if (!clean.startsWith('mongodb://') && !clean.startsWith('mongodb+srv://')) return null;
+  try {
+    const u = new URL(clean);
+    if (!u.hostname || isDisallowedHost(u.hostname)) return null;
+    // Allow hostname list in multi-host URIs; ensure primary host isn't disallowed
+    const rawPath = (u.pathname || '').replace(/^\/+/, '').trim();
+    const dbName =
+      rawPath ||
+      (u.hostname.endsWith('.firestore.goog')
+        ? 'ai-studio-8ca8d73f-d019-4a23-bafc-1364be878146'
+        : 'swaribet');
+    return {
+      uri: clean,
+      host: u.hostname,
+      dbName,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function resetCachedMongoClient(): Promise<void> {
+  const old = cachedMongoClient;
+  cachedMongoClient = null;
+  cachedMongoUriKey = '';
+  if (old) {
+    await old.close().catch(() => {});
+  }
+}
+
+async function getMongoClientAndDb(uri: string, dbName: string) {
+  if (cachedMongoClient && cachedMongoUriKey === uri) {
+    return cachedMongoClient.db(dbName);
+  }
+  await resetCachedMongoClient();
+  const client = new MongoClient(uri, {
+    serverSelectionTimeoutMS: 8_000,
+    connectTimeoutMS: 8_000,
+    socketTimeoutMS: REQUEST_TIMEOUT_MS,
+    maxPoolSize: 5,
+  });
+  await client.connect();
+  cachedMongoClient = client;
+  cachedMongoUriKey = uri;
+  return client.db(dbName);
+}
+
 function resolveEffective() {
   const s = readStoredConfig();
   const tursoUrlRaw = (s.tursoUrl || process.env.TURSO_DATABASE_URL || '').trim();
   const tursoToken = (s.tursoAuthToken || process.env.TURSO_AUTH_TOKEN || '').trim();
   const neonRaw = (s.neonDatabaseUrl || process.env.NEON_DATABASE_URL || '').trim();
+  const mongoRaw = (
+    s.mongoUri ||
+    process.env.MONGODB_URI ||
+    process.env.MONGO_URI ||
+    process.env.FIRESTORE_MONGODB_URI ||
+    ''
+  ).trim();
 
   const tursoBase = normalizeTursoHttpBase(tursoUrlRaw);
   const neon = parseNeonEndpoint(neonRaw);
+  const mongo = parseMongoEndpoint(mongoRaw);
 
   return {
     turso: {
@@ -130,6 +199,12 @@ function resolveEffective() {
       connString: neon?.connString || '',
       host: neon?.host || '',
       configured: Boolean(neon?.httpSqlUrl && neon?.connString),
+    },
+    mongodb: {
+      uri: mongo?.uri || '',
+      host: mongo?.host || '',
+      dbName: mongo?.dbName || '',
+      configured: Boolean(mongo?.uri && mongo?.dbName),
     },
     updatedAtIso: s.updatedAtIso || '',
   };
@@ -146,7 +221,7 @@ function safeHostOf(urlStr: string): string {
 
 export function getFreeDbPublicStatus(): FreeExternalDbStatus {
   const eff = resolveEffective();
-  const activeCount = [eff.turso.configured, eff.neon.configured].filter(Boolean).length;
+  const activeCount = [eff.turso.configured, eff.neon.configured, eff.mongodb.configured].filter(Boolean).length;
 
   return {
     turso: {
@@ -158,6 +233,12 @@ export function getFreeDbPublicStatus(): FreeExternalDbStatus {
       configured: eff.neon.configured,
       host: eff.neon.host,
     },
+    mongodb: {
+      configured: eff.mongodb.configured,
+      host: eff.mongodb.host,
+      dbName: eff.mongodb.dbName,
+      uriSet: Boolean(eff.mongodb.uri),
+    },
     activeCount,
     updatedAtIso: eff.updatedAtIso,
   };
@@ -167,6 +248,7 @@ export function saveFreeDbConfig(input: {
   tursoUrl?: string;
   tursoAuthToken?: string;
   neonDatabaseUrl?: string;
+  mongoUri?: string;
 }): { ok: boolean; status?: FreeExternalDbStatus; error?: string } {
   const current = readStoredConfig();
   const next: FreeExternalDbConfig = { ...current };
@@ -195,6 +277,23 @@ export function saveFreeDbConfig(input: {
         return { ok: false, error: 'Neon URL must be a valid postgres:// / postgresql:// connection string.' };
       }
       next.neonDatabaseUrl = n;
+    }
+  }
+
+  if (typeof input.mongoUri === 'string') {
+    const m = input.mongoUri.trim();
+    if (!m) {
+      delete next.mongoUri;
+      void resetCachedMongoClient();
+    } else {
+      if (/<username>|<password>/i.test(m)) {
+        return { ok: false, error: 'Replace <username> and <password> with your real MongoDB database credentials.' };
+      }
+      if (!parseMongoEndpoint(m)) {
+        return { ok: false, error: 'MongoDB URI must start with mongodb:// or mongodb+srv:// and use a valid public host.' };
+      }
+      next.mongoUri = m;
+      void resetCachedMongoClient();
     }
   }
 
@@ -228,6 +327,9 @@ export function clearFreeDbProvider(provider: FreeExternalDbProvider): FreeExter
   } else if (provider === 'neon') {
     delete current.neonDatabaseUrl;
     neonSchemaReadyFor = '';
+  } else if (provider === 'mongodb') {
+    delete current.mongoUri;
+    void resetCachedMongoClient();
   }
   current.updatedAtIso = new Date().toISOString();
   try {
@@ -372,17 +474,38 @@ export async function testFreeDbProvider(
       : { ok: false, error: probe.error || 'Turso probe failed.' };
   }
 
-  if (!eff.neon.configured) {
-    return { ok: false, error: 'Enter Neon Postgres connection string first.' };
+  if (provider === 'neon') {
+    if (!eff.neon.configured) {
+      return { ok: false, error: 'Enter Neon Postgres connection string first.' };
+    }
+    const okSchema = await ensureNeonSchema(eff.neon.httpSqlUrl, eff.neon.connString);
+    if (!okSchema) {
+      return { ok: false, error: 'Neon Serverless HTTP connection or schema setup failed.' };
+    }
+    const probe = await execNeonSql(eff.neon.httpSqlUrl, eff.neon.connString, 'SELECT 1 AS ok');
+    return probe.ok
+      ? { ok: true, message: `Neon Postgres (1–20 GB Free) connected cleanly via HTTPS (${eff.neon.host}).` }
+      : { ok: false, error: probe.error || 'Neon probe failed.' };
   }
-  const okSchema = await ensureNeonSchema(eff.neon.httpSqlUrl, eff.neon.connString);
-  if (!okSchema) {
-    return { ok: false, error: 'Neon Serverless HTTP connection or schema setup failed.' };
+
+  if (!eff.mongodb.configured) {
+    return { ok: false, error: 'Enter your MongoDB / Firestore Mongo API connection URI first.' };
   }
-  const probe = await execNeonSql(eff.neon.httpSqlUrl, eff.neon.connString, 'SELECT 1 AS ok');
-  return probe.ok
-    ? { ok: true, message: `Neon Postgres (1–20 GB Free) connected cleanly via HTTPS (${eff.neon.host}).` }
-    : { ok: false, error: probe.error || 'Neon probe failed.' };
+  try {
+    const db = await getMongoClientAndDb(eff.mongodb.uri, eff.mongodb.dbName);
+    await db.command({ ping: 1 });
+    await db.collection('swaribet_records').findOne({ doc_key: '__health_probe__' });
+    return {
+      ok: true,
+      message: `MongoDB connected cleanly (${eff.mongodb.host} / ${eff.mongodb.dbName}).`,
+    };
+  } catch (err) {
+    await resetCachedMongoClient();
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'MongoDB connection probe failed.',
+    };
+  }
 }
 
 export async function mirrorRecordToFreeDbs(
@@ -393,7 +516,7 @@ export async function mirrorRecordToFreeDbs(
   const eff = resolveEffective();
   const synced: FreeExternalDbProvider[] = [];
   const failed: FreeExternalDbProvider[] = [];
-  if (!eff.turso.configured && !eff.neon.configured) {
+  if (!eff.turso.configured && !eff.neon.configured && !eff.mongodb.configured) {
     return { synced, failed };
   }
 
@@ -455,6 +578,33 @@ export async function mirrorRecordToFreeDbs(
     );
   }
 
+  if (eff.mongodb.configured) {
+    tasks.push(
+      (async () => {
+        try {
+          const db = await getMongoClientAndDb(eff.mongodb.uri, eff.mongodb.dbName);
+          await db.collection('swaribet_records').updateOne(
+            { doc_key: docKey },
+            {
+              $set: {
+                doc_key: docKey,
+                collection: cleanCol,
+                doc_id: cleanId,
+                payload: payload ?? {},
+                updated_at: updatedAt,
+              },
+            },
+            { upsert: true }
+          );
+          synced.push('mongodb');
+        } catch {
+          await resetCachedMongoClient();
+          failed.push('mongodb');
+        }
+      })()
+    );
+  }
+
   await Promise.allSettled(tasks);
   return { synced, failed };
 }
@@ -501,6 +651,17 @@ export async function readRecordFromFreeDbs<T = Record<string, unknown>>(
       } else if (typeof raw === 'object') {
         return raw as T;
       }
+    }
+  }
+
+  if (eff.mongodb.configured) {
+    try {
+      const db = await getMongoClientAndDb(eff.mongodb.uri, eff.mongodb.dbName);
+      const doc = await db.collection('swaribet_records').findOne<{ payload?: T }>({ doc_key: docKey });
+      if (doc?.payload) return doc.payload;
+    } catch {
+      await resetCachedMongoClient();
+      // Ignore
     }
   }
 

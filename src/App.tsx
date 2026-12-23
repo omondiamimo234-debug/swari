@@ -308,7 +308,7 @@ const MATCHES_CACHE_KEY = 'swaribet_cache_matches_v1';
 const SITE_CONFIG_CACHE_KEY = 'swaribet_cache_site_config_v1';
 const JACKPOTS_CACHE_KEY = 'swaribet_cache_jackpots_v1';
 const PAYMENT_STATUS_CACHE_KEY = 'swaribet_cache_pay_status_v1';
-const ADMIN_EMAILS = ['omondiamimo234@gmail.com', 'amivoncompanyltd@gmail.com', 'amishnetke@gmail.com'];
+const ADMIN_EMAILS = ['amivoncompanyltd@gmail.com'];
 
 const DEFAULT_BRAND_LOGO_URL = '/swaribet-logo.png';
 
@@ -824,6 +824,7 @@ export default function App() {
   // Auth & Firestore synced user state
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [authSignInProvider, setAuthSignInProvider] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfileDoc | null>(null);
   const [placedBets, setPlacedBets] = useState<PlacedBet[]>([]);
   const placedBetsRef = useRef<PlacedBet[]>([]);
@@ -1174,8 +1175,8 @@ export default function App() {
   const isLoggedIn = Boolean(firebaseUser);
   const isAdmin = Boolean(
     isAdminEmail(firebaseUser?.email) &&
-      (firebaseUser?.emailVerified ||
-        firebaseUser?.providerData.some((p) => p.providerId === 'google.com'))
+      firebaseUser?.emailVerified &&
+      authSignInProvider === 'google.com'
   );
   const balance = optimisticBalance !== null ? optimisticBalance : (profile?.balance ?? 0);
   const rawFakeBalance =
@@ -1209,12 +1210,11 @@ export default function App() {
       ),
     [transactions]
   );
-  const welcomeBonusAvailable =
+  const welcomeBonusAvailable = Boolean(
     !welcomeBonusStatus.claimed &&
-    !hasPriorDepositOrBonus &&
-    (welcomeBonusStatus.eligible ||
-      profile?.welcomeBonusAvailable === true ||
-      (profile?.balance ?? 0) === 0);
+      !hasPriorDepositOrBonus &&
+      welcomeBonusStatus.eligible
+  );
   const dailyLimit = profile?.dailyLimit ?? 10000;
 
   const openWalletModal = useCallback((initial: 'deposit' | 'withdraw' | 'history' = 'deposit') => {
@@ -1929,7 +1929,9 @@ export default function App() {
           const curLocal = readPersistedUserWallet(uid);
           const srvLedger = Array.isArray(json.wallet.ledger) ? json.wallet.ledger : [];
           const hasAuthoritativeLedger = srvLedger.length > 0;
-          const isServerAuthoritative = Boolean(json.authoritative || hasAuthoritativeLedger);
+          const isServerAuthoritative = Boolean(
+            json.authoritative || hasAuthoritativeLedger || srvBal === 0
+          );
 
           if (srvFake !== profileFakeBalanceRef.current) {
             profileFakeBalanceRef.current = srvFake;
@@ -2008,6 +2010,22 @@ export default function App() {
       const prevUid = activeUidRef.current;
       activeUidRef.current = nextUid;
       setFirebaseUser(user);
+      if (!user) {
+        setAuthSignInProvider(null);
+      } else {
+        void user
+          .getIdTokenResult()
+          .then((res) => {
+            if (activeUidRef.current === user.uid) {
+              setAuthSignInProvider(res.signInProvider || null);
+            }
+          })
+          .catch(() => {
+            if (activeUidRef.current === user.uid) {
+              setAuthSignInProvider(null);
+            }
+          });
+      }
       setAuthReady(true);
 
       // Strictly isolate every account — reset ALL in-memory wallet/bet/tx state on logout OR user switch
@@ -2354,7 +2372,7 @@ export default function App() {
               welcomeBonusAvailable: false,
               dailyLimit: 10000,
               darkMode,
-              role: isAdminEmail(firebaseUser.email) ? 'admin' : 'player',
+              role: isAdmin ? 'admin' : 'player',
             }
           );
           return;
@@ -2710,7 +2728,7 @@ export default function App() {
               welcomeBonusAvailable: false,
               dailyLimit: 10000,
               darkMode,
-              role: isAdminEmail(user.email) ? 'admin' : 'player',
+              role: isAdmin ? 'admin' : 'player',
             }
           );
           return;
@@ -2941,10 +2959,14 @@ export default function App() {
         } catch {
           // Ignore storage errors
         }
+        const tokenRes = await res.user.getIdTokenResult().catch(() => null);
+        const provider = tokenRes?.signInProvider || (res.user.providerData.some((p) => p.providerId === 'google.com') ? 'google.com' : null);
+        setAuthSignInProvider(provider);
         await ensureUserProfile(res.user, savedPhone, savedRef);
         const isGoogleAdmin =
           isAdminEmail(res.user.email) &&
-          res.user.providerData.some((p) => p.providerId === 'google.com');
+          res.user.emailVerified &&
+          provider === 'google.com';
         navigateTo(isGoogleAdmin ? 'admin' : 'sports', null);
         if (!isGoogleAdmin && savedMode === 'register') {
           setWalletOpen(true);
@@ -3583,6 +3605,7 @@ export default function App() {
               fakeBalance?: number;
               updatedAtMs?: number;
               depositConfirmed?: boolean;
+              resetZero?: boolean;
               amount?: number;
               bonusAwarded?: number;
               currency?: string;
@@ -3594,11 +3617,20 @@ export default function App() {
               if (payload?.welcomeBonus) {
                 setWelcomeBonusStatus(payload.welcomeBonus);
               }
-              if (payload.depositConfirmed && typeof payload.balance === 'number' && Number.isFinite(payload.balance)) {
-                const nextBal = Number(Math.max(0, payload.balance).toFixed(2));
-                const nextFake = Number(
-                  Math.max(0, Math.min(nextBal, Number(payload.fakeBalance ?? profileFakeBalanceRef.current))).toFixed(2)
-                );
+              if (
+                (payload.depositConfirmed || payload.resetZero) &&
+                typeof payload.balance === 'number' &&
+                Number.isFinite(payload.balance)
+              ) {
+                const nextBal = payload.resetZero ? 0 : Number(Math.max(0, payload.balance).toFixed(2));
+                const nextFake = payload.resetZero
+                  ? 0
+                  : Number(
+                      Math.max(
+                        0,
+                        Math.min(nextBal, Number(payload.fakeBalance ?? profileFakeBalanceRef.current))
+                      ).toFixed(2)
+                    );
                 const nextMs = Number(payload.updatedAtMs) || Date.now();
                 serverAuthoritativeBalanceRef.current = {
                   uid: firebaseUser.uid,
@@ -3606,15 +3638,38 @@ export default function App() {
                   fakeBalance: nextFake,
                   updatedAtMs: nextMs,
                 };
+                if (payload.resetZero) {
+                  pendingOpsRef.current = [];
+                  serverUnappliedFloorRef.current = null;
+                }
                 profileBalanceRef.current = nextBal;
                 profileFakeBalanceRef.current = nextFake;
                 optimisticBalanceRef.current = nextBal;
                 optimisticFakeBalanceRef.current = nextFake;
                 setOptimisticBalance(nextBal);
                 setOptimisticFakeBalance(nextFake);
-                setProfile((prev) => (prev ? { ...prev, balance: nextBal, fakeBalance: nextFake } : prev));
+                setProfile((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        balance: nextBal,
+                        fakeBalance: nextFake,
+                        ...(payload.resetZero ? { welcomeBonusAvailable: false } : {}),
+                      }
+                    : prev
+                );
+                if (payload.resetZero) {
+                  writePersistedUserWallet(firebaseUser.uid, {
+                    balance: 0,
+                    fakeBalance: 0,
+                    updatedAtMs: nextMs,
+                    transactions: transactionsRef.current,
+                    ledger: walletLedgerRef.current,
+                    pendingOps: [],
+                  });
+                }
               }
-              // Force immediate reconcile (bypass 10s throttle) so confirmed deposits always show up instantly
+              // Force immediate reconcile (bypass 10s throttle) so confirmed deposits or zero-resets always show up instantly
               void reconcileWalletWithServer(firebaseUser, true);
               if (payload.depositConfirmed && payload.amount && payload.amount > 0) {
                 const canonicalRef = payload.reference || payload.receiptNumber || String(Date.now());
@@ -4735,10 +4790,14 @@ export default function App() {
   ): Promise<{ ok: boolean; error?: string }> => {
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      const tokenRes = await cred.user.getIdTokenResult().catch(() => null);
+      const provider = tokenRes?.signInProvider || 'google.com';
+      setAuthSignInProvider(provider);
       await ensureUserProfile(cred.user, enteredPhone, referralCode, enteredCountryCode);
       const isGoogleAdmin =
         isAdminEmail(cred.user.email) &&
-        cred.user.providerData.some((p) => p.providerId === 'google.com');
+        cred.user.emailVerified &&
+        provider === 'google.com';
       navigateTo(isGoogleAdmin ? 'admin' : 'sports', null);
       setFlashTriggerKey((k) => k + 1);
       if (!isGoogleAdmin && mode === 'register') {
@@ -4781,7 +4840,10 @@ export default function App() {
   ): Promise<{ ok: boolean; error?: string }> => {
     const trimmed = enteredIdentifier.trim();
     if (isAdminEmail(trimmed)) {
-      return { ok: false, error: 'Administrator access requires Continue with Google.' };
+      return {
+        ok: false,
+        error: 'Administrator access requires Google Sign-In with amivoncompanyltd@gmail.com.',
+      };
     }
     const activeCountry = enteredCountryCode || countryCode;
     const isEmail = trimmed.includes('@');
@@ -4843,6 +4905,12 @@ export default function App() {
     enteredCountryCode?: string
   ): Promise<{ ok: boolean; error?: string }> => {
     const trimmed = identifier.trim();
+    if (isAdminEmail(trimmed)) {
+      return {
+        ok: false,
+        error: 'Administrator login requires Continue with Google using amivoncompanyltd@gmail.com.',
+      };
+    }
     const activeCountry = enteredCountryCode || countryCode;
     const isEmail = trimmed.includes('@');
     const authEmail = isEmail ? trimmed : phoneToAuthEmail(trimmed, activeCountry);
@@ -4856,11 +4924,7 @@ export default function App() {
         undefined,
         activeCountry
       );
-      const isVerifiedAdmin =
-        isAdminEmail(cred.user.email) &&
-        (cred.user.emailVerified ||
-          cred.user.providerData.some((p) => p.providerId === 'google.com'));
-      navigateTo(isVerifiedAdmin ? 'admin' : 'sports', null);
+      navigateTo('sports', null);
       setFlashTriggerKey((k) => k + 1);
       return { ok: true };
     } catch (err: unknown) {
@@ -4872,6 +4936,12 @@ export default function App() {
     identifier: string
   ): Promise<{ ok: boolean; message?: string; error?: string }> => {
     const trimmed = identifier.trim();
+    if (isAdminEmail(trimmed)) {
+      return {
+        ok: false,
+        error: 'Administrator access uses Google Sign-In only (password reset is disabled).',
+      };
+    }
     if (!trimmed.includes('@')) {
       return {
         ok: false,
@@ -5436,7 +5506,7 @@ export default function App() {
               welcomeBonusAvailable: false,
               dailyLimit: 10000,
               darkMode,
-              role: isAdminEmail(firebaseUser.email) ? 'admin' : 'player',
+              role: isAdmin ? 'admin' : 'player',
             }
       );
 
@@ -8558,14 +8628,14 @@ export default function App() {
                   Admin Studio Access
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-[#AAB6C8]">
-                  Authorized Google administrator login is required to manage posters, player monitoring, and live support replies.
+                  Only Google Sign-In with amivoncompanyltd@gmail.com is authorized to access Admin Studio.
                 </p>
                 <button
                   type="button"
                   onClick={() => navigateTo('login', null)}
                   className="sb-btn-lime px-4 py-2.5 rounded-xl text-xs cursor-pointer"
                 >
-                  Open Account Sign In
+                  Sign In with Google
                 </button>
               </div>
             )

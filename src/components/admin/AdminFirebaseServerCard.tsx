@@ -14,6 +14,7 @@ import { auth } from '../../firebase';
 interface FreeExternalDbStatus {
   turso: { configured: boolean; host: string; tokenSet: boolean };
   neon: { configured: boolean; host: string };
+  mongodb?: { configured: boolean; host: string; dbName: string; uriSet: boolean };
   activeCount: number;
   updatedAtIso: string;
 }
@@ -63,6 +64,7 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
     tursoUrl: '',
     tursoAuthToken: '',
     neonDatabaseUrl: '',
+    mongoUri: '',
   });
   const [freeDbBusy, setFreeDbBusy] = useState(false);
   const [freeDbNotice, setFreeDbNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -134,6 +136,7 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
       if (freeDbForm.tursoUrl.trim()) payload.tursoUrl = freeDbForm.tursoUrl.trim();
       if (freeDbForm.tursoAuthToken.trim()) payload.tursoAuthToken = freeDbForm.tursoAuthToken.trim();
       if (freeDbForm.neonDatabaseUrl.trim()) payload.neonDatabaseUrl = freeDbForm.neonDatabaseUrl.trim();
+      if (freeDbForm.mongoUri.trim()) payload.mongoUri = freeDbForm.mongoUri.trim();
 
       const res = await fetch('/api/admin/free-db/config', {
         method: 'POST',
@@ -153,10 +156,11 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
         tursoUrl: '',
         tursoAuthToken: '',
         neonDatabaseUrl: '',
+        mongoUri: '',
       });
       setFreeDbNotice({
         ok: true,
-        text: `Saved free database backup settings (${data.status?.activeCount ?? 0} active HTTPS DBs).`,
+        text: `Saved backup database settings (${data.status?.activeCount ?? 0} active DBs).`,
       });
     } catch {
       setFreeDbNotice({ ok: false, text: 'Network error while saving free DB settings.' });
@@ -165,7 +169,7 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
     }
   };
 
-  const handleTestFreeDb = async (provider: 'turso' | 'neon') => {
+  const handleTestFreeDb = async (provider: 'turso' | 'neon' | 'mongodb') => {
     if (!auth.currentUser) return;
     setFreeDbBusy(true);
     setFreeDbNotice(null);
@@ -213,7 +217,7 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
     }
   };
 
-  const handleDisconnectFreeDb = async (provider: 'turso' | 'neon') => {
+  const handleDisconnectFreeDb = async (provider: 'turso' | 'neon' | 'mongodb') => {
     if (!auth.currentUser) return;
     setFreeDbBusy(true);
     setFreeDbNotice(null);
@@ -758,6 +762,55 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
                   type="button"
                   disabled={freeDbBusy}
                   onClick={() => void handleDisconnectFreeDb('neon')}
+                  className="px-2.5 py-1 rounded bg-[#EF4444]/10 text-[#EF4444] text-[10px] font-bold cursor-pointer"
+                >
+                  Disconnect
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* MongoDB / Firestore MongoDB-Compatibility API */}
+          <div className="md:col-span-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] p-3 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-900 dark:text-white">
+                MongoDB / Firestore Enterprise Mongo API (TLS :443)
+              </span>
+              <span className={`text-[10px] font-mono ${freeDbStatus?.mongodb?.configured ? 'text-[#22C55E]' : 'text-[#64748B]'}`}>
+                {freeDbStatus?.mongodb?.configured
+                  ? `Connected (${freeDbStatus.mongodb.host} · ${freeDbStatus.mongodb.dbName})`
+                  : 'Optional'}
+              </span>
+            </div>
+            <input
+              type="password"
+              value={freeDbForm.mongoUri}
+              onChange={(e) => setFreeDbForm((p) => ({ ...p, mongoUri: e.target.value }))}
+              placeholder={
+                freeDbStatus?.mongodb?.configured
+                  ? 'Connection stored (paste mongodb:// URI to replace)'
+                  : 'mongodb://USER:PASS@....firestore.goog:443/ai-studio-...?loadBalanced=true&tls=true&authMechanism=SCRAM-SHA-256&retryWrites=false'
+              }
+              autoComplete="off"
+              className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] text-[11px] font-mono text-slate-900 dark:text-white"
+            />
+            <div className="text-[10px] text-slate-500 dark:text-[#AAB6C8]">
+              Works with Firestore Enterprise MongoDB compatibility (<code className="font-mono">:443</code> TLS) or MongoDB Atlas. Stored server-side only (replace <code className="font-mono">&lt;username&gt;</code> &amp; <code className="font-mono">&lt;password&gt;</code> first).
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={freeDbBusy || !freeDbStatus?.mongodb?.configured}
+                onClick={() => void handleTestFreeDb('mongodb')}
+                className="px-2.5 py-1 rounded bg-[#00B8FF]/15 text-[#00B8FF] text-[10px] font-bold disabled:opacity-40 cursor-pointer"
+              >
+                Test MongoDB
+              </button>
+              {freeDbStatus?.mongodb?.configured && (
+                <button
+                  type="button"
+                  disabled={freeDbBusy}
+                  onClick={() => void handleDisconnectFreeDb('mongodb')}
                   className="px-2.5 py-1 rounded bg-[#EF4444]/10 text-[#EF4444] text-[10px] font-bold cursor-pointer"
                 >
                   Disconnect

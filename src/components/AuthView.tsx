@@ -379,7 +379,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 </h1>
                 <p className="text-xs text-[#AAB6C8] mt-0.5">
                   {view === 'register'
-                    ? `Join ${siteName} — 100% Welcome Bonus up to KES 10,000.`
+                    ? `Join ${siteName} — Accounts start at KES 0.00 until deposit.`
                     : `Sign in to your ${siteName} account with phone or email.`}
                 </p>
               </div>

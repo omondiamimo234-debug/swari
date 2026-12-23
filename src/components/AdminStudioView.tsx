@@ -427,6 +427,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   const [resetPasswordPlayer, setResetPasswordPlayer] = useState<MonitoredPlayerRecord | null>(null);
   const [deleteUserPlayer, setDeleteUserPlayer] = useState<MonitoredPlayerRecord | null>(null);
   const [financeRefreshTick, setFinanceRefreshTick] = useState(0);
+  const [resettingZeroMode, setResettingZeroMode] = useState<'unfunded' | 'all' | null>(null);
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
 
   // Support Inbox state
   const [threads, setThreads] = useState<SupportThreadRecord[]>([]);
@@ -826,6 +828,58 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       setPlayersLoading(false);
     }
   }, [fetchServerPlayers, fetchAdminPayouts]);
+
+  const handleResetWalletsZero = useCallback(
+    async (mode: 'unfunded' | 'all') => {
+      if (!auth.currentUser) return;
+      setResettingZeroMode(mode);
+      setConfirmResetAll(false);
+      setStatusMsg(null);
+      try {
+        const token = await auth.currentUser.getIdToken();
+        const res = await fetch('/api/admin/wallets/reset-zero', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            mode,
+            reason:
+              mode === 'all'
+                ? 'Admin reset all player balances to KES 0.00 until deposit'
+                : 'Admin zeroed all unfunded player accounts to KES 0.00',
+          }),
+        });
+        const json = await safeParseJson<{
+          ok?: boolean;
+          message?: string;
+          error?: string;
+        }>(res);
+        if (!res.ok || !json?.ok) {
+          setStatusMsg({
+            ok: false,
+            text: json?.error || 'Could not reset player balances.',
+          });
+          return;
+        }
+        setStatusMsg({
+          ok: true,
+          text: json.message || 'Accounts reset to KES 0.00.',
+        });
+        setFinanceRefreshTick((n) => n + 1);
+        await fetchPlayers();
+      } catch {
+        setStatusMsg({
+          ok: false,
+          text: 'Network error while resetting player balances.',
+        });
+      } finally {
+        setResettingZeroMode(null);
+      }
+    },
+    [fetchPlayers]
+  );
 
   const fetchSupportThreads = useCallback(async () => {
     setThreadsLoading(true);
@@ -2190,15 +2244,56 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                 placeholder="Search player name, email, phone, or UID..."
                 className="w-full sm:w-80 px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
               />
-              <button
-                type="button"
-                disabled={playersLoading}
-                onClick={() => void fetchPlayers()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#172A42] hover:bg-slate-100 dark:hover:bg-[#1e3654] text-xs font-semibold text-slate-700 dark:text-white cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${playersLoading ? 'animate-spin' : ''}`} />
-                <span>Refresh Players &amp; Payouts</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={playersLoading || resettingZeroMode !== null}
+                  onClick={() => void handleResetWalletsZero('unfunded')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#FFB020]/40 bg-[#FFB020]/10 hover:bg-[#FFB020]/20 text-xs font-bold text-[#B45309] dark:text-[#FFB020] cursor-pointer disabled:opacity-50"
+                >
+                  <Power className={`w-3.5 h-3.5 ${resettingZeroMode === 'unfunded' ? 'animate-spin' : ''}`} />
+                  <span>{resettingZeroMode === 'unfunded' ? 'Zeroing...' : 'Zero Unfunded (0.00)'}</span>
+                </button>
+                {confirmResetAll ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={resettingZeroMode !== null}
+                      onClick={() => void handleResetWalletsZero('all')}
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-[#EF4444] hover:bg-[#dc2626] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                    >
+                      <span>{resettingZeroMode === 'all' ? 'Zeroing All...' : 'Confirm Zero ALL (0.00)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resettingZeroMode !== null}
+                      onClick={() => setConfirmResetAll(false)}
+                      className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] text-xs font-semibold text-slate-600 dark:text-[#AAB6C8] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={playersLoading || resettingZeroMode !== null}
+                    onClick={() => setConfirmResetAll(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 hover:bg-[#EF4444]/20 text-xs font-bold text-[#EF4444] cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Zero All Accounts (0.00)</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={playersLoading || resettingZeroMode !== null}
+                  onClick={() => void fetchPlayers()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#172A42] hover:bg-slate-100 dark:hover:bg-[#1e3654] text-xs font-semibold text-slate-700 dark:text-white cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${playersLoading ? 'animate-spin' : ''}`} />
+                  <span>Refresh Players &amp; Payouts</span>
+                </button>
+              </div>
             </div>
 
             {(playerSources || playerSyncWarning) && (

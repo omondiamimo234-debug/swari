@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
   KeyRound,
@@ -218,6 +219,9 @@ export const AdminSasaPayPanel: React.FC = () => {
   const [merchantBalEnv, setMerchantBalEnv] = useState<'sandbox' | 'production' | null>(null);
   const [merchantBalBusy, setMerchantBalBusy] = useState(false);
   const [merchantBalError, setMerchantBalError] = useState<string | null>(null);
+  const [merchantBalStale, setMerchantBalStale] = useState(false);
+  const [merchantBalCooldownSec, setMerchantBalCooldownSec] = useState(0);
+  const didInitRef = useRef(false);
 
   // Direct Admin SasaPay Withdrawal state (no SasaPay portal login needed)
   const [dwChannel, setDwChannel] = useState<'mpesa' | 'airtel' | 'sasapay_wallet'>('mpesa');
@@ -237,13 +241,24 @@ export const AdminSasaPayPanel: React.FC = () => {
   const [smsBusy, setSmsBusy] = useState(false);
   const [smsMsg, setSmsMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const loadMerchantBalance = useCallback(async () => {
+  useEffect(() => {
+    if (merchantBalCooldownSec <= 0) return;
+    const timer = window.setTimeout(() => {
+      setMerchantBalCooldownSec((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [merchantBalCooldownSec]);
+
+  const loadMerchantBalance = useCallback(async (forceRefresh = false) => {
     setMerchantBalBusy(true);
     setMerchantBalError(null);
     try {
       const token = await auth.currentUser?.getIdToken();
       if (!token) return;
-      const res = await fetch('/api/admin/sasapay/balance', {
+      const endpoint = forceRefresh
+        ? '/api/admin/sasapay/balance?refresh=1'
+        : '/api/admin/sasapay/balance';
+      const res = await fetch(endpoint, {
         headers: { Authorization: `Bearer ${token}` },
         cache: 'no-store',
       });
@@ -251,18 +266,47 @@ export const AdminSasaPayPanel: React.FC = () => {
         ok?: boolean;
         environment?: 'sandbox' | 'production';
         balance?: MerchantBalanceInfo;
+        lastKnownBalance?: MerchantBalanceInfo;
+        fromCache?: boolean;
+        cooldownRemainingSec?: number;
+        throttled?: boolean;
+        temporaryUnavailable?: boolean;
+        retryAfterSec?: number;
         error?: string;
       }>(res);
       if (!res.ok || !json?.ok || !json.balance) {
-        setMerchantBalance(null);
-        setMerchantBalEnv(json?.environment || null);
-        setMerchantBalError(json?.error || 'Could not retrieve SasaPay merchant balance.');
+        if (json?.lastKnownBalance) {
+          setMerchantBalance(json.lastKnownBalance);
+          setMerchantBalStale(true);
+        } else {
+          // Keep existing visible balance if we have one, marking it outdated
+          setMerchantBalance((prev) => {
+            if (prev) setMerchantBalStale(true);
+            return prev;
+          });
+        }
+        if (json?.environment) setMerchantBalEnv(json.environment);
+        if (json?.retryAfterSec && json.retryAfterSec > 0) {
+          setMerchantBalCooldownSec((prev) => Math.max(prev, Number(json.retryAfterSec) || 0));
+        } else if (forceRefresh) {
+          setMerchantBalCooldownSec((prev) => Math.max(prev, 20));
+        }
+        setMerchantBalError(
+          json?.error || 'SasaPay merchant balance is temporarily unavailable. Please retry shortly.'
+        );
         return;
       }
       setMerchantBalance(json.balance);
+      setMerchantBalStale(false);
       setMerchantBalEnv(json.environment || null);
+      if (forceRefresh) {
+        setMerchantBalCooldownSec(Math.max(10, Number(json.cooldownRemainingSec) || 20));
+      }
     } catch {
-      setMerchantBalance(null);
+      setMerchantBalance((prev) => {
+        if (prev) setMerchantBalStale(true);
+        return prev;
+      });
       setMerchantBalError('Network error checking SasaPay merchant balance.');
     } finally {
       setMerchantBalBusy(false);
@@ -344,8 +388,10 @@ export const AdminSasaPayPanel: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (didInitRef.current) return;
+    didInitRef.current = true;
     void loadAll();
-    void loadMerchantBalance();
+    void loadMerchantBalance(false);
   }, [loadAll, loadMerchantBalance]);
 
   const handleSave = async () => {
@@ -604,7 +650,7 @@ export const AdminSasaPayPanel: React.FC = () => {
       setDwConfirming(false);
       setDwAmount('');
       void loadAll();
-      void loadMerchantBalance();
+      void loadMerchantBalance(true);
     } catch {
       setDwMsg({ type: 'err', text: 'Network error sending direct SasaPay withdrawal.' });
     } finally {
@@ -739,8 +785,8 @@ export const AdminSasaPayPanel: React.FC = () => {
         ))}
         <button
           type="button"
-          disabled={merchantBalBusy}
-          onClick={() => void loadMerchantBalance()}
+          disabled={merchantBalBusy || merchantBalCooldownSec > 0}
+          onClick={() => void loadMerchantBalance(true)}
           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#22C55E]/40 bg-[#22C55E]/10 hover:bg-[#22C55E]/20 text-[11px] font-bold text-[#15803D] dark:text-[#22C55E] cursor-pointer disabled:opacity-50"
         >
           {merchantBalBusy ? (
@@ -748,7 +794,9 @@ export const AdminSasaPayPanel: React.FC = () => {
           ) : (
             <Wallet className="w-3.5 h-3.5 text-[#22C55E]" />
           )}
-          Check Merchant Balance
+          {merchantBalCooldownSec > 0
+            ? `Refresh Balance (${merchantBalCooldownSec}s)`
+            : 'Check Merchant Balance'}
         </button>
         <button
           type="button"
@@ -761,21 +809,38 @@ export const AdminSasaPayPanel: React.FC = () => {
       </div>
 
       {/* Live SasaPay Merchant Balance (Admin Only) */}
-      <div className="rounded-xl border border-[#22C55E]/30 bg-[#22C55E]/5 dark:bg-[#22C55E]/10 p-3 flex flex-col gap-2">
+      <div
+        className={`rounded-xl border p-3 flex flex-col gap-2 ${
+          merchantBalStale
+            ? 'border-[#FFB020]/50 bg-[#FFB020]/10'
+            : 'border-[#22C55E]/30 bg-[#22C55E]/5 dark:bg-[#22C55E]/10'
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Wallet className="w-4 h-4 text-[#22C55E]" />
+            <Wallet className={`w-4 h-4 ${merchantBalStale ? 'text-[#FFB020]' : 'text-[#22C55E]'}`} />
             <span className="text-xs font-bold text-slate-900 dark:text-white">
               Live SasaPay Merchant Balance
               {merchantBalEnv ? ` (${merchantBalEnv.toUpperCase()})` : ''}
             </span>
+            {merchantBalStale && merchantBalance && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#FFB020]/40 bg-[#FFB020]/15 text-[9px] font-extrabold uppercase text-[#B45309] dark:text-[#FFB020]">
+                <AlertTriangle className="w-2.5 h-2.5" />
+                Cached · May Be Outdated
+              </span>
+            )}
           </div>
           {merchantBalance && (
             <span className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-[#AAB6C8]">
-              Checked {new Date(merchantBalance.checkedAtIso).toLocaleTimeString()}
+              Last updated {new Date(merchantBalance.checkedAtIso).toLocaleTimeString()}
             </span>
           )}
         </div>
+        {merchantBalError && (
+          <div className="rounded-lg border border-[#FFB020]/40 bg-[#FFB020]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#B45309] dark:text-[#FFB020]">
+            {merchantBalError}
+          </div>
+        )}
         {merchantBalBusy && !merchantBalance ? (
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-[#AAB6C8]">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-[#22C55E]" />
@@ -784,7 +849,13 @@ export const AdminSasaPayPanel: React.FC = () => {
         ) : merchantBalance ? (
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <div className="text-xl font-black font-mono tabular-nums text-[#15803D] dark:text-[#22C55E]">
+              <div
+                className={`text-xl font-black font-mono tabular-nums ${
+                  merchantBalStale
+                    ? 'text-[#B45309] dark:text-[#FFB020]'
+                    : 'text-[#15803D] dark:text-[#22C55E]'
+                }`}
+              >
                 {merchantBalance.currency} {(Number(merchantBalance.orgAccountBalance) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
               <div className="text-[11px] text-slate-600 dark:text-[#AAB6C8]">
@@ -812,9 +883,11 @@ export const AdminSasaPayPanel: React.FC = () => {
             </p>
           </div>
         ) : (
-          <div className="text-[11px] text-[#B45309] dark:text-[#FFB020]">
-            {merchantBalError || 'Click "Check Merchant Balance" to query SasaPay.'}
-          </div>
+          !merchantBalError && (
+            <div className="text-[11px] text-[#B45309] dark:text-[#FFB020]">
+              Click &ldquo;Check Merchant Balance&rdquo; to query SasaPay.
+            </div>
+          )
         )}
       </div>
 

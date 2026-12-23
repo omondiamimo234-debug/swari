@@ -13,7 +13,6 @@ import { ServerCasinoControlEngine } from './serverCasinoEngine';
 import {
   SasaPayChannelId,
   FinancialAuditLogEntry,
-  SasaPayMerchantBalance,
   SasaPayStatusQueryParsed,
   SasaPayVerificationChecks,
   SasaPayVerificationResult,
@@ -25,11 +24,15 @@ import {
   extractSasaPayStatusResult,
   isSasaPayMerchantFloatError,
   normalizeSasaPayPhone,
-  parseSasaPayBalanceResponse,
   parseSasaPayCallbackPayload,
   resolveSasaPayNetworkCode,
   verifySasaPayWebhookSignature,
 } from './serverSasaPay';
+import {
+  SasaPayMerchantBalanceResult,
+  resolveSasaPayApiV1Base,
+  sharedSasaPayAuthService,
+} from './serverSasaPayAuth';
 import {
   checkAdminDatabaseAccess,
   creditDepositTransactionAdmin,
@@ -1448,22 +1451,46 @@ function persistManualDepositsSync() {
 
 function getGatewayRuntimeConfig(provider: PaymentProviderId) {
   const saved = adminIntegrationsStore.payment.gateways[provider] || defaultGatewayFor(provider);
-  const apiKey = String(saved.apiKey || '').trim();
-  const secretKey = String(saved.secretKey || '').trim();
-  const webhookSecret = String(saved.webhookSecret || '').trim();
-  const usingEnvCredentials = false;
-  const resolvedBaseUrl = saved.baseUrl;
-  const resolvedEnv: 'sandbox' | 'production' = saved.environment;
-  const effectiveEnabled = Boolean(saved.enabled);
+  const isSasaPay = provider === 'sasapay';
+  const envClientId = isSasaPay ? String(process.env.SASAPAY_CLIENT_ID || '').trim() : '';
+  const envClientSecret = isSasaPay ? String(process.env.SASAPAY_CLIENT_SECRET || '').trim() : '';
+  const envWebhookSecret = isSasaPay ? String(process.env.SASAPAY_WEBHOOK_SECRET || '').trim() : '';
+  const envMerchantCode = isSasaPay
+    ? String(process.env.SASAPAY_MERCHANT_CODE || process.env.SASAPAY_PAYBILL_CODE || process.env.SASAPAY_TILL_CODE || '').trim()
+    : '';
+  const envCallbackUrl = isSasaPay ? String(process.env.SASAPAY_CALLBACK_URL || '').trim() : '';
+  const envModeRaw = isSasaPay ? String(process.env.SASAPAY_ENVIRONMENT || '').trim().toLowerCase() : '';
+  const envMode: 'sandbox' | 'production' | null =
+    envModeRaw === 'production' ? 'production' : envModeRaw === 'sandbox' ? 'sandbox' : null;
+
+  const apiKey = String(saved.apiKey || '').trim() || envClientId;
+  const secretKey = String(saved.secretKey || '').trim() || envClientSecret;
+  const webhookSecret = String(saved.webhookSecret || '').trim() || envWebhookSecret;
+  const usingEnvCredentials = Boolean(
+    isSasaPay &&
+      ((!String(saved.apiKey || '').trim() && envClientId) ||
+        (!String(saved.secretKey || '').trim() && envClientSecret) ||
+        (!String(saved.merchantCode || saved.paybillCode || saved.tillCode || '').trim() && envMerchantCode))
+  );
+  const resolvedEnv: 'sandbox' | 'production' =
+    !String(saved.apiKey || '').trim() && envMode ? envMode : saved.environment;
+  const resolvedBaseUrl =
+    isSasaPay && !String(saved.apiKey || '').trim() && envMode
+      ? envMode === 'production'
+        ? 'https://api.sasapay.app/api/v1'
+        : 'https://sandbox.sasapay.app/api/v1'
+      : saved.baseUrl;
+  const effectiveEnabled = Boolean(saved.enabled || (usingEnvCredentials && apiKey && secretKey && envMerchantCode));
   const paybillCode = String(saved.paybillCode || '').trim();
   const tillCode = String(saved.tillCode || '').trim();
   const defaultMerchantType: 'paybill' | 'till' =
     saved.defaultMerchantType === 'till' ? 'till' : 'paybill';
-  const rawMerchantCode = String(saved.merchantCode || '').trim();
+  const rawMerchantCode = String(saved.merchantCode || '').trim() || envMerchantCode;
   const merchantCode =
-    provider === 'sasapay'
+    isSasaPay
       ? (defaultMerchantType === 'till' ? tillCode || paybillCode : paybillCode || tillCode) || rawMerchantCode
       : rawMerchantCode;
+  const effectiveCallbackUrl = String(saved.callbackUrl || '').trim() || envCallbackUrl;
   const shortcode = String(saved.shortcode || '').trim();
   const passkey = String(saved.passkey || '').trim();
 
@@ -1500,6 +1527,7 @@ function getGatewayRuntimeConfig(provider: PaymentProviderId) {
     apiKey,
     secretKey,
     webhookSecret,
+    callbackUrl: effectiveCallbackUrl,
     usingEnvCredentials,
     merchantCode,
     paybillCode,
@@ -5708,7 +5736,7 @@ async function startServer() {
           } catch {
             // Non-fatal
           }
-          clearSasaPayTokenCache();
+          // Shared SasaPay auth cache is keyed on credential/baseUrl fingerprint, so valid tokens remain intact on sync
         }
       }
 
@@ -13712,7 +13740,6 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           updatedAtIso: String(remote.updatedAtIso || new Date().toISOString()),
         };
         persistAdminIntegrationsSync();
-        clearSasaPayTokenCache();
       }
     }
     res.json({
@@ -13840,7 +13867,6 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       // Non-fatal runtime cache write error
     }
     void mirrorRecordToFreeDbs('adminIntegrations', 'config', adminIntegrationsStore).catch(() => {});
-    clearSasaPayTokenCache();
 
     // Clear sportsbook and jackpot caches so updated Sports API config applies immediately
     for (const k of Array.from(cache.keys())) {
@@ -14054,12 +14080,31 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           });
           return;
         }
-        clearSasaPayTokenCache();
-        const primaryAttempt = await requestSasaPayToken(baseUrl, apiKey, secretKey);
+        const primaryAttempt = await sharedSasaPayAuthService.getAccessToken({
+          baseUrl,
+          clientId: apiKey,
+          clientSecret: secretKey,
+          forceRefresh: false,
+        });
         if (primaryAttempt.ok) {
           res.json({
             ok: true,
-            message: `SasaPay (${merged.environment}) authenticated cleanly for Merchant ${effectiveCode}. No customer charge was made.`,
+            cached: primaryAttempt.cached,
+            message: `SasaPay (${merged.environment}) authenticated cleanly for Merchant ${effectiveCode}${primaryAttempt.cached ? ' (reused valid token)' : ''}. No customer charge was made.`,
+          });
+          return;
+        }
+
+        if (primaryAttempt.throttled) {
+          if (primaryAttempt.retryAfterSec > 0) {
+            res.setHeader('Retry-After', String(primaryAttempt.retryAfterSec));
+          }
+          res.status(429).json({
+            ok: false,
+            throttled: true,
+            temporaryUnavailable: true,
+            retryAfterSec: primaryAttempt.retryAfterSec,
+            error: primaryAttempt.errorMessage,
           });
           return;
         }
@@ -14073,7 +14118,12 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
             altEnv === 'production'
               ? 'https://api.sasapay.app/api/v1'
               : 'https://sandbox.sasapay.app/api/v1';
-          const altAttempt = await requestSasaPayToken(altBase, apiKey, secretKey);
+          const altAttempt = await sharedSasaPayAuthService.getAccessToken({
+            baseUrl: altBase,
+            clientId: apiKey,
+            clientSecret: secretKey,
+            forceRefresh: false,
+          });
           if (altAttempt.ok) {
             res.json({
               ok: true,
@@ -14207,85 +14257,18 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     }
   });
 
-  function resolveSasaPayApiV1Base(baseUrl: string): string {
-    const clean = baseUrl.trim().replace(/\/+$/, '');
-    return clean.endsWith('/api/v1') ? clean : `${clean.replace(/\/api\/v1\/?$/, '')}/api/v1`;
-  }
-
-  const sasaPayTokenCache = new Map<string, { token: string; expiresAt: number }>();
-
-  function clearSasaPayTokenCache() {
-    sasaPayTokenCache.clear();
-  }
-
-  function makeSasaPayCacheKey(v1Base: string, clientId: string, clientSecret: string): string {
-    const secretDigest = crypto.createHash('sha256').update(clientSecret).digest('hex').slice(0, 16);
-    return `${v1Base}::${clientId}::${secretDigest}`;
-  }
-
   async function requestSasaPayToken(
     baseUrl: string,
     clientId: string,
-    clientSecret: string
-  ): Promise<{ ok: true; token: string; expiresInSec: number } | { ok: false; status: number; errorMessage: string }> {
-    const cleanId = sanitizeGatewayCredential(clientId);
-    const cleanSecret = sanitizeGatewayCredential(clientSecret);
-    const v1Base = resolveSasaPayApiV1Base(baseUrl);
-    const authUrl = `${v1Base}/auth/token/?grant_type=client_credentials`;
-    const basic = Buffer.from(`${cleanId}:${cleanSecret}`).toString('base64');
-
-    try {
-      const response = await fetch(authUrl, {
-        method: 'GET',
-        headers: { Authorization: `Basic ${basic}`, Accept: 'application/json' },
-        signal: AbortSignal.timeout(12000),
-      });
-      const data = (await response.json().catch(() => ({}))) as {
-        access_token?: string;
-        accessToken?: string;
-        token?: string;
-        expires_in?: number | string;
-        detail?: string;
-        message?: string;
-        errorMessage?: string;
-      };
-      const token = data.access_token || data.accessToken || data.token;
-      if (response.ok && token) {
-        const expSec = Number(data.expires_in);
-        const expiresInSec = Number.isFinite(expSec) && expSec > 120 ? expSec : 3300;
-        sasaPayTokenCache.set(makeSasaPayCacheKey(v1Base, cleanId, cleanSecret), {
-          token,
-          expiresAt: Date.now() + Math.max(60, expiresInSec - 60) * 1000,
-        });
-        return { ok: true, token, expiresInSec };
-      }
-      const msg = data.detail || data.message || data.errorMessage || `HTTP ${response.status}`;
-      if (response.status === 503 || response.status === 502 || response.status === 504) {
-        return {
-          ok: false,
-          status: 503,
-          errorMessage: `SasaPay service unavailable (HTTP ${response.status} at ${v1Base}). Verify Production host, outbound HTTPS connectivity, or confirm C2B activation with SasaPay.`,
-        };
-      }
-      if (response.status === 401 || response.status === 403) {
-        return {
-          ok: false,
-          status: response.status,
-          errorMessage: `SasaPay rejected Client ID/Secret (${msg}). Verify keys match your selected Sandbox/Production mode.`,
-        };
-      }
-      return {
-        ok: false,
-        status: response.status || 502,
-        errorMessage: `SasaPay authentication failed (${msg}).`,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        status: 502,
-        errorMessage: err instanceof Error ? `SasaPay network error: ${err.message}` : 'SasaPay authentication timed out.',
-      };
-    }
+    clientSecret: string,
+    forceRefresh = false
+  ) {
+    return sharedSasaPayAuthService.getAccessToken({
+      baseUrl,
+      clientId,
+      clientSecret,
+      forceRefresh,
+    });
   }
 
   async function getSasaPayToken(
@@ -14294,31 +14277,18 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     clientSecret: string,
     forceRefresh = false
   ): Promise<string> {
-    const cleanId = sanitizeGatewayCredential(clientId);
-    const cleanSecret = sanitizeGatewayCredential(clientSecret);
-    const v1Base = resolveSasaPayApiV1Base(baseUrl);
-    const key = makeSasaPayCacheKey(v1Base, cleanId, cleanSecret);
-    if (!forceRefresh) {
-      const cached = sasaPayTokenCache.get(key);
-      if (cached && cached.expiresAt > Date.now() + 15_000) {
-        return cached.token;
-      }
-    } else {
-      sasaPayTokenCache.delete(key);
-    }
-    const result = await requestSasaPayToken(v1Base, cleanId, cleanSecret);
-    if (!result.ok) {
-      throw new Error(result.errorMessage);
-    }
-    return result.token;
+    return sharedSasaPayAuthService.requireAccessToken({
+      baseUrl,
+      clientId,
+      clientSecret,
+      forceRefresh,
+    });
   }
 
   async function fetchSasaPayMerchantBalance(
-    cfg: ReturnType<typeof getGatewayRuntimeConfig>
-  ): Promise<
-    | { ok: true; environment: 'sandbox' | 'production'; merchantCodeMasked: string; balance: SasaPayMerchantBalance }
-    | { ok: false; environment: 'sandbox' | 'production'; status: number; error: string }
-  > {
+    cfg: ReturnType<typeof getGatewayRuntimeConfig>,
+    forceRefresh = false
+  ): Promise<SasaPayMerchantBalanceResult> {
     const cleanId = sanitizeGatewayCredential(cfg.apiKey);
     const cleanSecret = sanitizeGatewayCredential(cfg.secretKey);
     const effectiveMerchantCode = sanitizeGatewayCredential(
@@ -14326,81 +14296,13 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         ? cfg.tillCode || cfg.paybillCode
         : cfg.paybillCode || cfg.tillCode) || cfg.merchantCode
     );
-    const v1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
-    const environment: 'sandbox' | 'production' = v1Base.includes('sandbox.sasapay.app')
-      ? 'sandbox'
-      : 'production';
-    const merchantCodeMasked = effectiveMerchantCode
-      ? `${effectiveMerchantCode.slice(0, 2)}•••${effectiveMerchantCode.slice(-2)}`
-      : '';
-
-    if (!cleanId || !cleanSecret || !effectiveMerchantCode) {
-      return {
-        ok: false,
-        environment,
-        status: 400,
-        error: 'SasaPay Client ID, Client Secret, and Merchant Code are required to check merchant balance.',
-      };
-    }
-
-    const v2Base = v1Base.replace(/\/api\/v1$/, '/api/v2');
-    const queryCandidates = [
-      `${v1Base}/payments/check-balance/?MerchantCode=${encodeURIComponent(effectiveMerchantCode)}`,
-      `${v2Base}/waas/merchant-balances/?merchantCode=${encodeURIComponent(effectiveMerchantCode)}`,
-    ];
-
-    const callWithToken = async (url: string, forceRefresh: boolean) => {
-      const token = await getSasaPayToken(v1Base, cleanId, cleanSecret, forceRefresh);
-      return fetch(url, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/json',
-        },
-        signal: AbortSignal.timeout(10000),
-      });
-    };
-
-    let lastStatus = 502;
-    let lastError = 'Could not read SasaPay merchant balance.';
-    try {
-      for (const url of queryCandidates) {
-        let resp = await callWithToken(url, false);
-        if (resp.status === 401) {
-          resp = await callWithToken(url, true);
-        }
-        lastStatus = resp.status;
-        const json = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
-        if (resp.ok && json) {
-          const parsed = parseSasaPayBalanceResponse(json);
-          if (parsed) {
-            return { ok: true, environment, merchantCodeMasked, balance: parsed };
-          }
-          lastError = String(
-            json.detail || json.message || json.ResponseDescription || 'Unexpected SasaPay balance response format.'
-          );
-          continue;
-        }
-        if (json) {
-          lastError = String(
-            json.detail || json.message || json.ResponseDescription || `SasaPay balance check HTTP ${resp.status}.`
-          );
-        } else {
-          lastError = `SasaPay balance check returned HTTP ${resp.status}.`;
-        }
-        if (resp.status !== 404 && resp.status !== 405) {
-          break;
-        }
-      }
-      return { ok: false, environment, status: lastStatus, error: lastError };
-    } catch (err) {
-      return {
-        ok: false,
-        environment,
-        status: 502,
-        error: err instanceof Error ? err.message : 'SasaPay merchant balance check timed out.',
-      };
-    }
+    return sharedSasaPayAuthService.getMerchantBalance({
+      baseUrl: cfg.baseUrl,
+      clientId: cleanId,
+      clientSecret: cleanSecret,
+      merchantCode: effectiveMerchantCode,
+      forceRefresh,
+    });
   }
 
   async function getOAuthClientToken(baseUrl: string, clientId: string, clientSecret: string, label: string): Promise<string> {
@@ -15203,11 +15105,22 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       });
       return;
     }
-    const tok = await requestSasaPayToken(v1Base, cleanId, cleanSecret);
+    const tok = await requestSasaPayToken(v1Base, cleanId, cleanSecret, false);
     if (!tok.ok) {
-      res.status(502).json({
+      if (tok.retryAfterSec > 0) {
+        res.setHeader('Retry-After', String(tok.retryAfterSec));
+      }
+      const httpCode = tok.throttled ? 429 : tok.temporaryUnavailable ? 503 : 502;
+      res.status(httpCode).json({
         ok: false,
-        status: tok.status === 401 || tok.status === 403 ? 'Authentication Failed' : 'Not Connected',
+        status: tok.throttled
+          ? 'Temporarily Rate-Limited'
+          : tok.status === 401 || tok.status === 403
+          ? 'Authentication Failed'
+          : 'Temporary Unavailable',
+        throttled: tok.throttled,
+        temporaryUnavailable: tok.temporaryUnavailable,
+        retryAfterSec: tok.retryAfterSec,
         environment: v1Base.includes('sandbox.sasapay.app') ? 'sandbox' : 'production',
         baseUrl: v1Base,
         error: tok.errorMessage,
@@ -15217,14 +15130,15 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     res.json({
       ok: true,
       status: 'Connected',
+      cached: tok.cached,
       environment: v1Base.includes('sandbox.sasapay.app') ? 'sandbox' : 'production',
       baseUrl: v1Base,
       expiresInSec: tok.expiresInSec,
-      message: `Connected to SasaPay ${v1Base.includes('sandbox.sasapay.app') ? 'Sandbox' : 'Production'} API.`,
+      message: `Connected to SasaPay ${v1Base.includes('sandbox.sasapay.app') ? 'Sandbox' : 'Production'} API${tok.cached ? ' (reused valid cached token)' : ''}.`,
     });
   });
 
-  app.post('/api/admin/sasapay/check-oauth', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+  app.post('/api/admin/sasapay/check-oauth', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const cfg = getGatewayRuntimeConfig('sasapay');
     const cleanId = sanitizeGatewayCredential(cfg.apiKey);
@@ -15234,13 +15148,20 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       res.status(400).json({ ok: false, status: 'Configuration Missing', error: 'Missing Client ID or Client Secret.' });
       return;
     }
-    clearSasaPayTokenCache();
-    const tok = await requestSasaPayToken(v1Base, cleanId, cleanSecret);
+    const forceRefresh = req.body?.force === true || req.query.force === '1';
+    const tok = await requestSasaPayToken(v1Base, cleanId, cleanSecret, forceRefresh);
     if (!tok.ok) {
-      res.status(502).json({
+      if (tok.retryAfterSec > 0) {
+        res.setHeader('Retry-After', String(tok.retryAfterSec));
+      }
+      const httpCode = tok.throttled ? 429 : tok.temporaryUnavailable ? 503 : 502;
+      res.status(httpCode).json({
         ok: false,
-        status: 'Authentication Failed',
+        status: tok.throttled ? 'Temporarily Rate-Limited' : 'Authentication Failed',
         httpStatus: tok.status,
+        throttled: tok.throttled,
+        temporaryUnavailable: tok.temporaryUnavailable,
+        retryAfterSec: tok.retryAfterSec,
         error: tok.errorMessage,
       });
       return;
@@ -15248,9 +15169,11 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     res.json({
       ok: true,
       status: 'Connected',
+      cached: tok.cached,
       expiresInSec: tok.expiresInSec,
-      tokenLength: tok.token.length,
-      message: `Fresh OAuth token issued (expires in ~${Math.round(tok.expiresInSec / 60)} min).`,
+      message: tok.cached
+        ? `Valid shared OAuth token active (expires ~${Math.max(1, Math.round((tok.expiresAtMs - Date.now()) / 60_000))} min).`
+        : `Fresh OAuth token issued (expires in ~${Math.round(tok.expiresInSec / 60)} min).`,
     });
   });
 
@@ -15291,15 +15214,31 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     });
   });
 
-  app.get('/api/admin/sasapay/balance', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+  app.get('/api/admin/sasapay/balance', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const cfg = getGatewayRuntimeConfig('sasapay');
-    const balRes = await fetchSasaPayMerchantBalance(cfg);
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const balRes = await fetchSasaPayMerchantBalance(cfg, forceRefresh);
     if (!balRes.ok) {
-      res.status(balRes.status >= 400 && balRes.status < 600 ? balRes.status : 502).json({
+      if (balRes.retryAfterSec > 0) {
+        res.setHeader('Retry-After', String(balRes.retryAfterSec));
+      }
+      const httpCode = balRes.throttled
+        ? 429
+        : balRes.temporaryUnavailable
+        ? 503
+        : balRes.status >= 400 && balRes.status < 600
+        ? balRes.status
+        : 502;
+      res.status(httpCode).json({
         ok: false,
         environment: balRes.environment,
+        merchantCodeMasked: balRes.merchantCodeMasked,
+        throttled: balRes.throttled,
+        temporaryUnavailable: balRes.temporaryUnavailable,
+        retryAfterSec: balRes.retryAfterSec,
         error: balRes.error,
+        ...(balRes.lastKnownBalance ? { lastKnownBalance: balRes.lastKnownBalance } : {}),
       });
       return;
     }
@@ -15308,6 +15247,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       environment: balRes.environment,
       merchantCodeMasked: balRes.merchantCodeMasked,
       balance: balRes.balance,
+      fromCache: balRes.fromCache,
+      ...(balRes.cooldownRemainingSec ? { cooldownRemainingSec: balRes.cooldownRemainingSec } : {}),
     });
   });
 
@@ -15889,9 +15830,11 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       const latest = paymentLedger.get(entry.reference);
       if (latest && latest.status === 'pending') {
         const ageMs = Date.now() - (latest.updatedAt || Date.now());
-        // Poll every 5s during active checkout (first 3 min), 15s until 15 min, then 60s
-        const nextDelay =
+        // Respect throttling cooldown if recent verification hit rate limiting
+        const throttled = /throttl|rate[- ]limit|429/i.test(String(latest.verificationError || latest.resultDesc || ''));
+        const baseDelay =
           ageMs < 3 * 60_000 ? PENDING_POLL_INTERVAL_MS : ageMs < 15 * 60_000 ? 15_000 : 60_000;
+        const nextDelay = throttled ? Math.max(45_000, baseDelay) : baseDelay;
         setTimeout(() => void tick(), nextDelay);
       } else {
         activePaymentPollers.delete(entry.reference);
@@ -15900,13 +15843,16 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     setTimeout(() => void tick(), 3_000);
   }
 
-  // Resume background verification for any pending deposits & retry unapplied Firestore credits after restart
+  // Resume background verification for recent pending deposits (< 6h old) & retry unapplied Firestore credits after restart
   setTimeout(() => {
     const seen = new Set<string>();
+    const cutoffMs = Date.now() - 6 * 60 * 60_000;
     for (const entry of paymentLedger.values()) {
       if (!entry?.reference || seen.has(entry.reference)) continue;
       seen.add(entry.reference);
+      const isRecent = (entry.updatedAt || 0) >= cutoffMs;
       const wronglyMarkedPendingFailed =
+        isRecent &&
         entry.type === 'deposit' &&
         entry.status === 'failed' &&
         !entry.creditedOnServer &&
@@ -15922,7 +15868,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         entry.updatedAt = Date.now();
         persistPaymentLedgerSync();
         schedulePendingPaymentPoll(entry);
-      } else if (entry.type === 'deposit' && entry.status === 'pending') {
+      } else if (isRecent && entry.type === 'deposit' && entry.status === 'pending') {
         schedulePendingPaymentPoll(entry);
       } else if (
         entry.type === 'deposit' &&
@@ -16066,12 +16012,14 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     savePaymentLedgerEntry(initialLedgerEntry);
 
     try {
-      // Ensure OAuth token succeeds first
+      // Reuse valid shared OAuth token (never re-authenticate per deposit)
       let initialTokenOk = false;
-      const primaryTokAttempt = await requestSasaPayToken(activeBaseUrl, cleanClientId, cleanClientSecret);
+      const primaryTokAttempt = await requestSasaPayToken(activeBaseUrl, cleanClientId, cleanClientSecret, false);
       if (primaryTokAttempt.ok) {
         initialTokenOk = true;
       } else if (
+        !primaryTokAttempt.throttled &&
+        !primaryTokAttempt.temporaryUnavailable &&
         activeBaseUrl.includes('sasapay.app') &&
         (primaryTokAttempt.status === 401 || primaryTokAttempt.status === 403 || primaryTokAttempt.status === 400)
       ) {
@@ -16079,7 +16027,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           activeEnv === 'production'
             ? 'https://sandbox.sasapay.app/api/v1'
             : 'https://api.sasapay.app/api/v1';
-        const altTokAttempt = await requestSasaPayToken(altBase, cleanClientId, cleanClientSecret);
+        const altTokAttempt = await requestSasaPayToken(altBase, cleanClientId, cleanClientSecret, false);
         if (altTokAttempt.ok) {
           activeBaseUrl = altBase;
           activeEnv = altBase.includes('sandbox.sasapay.app') ? 'sandbox' : 'production';
@@ -16088,9 +16036,14 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       }
 
       if (!initialTokenOk) {
-        const egress = await detectServerOutboundIp();
-        const ipHint = egress.ip ? ` Server outbound IP to whitelist: ${egress.ip}.` : '';
-        const errMsg = `SasaPay Authorization Failure (${primaryTokAttempt.ok ? '' : primaryTokAttempt.errorMessage}). Verify Client ID, Client Secret, and Sandbox/Production mode in Admin Studio.${ipHint}`;
+        const isThrottleOrDown = !primaryTokAttempt.ok && (primaryTokAttempt.throttled || primaryTokAttempt.temporaryUnavailable);
+        const egress = isThrottleOrDown ? null : await detectServerOutboundIp();
+        const ipHint = egress?.ip ? ` Server outbound IP to whitelist: ${egress.ip}.` : '';
+        const errMsg = isThrottleOrDown
+          ? primaryTokAttempt.ok
+            ? 'SasaPay temporarily unavailable.'
+            : primaryTokAttempt.errorMessage
+          : `SasaPay Authorization Failure (${primaryTokAttempt.ok ? '' : primaryTokAttempt.errorMessage}). Verify Client ID, Client Secret, and Sandbox/Production mode in Admin Studio.${ipHint}`;
         initialLedgerEntry.status = 'failed';
         initialLedgerEntry.resultDesc = errMsg;
         initialLedgerEntry.updatedAt = Date.now();
@@ -16105,9 +16058,17 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           amount: creditedAmount,
           currency: requestedCurrency,
           status: 'failed',
-          note: 'SasaPay OAuth token failure during deposit.',
+          note: isThrottleOrDown ? 'SasaPay OAuth temporarily unavailable during deposit.' : 'SasaPay OAuth token failure during deposit.',
         });
-        res.status(502).json({ ok: false, error: errMsg });
+        if (!primaryTokAttempt.ok && primaryTokAttempt.retryAfterSec > 0) {
+          res.setHeader('Retry-After', String(primaryTokAttempt.retryAfterSec));
+        }
+        const statusOut = !primaryTokAttempt.ok && primaryTokAttempt.throttled
+          ? 429
+          : !primaryTokAttempt.ok && primaryTokAttempt.temporaryUnavailable
+          ? 503
+          : 502;
+        res.status(statusOut).json({ ok: false, error: errMsg });
         return;
       }
 
@@ -16253,7 +16214,6 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
 
       let { resp: response, json: data } = await sendStkOnHost(activeBaseUrl, false);
       if (isAuthFailurePayload(response.status, data)) {
-        clearSasaPayTokenCache();
         ({ resp: response, json: data } = await sendStkOnHost(activeBaseUrl, true));
       }
       if (isAuthFailurePayload(response.status, data) && activeBaseUrl.includes('sasapay.app')) {
@@ -16261,7 +16221,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           activeEnv === 'production'
             ? 'https://sandbox.sasapay.app/api/v1'
             : 'https://api.sasapay.app/api/v1';
-        const altAttempt = await requestSasaPayToken(altBase, cleanClientId, cleanClientSecret);
+        const altAttempt = await requestSasaPayToken(altBase, cleanClientId, cleanClientSecret, false);
         if (altAttempt.ok) {
           const altResult = await sendStkOnHost(altBase, false);
           if (!isAuthFailurePayload(altResult.resp.status, altResult.json)) {
@@ -17122,20 +17082,13 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         sasaCfg.paybillCode || sasaCfg.tillCode || sasaCfg.merchantCode || ''
       ).trim();
       const v1Base = resolveSasaPayApiV1Base(sasaCfg.baseUrl);
-      const bases = [v1Base];
-      if (v1Base.includes('sasapay.app')) {
-        bases.push(
-          v1Base.includes('sandbox.sasapay.app')
-            ? 'https://api.sasapay.app/api/v1'
-            : 'https://sandbox.sasapay.app/api/v1'
-        );
-      }
       const queryBodies: Array<Record<string, string>> = [
         { MerchantCode: effectiveMerchant, MpesaReceiptNumber: cleanCode },
         { MerchantCode: effectiveMerchant, TransactionReference: cleanCode },
         { MerchantCode: effectiveMerchant, MerchantTransactionReference: cleanCode },
       ];
-      for (const base of bases) {
+      const base = v1Base;
+      {
         for (const payload of queryBodies) {
           try {
             const token = await getSasaPayToken(base, sasaCfg.apiKey, sasaCfg.secretKey, false);
@@ -17226,8 +17179,11 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
               });
               return;
             }
-          } catch {
-            // Try next candidate base/payload
+          } catch (err) {
+            if ((err as { throttled?: boolean })?.throttled) {
+              break;
+            }
+            // Try next candidate payload
           }
         }
       }
@@ -17329,12 +17285,6 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
   > {
     const primaryBase = resolveSasaPayApiV1Base(cfg.baseUrl);
     const candidateBases = [primaryBase];
-    if (primaryBase.includes('sasapay.app')) {
-      const altBase = primaryBase.includes('sandbox.sasapay.app')
-        ? 'https://api.sasapay.app/api/v1'
-        : 'https://sandbox.sasapay.app/api/v1';
-      if (!candidateBases.includes(altBase)) candidateBases.push(altBase);
-    }
 
     const effectiveMerchant = String(
       merchantCode || cfg.paybillCode || cfg.tillCode || cfg.merchantCode || ''
@@ -17358,7 +17308,6 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       };
       let res = await doReq(false);
       if (res.status === 401) {
-        clearSasaPayTokenCache();
         res = await doReq(true);
       }
       const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;

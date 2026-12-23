@@ -210,6 +210,16 @@ function resolveEffective() {
   };
 }
 
+export function getEffectiveNeonConfig(): {
+  configured: boolean;
+  connString: string;
+  httpSqlUrl: string;
+  host: string;
+} {
+  const eff = resolveEffective();
+  return eff.neon;
+}
+
 function safeHostOf(urlStr: string): string {
   if (!urlStr) return '';
   try {

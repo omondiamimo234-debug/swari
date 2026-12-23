@@ -1142,35 +1142,43 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
 
     setLogoHistory(nextLogoHistory);
 
-    const res = await onSaveBranding({
-      siteName: (overrides.siteName ?? siteName).trim() || 'SwariBet',
-      logoUrl: nextLogoUrl,
-      faviconUrl: nextFaviconUrl,
-      appLogoUrl: nextAppLogoUrl,
-      logoHistory: nextLogoHistory,
-      openingAnimation: overrides.openingAnimation ?? openingAnimation,
-      openingAnimationUrl: (overrides.openingAnimationUrl ?? openingAnimationUrl).trim(),
-      megaJackpotBgUrl: nextMegaUrl,
-      megaJackpotBgType: nextMegaType,
-      dailyJackpotBgUrl: nextDailyUrl,
-      dailyJackpotBgType: nextDailyType,
-      casinoBgUrl: nextCasinoUrl,
-      casinoBgType: nextCasinoType,
-      virtualsBgUrl: nextVirtualsUrl,
-      virtualsBgType: nextVirtualsType,
-      casinoGameImages: nextCasinoGameImages,
-      megaJackpotPrize: Math.max(100, Math.min(10_000_000_000, Math.round(Number(overrides.megaJackpotPrize ?? megaJackpotPrize) || 50_000_000))),
-      megaJackpotStake: Math.max(1, Math.min(1_000_000, Number(Number(overrides.megaJackpotStake ?? megaJackpotStake).toFixed(2)) || 99)),
-      dailyJackpotPrize: Math.max(100, Math.min(10_000_000_000, Math.round(Number(overrides.dailyJackpotPrize ?? dailyJackpotPrize) || 2_500_000))),
-      dailyJackpotStake: Math.max(1, Math.min(1_000_000, Number(Number(overrides.dailyJackpotStake ?? dailyJackpotStake).toFixed(2)) || 50)),
-    });
-    setBusy(false);
-    setStatusMsg({
-      ok: res.ok,
-      text: res.ok
-        ? successText || 'Branding, section backgrounds, and game covers saved permanently.'
-        : res.error || 'Failed to save branding.',
-    });
+    try {
+      const res = await onSaveBranding({
+        siteName: (overrides.siteName ?? siteName).trim() || 'SwariBet',
+        logoUrl: nextLogoUrl,
+        faviconUrl: nextFaviconUrl,
+        appLogoUrl: nextAppLogoUrl,
+        logoHistory: nextLogoHistory,
+        openingAnimation: overrides.openingAnimation ?? openingAnimation,
+        openingAnimationUrl: (overrides.openingAnimationUrl ?? openingAnimationUrl).trim(),
+        megaJackpotBgUrl: nextMegaUrl,
+        megaJackpotBgType: nextMegaType,
+        dailyJackpotBgUrl: nextDailyUrl,
+        dailyJackpotBgType: nextDailyType,
+        casinoBgUrl: nextCasinoUrl,
+        casinoBgType: nextCasinoType,
+        virtualsBgUrl: nextVirtualsUrl,
+        virtualsBgType: nextVirtualsType,
+        casinoGameImages: nextCasinoGameImages,
+        megaJackpotPrize: Math.max(100, Math.min(10_000_000_000, Math.round(Number(overrides.megaJackpotPrize ?? megaJackpotPrize) || 50_000_000))),
+        megaJackpotStake: Math.max(1, Math.min(1_000_000, Number(Number(overrides.megaJackpotStake ?? megaJackpotStake).toFixed(2)) || 99)),
+        dailyJackpotPrize: Math.max(100, Math.min(10_000_000_000, Math.round(Number(overrides.dailyJackpotPrize ?? dailyJackpotPrize) || 2_500_000))),
+        dailyJackpotStake: Math.max(1, Math.min(1_000_000, Number(Number(overrides.dailyJackpotStake ?? dailyJackpotStake).toFixed(2)) || 50)),
+      });
+      setStatusMsg({
+        ok: res.ok,
+        text: res.ok
+          ? successText || 'Branding, section backgrounds, and game covers saved permanently.'
+          : res.error || 'Failed to save branding.',
+      });
+    } catch (err) {
+      setStatusMsg({
+        ok: false,
+        text: err instanceof Error && err.message ? err.message : 'Failed to save branding.',
+      });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleSaveBrandSubmit = async (e: React.FormEvent) => {
@@ -1182,25 +1190,33 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     e.preventDefault();
     setBusy(true);
     setStatusMsg(null);
-    const mType = isVideoMedia(slideImageUrl, slideMediaType) ? 'video' : 'image';
-    const res = await onAddSlide({
-      kicker: slideKicker.trim(),
-      title: slideTitle.trim(),
-      subtitle: slideSubtitle.trim(),
-      imageUrl: slideImageUrl.trim(),
-      mediaType: mType,
-      ctaLabel: slideCtaLabel.trim() || 'Play Now',
-      target: slideTarget,
-    });
-    setBusy(false);
-    if (res.ok) {
-      setSlideTitle('');
-      setSlideSubtitle('');
-      setSlideImageUrl('');
-      setSlideMediaType('image');
-      setStatusMsg({ ok: true, text: 'Slideshow poster published to the homepage hero.' });
-    } else {
-      setStatusMsg({ ok: false, text: res.error || 'Failed to publish slideshow poster.' });
+    try {
+      const mType = isVideoMedia(slideImageUrl, slideMediaType) ? 'video' : 'image';
+      const res = await onAddSlide({
+        kicker: slideKicker.trim(),
+        title: slideTitle.trim(),
+        subtitle: slideSubtitle.trim(),
+        imageUrl: slideImageUrl.trim(),
+        mediaType: mType,
+        ctaLabel: slideCtaLabel.trim() || 'Play Now',
+        target: slideTarget,
+      });
+      if (res.ok) {
+        setSlideTitle('');
+        setSlideSubtitle('');
+        setSlideImageUrl('');
+        setSlideMediaType('image');
+        setStatusMsg({ ok: true, text: 'Slideshow poster published to the homepage hero.' });
+      } else {
+        setStatusMsg({ ok: false, text: res.error || 'Failed to publish slideshow poster.' });
+      }
+    } catch (err) {
+      setStatusMsg({
+        ok: false,
+        text: err instanceof Error && err.message ? err.message : 'Failed to publish slideshow poster.',
+      });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1208,25 +1224,33 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     e.preventDefault();
     setBusy(true);
     setStatusMsg(null);
-    const mType = isVideoMedia(advImageUrl, advMediaType) ? 'video' : 'image';
-    const res = await onAddAdvert({
-      badge: advBadge.trim(),
-      title: advTitle.trim(),
-      subtitle: advSubtitle.trim(),
-      imageUrl: advImageUrl.trim(),
-      mediaType: mType,
-      ctaLabel: advCtaLabel.trim() || 'Play Now',
-      target: advTarget,
-    });
-    setBusy(false);
-    if (res.ok) {
-      setAdvTitle('');
-      setAdvSubtitle('');
-      setAdvImageUrl('');
-      setAdvMediaType('image');
-      setStatusMsg({ ok: true, text: 'Advert poster published to the sportsbook feed.' });
-    } else {
-      setStatusMsg({ ok: false, text: res.error || 'Failed to publish advert poster.' });
+    try {
+      const mType = isVideoMedia(advImageUrl, advMediaType) ? 'video' : 'image';
+      const res = await onAddAdvert({
+        badge: advBadge.trim(),
+        title: advTitle.trim(),
+        subtitle: advSubtitle.trim(),
+        imageUrl: advImageUrl.trim(),
+        mediaType: mType,
+        ctaLabel: advCtaLabel.trim() || 'Play Now',
+        target: advTarget,
+      });
+      if (res.ok) {
+        setAdvTitle('');
+        setAdvSubtitle('');
+        setAdvImageUrl('');
+        setAdvMediaType('image');
+        setStatusMsg({ ok: true, text: 'Advert poster published to the sportsbook feed.' });
+      } else {
+        setStatusMsg({ ok: false, text: res.error || 'Failed to publish advert poster.' });
+      }
+    } catch (err) {
+      setStatusMsg({
+        ok: false,
+        text: err instanceof Error && err.message ? err.message : 'Failed to publish advert poster.',
+      });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1234,29 +1258,37 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     e.preventDefault();
     setBusy(true);
     setStatusMsg(null);
-    const mType = isVideoMedia(flashImageUrl, flashMediaType) ? 'video' : 'image';
-    const res = await onAddFlashAdvert({
-      title: flashTitle.trim(),
-      message: flashMessage.trim(),
-      imageUrl: flashImageUrl.trim(),
-      mediaType: flashImageUrl.trim() ? mType : undefined,
-      ctaLabel: flashCtaLabel.trim() || 'Check Offer',
-      target: flashTarget,
-      durationSeconds: flashDuration,
-      repeatSeconds: flashRepeat,
-    });
-    setBusy(false);
-    if (res.ok) {
-      setFlashTitle('');
-      setFlashMessage('');
-      setFlashImageUrl('');
-      setFlashMediaType('image');
-      setStatusMsg({
-        ok: true,
-        text: `Flash advert activated (displays ${Math.max(3, Math.min(30, flashDuration))}s, repeats every ${Math.max(15, Math.min(86400, flashRepeat))}s).`,
+    try {
+      const mType = isVideoMedia(flashImageUrl, flashMediaType) ? 'video' : 'image';
+      const res = await onAddFlashAdvert({
+        title: flashTitle.trim(),
+        message: flashMessage.trim(),
+        imageUrl: flashImageUrl.trim(),
+        mediaType: flashImageUrl.trim() ? mType : undefined,
+        ctaLabel: flashCtaLabel.trim() || 'Check Offer',
+        target: flashTarget,
+        durationSeconds: flashDuration,
+        repeatSeconds: flashRepeat,
       });
-    } else {
-      setStatusMsg({ ok: false, text: res.error || 'Failed to add flash advert.' });
+      if (res.ok) {
+        setFlashTitle('');
+        setFlashMessage('');
+        setFlashImageUrl('');
+        setFlashMediaType('image');
+        setStatusMsg({
+          ok: true,
+          text: `Flash advert activated (displays ${Math.max(3, Math.min(30, flashDuration))}s, repeats every ${Math.max(15, Math.min(86400, flashRepeat))}s).`,
+        });
+      } else {
+        setStatusMsg({ ok: false, text: res.error || 'Failed to add flash advert.' });
+      }
+    } catch (err) {
+      setStatusMsg({
+        ok: false,
+        text: err instanceof Error && err.message ? err.message : 'Failed to add flash advert.',
+      });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1264,11 +1296,19 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     const paused = siteConfig.flashAdverts.filter((f) => !f.active);
     if (paused.length === 0) return;
     setBusy(true);
-    for (const f of paused) {
-      await onToggleFlashAdvert(f.id, true);
+    try {
+      for (const f of paused) {
+        await onToggleFlashAdvert(f.id, true);
+      }
+      setStatusMsg({ ok: true, text: `Activated ${paused.length} flash advert(s) live on screen.` });
+    } catch (err) {
+      setStatusMsg({
+        ok: false,
+        text: err instanceof Error && err.message ? err.message : 'Failed to activate flash adverts.',
+      });
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
-    setStatusMsg({ ok: true, text: `Activated ${paused.length} flash advert(s) live on screen.` });
   };
 
   const sanitizePaymentMapForSave = (src = paymentForm) => {
@@ -1341,18 +1381,26 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     e.preventDefault();
     setBusy(true);
     setStatusMsg(null);
-    const res = await onSaveIntegrations({
-      payment: sanitizePaymentMapForSave(),
-      sports: buildSportsPayloadForSave(),
-      updatedAtIso: new Date().toISOString(),
-    });
-    setBusy(false);
-    setStatusMsg({
-      ok: res.ok,
-      text: res.ok
-        ? 'All payment gateways and sports API settings saved permanently.'
-        : res.error || 'Failed to save API integrations.',
-    });
+    try {
+      const res = await onSaveIntegrations({
+        payment: sanitizePaymentMapForSave(),
+        sports: buildSportsPayloadForSave(),
+        updatedAtIso: new Date().toISOString(),
+      });
+      setStatusMsg({
+        ok: res.ok,
+        text: res.ok
+          ? 'All payment gateways and sports API settings saved permanently.'
+          : res.error || 'Failed to save API integrations.',
+      });
+    } catch (err) {
+      setStatusMsg({
+        ok: false,
+        text: err instanceof Error && err.message ? err.message : 'Failed to save API integrations.',
+      });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleToggleSingleGateway = async (providerId: PaymentProviderId) => {
@@ -1371,18 +1419,29 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     setPaymentForm(nextPayment);
     setTogglingGateway(providerId);
     setStatusMsg(null);
-    const res = await onSaveIntegrations({
-      payment: sanitizePaymentMapForSave(nextPayment),
-      sports: buildSportsPayloadForSave(),
-      updatedAtIso: new Date().toISOString(),
-    });
-    setTogglingGateway(null);
-    setStatusMsg({
-      ok: res.ok,
-      text: res.ok
-        ? `${current.label} is now ${nextEnabled ? 'ACTIVE' : 'DEACTIVATED'}.`
-        : res.error || `Could not update ${current.label} status.`,
-    });
+    try {
+      const res = await onSaveIntegrations({
+        payment: sanitizePaymentMapForSave(nextPayment),
+        sports: buildSportsPayloadForSave(),
+        updatedAtIso: new Date().toISOString(),
+      });
+      setStatusMsg({
+        ok: res.ok,
+        text: res.ok
+          ? `${current.label} is now ${nextEnabled ? 'ACTIVE' : 'DEACTIVATED'}.`
+          : res.error || `Could not update ${current.label} status.`,
+      });
+    } catch (err) {
+      setStatusMsg({
+        ok: false,
+        text:
+          err instanceof Error && err.message
+            ? err.message
+            : `Could not update ${current.label} status.`,
+      });
+    } finally {
+      setTogglingGateway(null);
+    }
   };
 
   const fetchOutboundIp = useCallback(async (forceRefresh = false) => {
@@ -5866,27 +5925,35 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               if (!onBroadcastNotification) return;
               setBusy(true);
               setStatusMsg(null);
-              const res = await onBroadcastNotification({
-                title: notifTitle.trim(),
-                body: notifBody.trim(),
-                url: notifUrl,
-                playSound: notifPlaySound,
-                variant: notifVariant,
-              });
-              setBusy(false);
-              if (res.ok) {
-                const emailSummary = res.emailConfigured
-                  ? ` · ${res.emailSent ?? 0} Gmail email(s) sent`
-                  : ' · Gmail not configured yet (set GMAIL_USER & GMAIL_APP_PASSWORD)';
-                setStatusMsg({
-                  ok: true,
-                  text: `Notification sent: ${res.deliveredClients ?? 0} live screen(s) · ${res.pushSent ?? 0} web push device(s)${emailSummary}.`,
+              try {
+                const res = await onBroadcastNotification({
+                  title: notifTitle.trim(),
+                  body: notifBody.trim(),
+                  url: notifUrl,
+                  playSound: notifPlaySound,
+                  variant: notifVariant,
                 });
-                setNotifTitle('');
-                setNotifBody('');
-                void loadSentNotifications();
-              } else {
-                setStatusMsg({ ok: false, text: res.error || 'Could not send notification.' });
+                if (res.ok) {
+                  const emailSummary = res.emailConfigured
+                    ? ` · ${res.emailSent ?? 0} Gmail email(s) sent`
+                    : ' · Gmail not configured yet (set GMAIL_USER & GMAIL_APP_PASSWORD)';
+                  setStatusMsg({
+                    ok: true,
+                    text: `Notification sent: ${res.deliveredClients ?? 0} live screen(s) · ${res.pushSent ?? 0} web push device(s)${emailSummary}.`,
+                  });
+                  setNotifTitle('');
+                  setNotifBody('');
+                  void loadSentNotifications();
+                } else {
+                  setStatusMsg({ ok: false, text: res.error || 'Could not send notification.' });
+                }
+              } catch (err) {
+                setStatusMsg({
+                  ok: false,
+                  text: err instanceof Error && err.message ? err.message : 'Could not send notification.',
+                });
+              } finally {
+                setBusy(false);
               }
             }}
             className="grid grid-cols-1 md:grid-cols-2 gap-4"

@@ -102,7 +102,13 @@ interface WalletModalProps {
       channel?: SasaPayChannelId;
       networkCode?: string;
       checkoutMode?: 'collection' | 'payment_link';
+      signal?: AbortSignal;
     }
+  ) => Promise<WalletActionResult>;
+  onVerifyMpesaCode?: (
+    code: string,
+    amount?: number,
+    phone?: string
   ) => Promise<WalletActionResult>;
   onWithdraw: (
     amount: number,
@@ -152,6 +158,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   depositAccounts = [],
   transactions,
   onDeposit,
+  onVerifyMpesaCode,
   onWithdraw,
   onChangeCountry,
   onManualDepositSubmitted,
@@ -216,11 +223,27 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const [depositProcessing, setDepositProcessing] = useState(false);
   const [withdrawProcessing, setWithdrawProcessing] = useState(false);
   const autoReturnTimerRef = useRef<number | null>(null);
+  const depositAbortRef = useRef<AbortController | null>(null);
+  const verifyCodeInputRef = useRef<HTMLInputElement | null>(null);
+  const [verifyCodeOpen, setVerifyCodeOpen] = useState(false);
+  const [verifyCodeInput, setVerifyCodeInput] = useState('');
+  const [verifyAmountInput, setVerifyAmountInput] = useState('');
+  const [verifyCodeBusy, setVerifyCodeBusy] = useState(false);
+  const [verifyCodeNotice, setVerifyCodeNotice] = useState<{
+    type: 'ok' | 'err' | 'pending';
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
-    if (!isOpen && autoReturnTimerRef.current !== null) {
-      window.clearTimeout(autoReturnTimerRef.current);
-      autoReturnTimerRef.current = null;
+    if (!isOpen) {
+      if (autoReturnTimerRef.current !== null) {
+        window.clearTimeout(autoReturnTimerRef.current);
+        autoReturnTimerRef.current = null;
+      }
+      if (depositAbortRef.current) {
+        depositAbortRef.current.abort();
+        depositAbortRef.current = null;
+      }
     }
     return () => {
       if (autoReturnTimerRef.current !== null) {
@@ -657,6 +680,11 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         : undefined;
 
     const depositProvider: PaymentProviderId = isAstroPayDeposit ? 'astropay' : 'sasapay';
+    if (depositAbortRef.current) {
+      depositAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    depositAbortRef.current = controller;
     setDepositProcessing(true);
     try {
       const res = await onDeposit(numericAmount, phoneToSend, depositProvider, {
@@ -666,9 +694,17 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         channel: selectedDepositMethod,
         ...(netCode && !isAstroPayDeposit ? { networkCode: netCode } : {}),
         ...(isHostedDepositSelected ? { checkoutMode: 'payment_link' } : {}),
+        signal: controller.signal,
       });
       if (!res.ok) {
-        setDepositNotice({ type: 'err', text: res.error || 'Could not process deposit.' });
+        setDepositNotice({
+          type: res.status === 'pending' ? 'pending' : 'err',
+          text: res.error || 'Could not process deposit.',
+        });
+        if (res.status === 'pending' && !isAstroPayDeposit) {
+          setVerifyCodeOpen(true);
+          if (!verifyAmountInput) setVerifyAmountInput(amountInput);
+        }
         return;
       }
       const isPending = res.status === 'pending' || Boolean(res.authorizationUrl);
@@ -697,7 +733,84 @@ export const WalletModal: React.FC<WalletModalProps> = ({
         }, 2200);
       }
     } finally {
+      if (depositAbortRef.current === controller) {
+        depositAbortRef.current = null;
+      }
       setDepositProcessing(false);
+    }
+  };
+
+  const handleStopWaitingAndEnterCode = () => {
+    if (depositAbortRef.current) {
+      depositAbortRef.current.abort();
+      depositAbortRef.current = null;
+    }
+    setDepositProcessing(false);
+    setVerifyCodeOpen(true);
+    setVerifyAmountInput((cur) => cur || amountInput);
+    setVerifyCodeNotice(null);
+    setDepositNotice({
+      type: 'pending',
+      text: 'Stopped waiting for prompt. If M-Pesa deducted money, enter your confirmation code below to verify and credit your wallet.',
+    });
+    window.setTimeout(() => verifyCodeInputRef.current?.focus(), 60);
+  };
+
+  const handleVerifyMpesaCodeClick = async () => {
+    if (!isLoggedIn) {
+      onLogin(phoneInput);
+      return;
+    }
+    if (!onVerifyMpesaCode) return;
+    const cleanCode = verifyCodeInput.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{6,48}$/.test(cleanCode)) {
+      setVerifyCodeNotice({
+        type: 'err',
+        text: 'Enter your M-Pesa confirmation code (6–48 letters/numbers, e.g. SLK84ABCD2).',
+      });
+      return;
+    }
+    const parsedAmt = Number(verifyAmountInput || amountInput || 0);
+    setVerifyCodeBusy(true);
+    setVerifyCodeNotice(null);
+    try {
+      const res = await onVerifyMpesaCode(
+        cleanCode,
+        Number.isFinite(parsedAmt) && parsedAmt >= 1 ? parsedAmt : undefined,
+        phoneInput.trim() || undefined
+      );
+      if (!res.ok) {
+        setVerifyCodeNotice({
+          type: 'err',
+          text: res.error || 'Could not verify that code yet. Please include the amount paid.',
+        });
+        return;
+      }
+      if (res.status === 'pending_review' || res.status === 'pending') {
+        setVerifyCodeNotice({
+          type: 'pending',
+          text:
+            res.message ||
+            `Code ${cleanCode} logged for verification. Your balance will update once confirmed.`,
+        });
+        return;
+      }
+      setVerifyCodeInput('');
+      setVerifyCodeNotice({
+        type: 'ok',
+        text: res.message || `Verified! ${cleanCode} credited to your wallet.`,
+      });
+      setDepositNotice({
+        type: 'ok',
+        text: res.message || `Verified! ${cleanCode} credited to your wallet.`,
+      });
+    } catch (err) {
+      setVerifyCodeNotice({
+        type: 'err',
+        text: err instanceof Error && err.message ? err.message : 'Verification failed. Try again.',
+      });
+    } finally {
+      setVerifyCodeBusy(false);
     }
   };
 
@@ -1148,6 +1261,16 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 </span>
                 {!depositProcessing && <ArrowRight className="w-4 h-4" />}
               </button>
+
+              {depositProcessing && (
+                <button
+                  type="button"
+                  onClick={handleStopWaitingAndEnterCode}
+                  className="w-full min-h-[38px] rounded-xl border border-[#FFB020]/50 bg-[#FFB020]/10 hover:bg-[#FFB020]/20 text-[12px] font-bold text-[#FFB020] transition-colors cursor-pointer"
+                >
+                  Stop Waiting &amp; Enter M-Pesa Code
+                </button>
+              )}
             </>
           ) : (
             /* Manual Paybill / Bank Account Flow */
@@ -1277,6 +1400,95 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   </span>
                 </div>
               ))}
+            </div>
+          )}
+
+          {isLoggedIn && onVerifyMpesaCode && (
+            <div className="rounded-xl border border-[#30445F] bg-[#071426] p-3 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setVerifyCodeOpen((v) => {
+                    const next = !v;
+                    if (next) {
+                      setVerifyAmountInput((cur) => cur || amountInput);
+                      window.setTimeout(() => verifyCodeInputRef.current?.focus(), 60);
+                    }
+                    return next;
+                  });
+                }}
+                className="flex items-center justify-between gap-2 text-left w-full cursor-pointer"
+              >
+                <span className="flex items-center gap-2 text-xs font-bold text-[#A3F500]">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  Already paid? Verify M-Pesa Code
+                </span>
+                <span className="text-[10px] font-semibold text-[#AAB6C8]">
+                  {verifyCodeOpen ? 'Hide' : 'Recover funds'}
+                </span>
+              </button>
+
+              {verifyCodeOpen && (
+                <div className="flex flex-col gap-2 pt-1 border-t border-[#30445F]/70">
+                  <p className="text-[11px] text-[#AAB6C8] leading-snug">
+                    If M-Pesa deducted money but your wallet did not update, paste the confirmation code from your SMS (e.g. <span className="font-mono text-white">SLK84ABCD2</span>).
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      ref={verifyCodeInputRef}
+                      type="text"
+                      value={verifyCodeInput}
+                      onChange={(e) => {
+                        setVerifyCodeInput(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''));
+                        setVerifyCodeNotice(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleVerifyMpesaCodeClick();
+                        }
+                      }}
+                      placeholder="M-Pesa Code"
+                      maxLength={48}
+                      className="sm:col-span-2 sb-input w-full rounded-xl px-3 py-2 text-xs font-mono uppercase tracking-wide"
+                    />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={verifyAmountInput}
+                      onChange={(e) => setVerifyAmountInput(sanitizeWholeAmount(e.target.value))}
+                      placeholder={`Amount (${selectedCountry.currency})`}
+                      className="sb-input w-full rounded-xl px-3 py-2 text-xs font-mono"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={verifyCodeBusy || !verifyCodeInput.trim()}
+                    onClick={() => void handleVerifyMpesaCodeClick()}
+                    className="w-full min-h-[40px] rounded-xl bg-[#A3F500] hover:bg-[#b5ff1f] text-[#071426] font-extrabold text-xs disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    {verifyCodeBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                    )}
+                    <span>{verifyCodeBusy ? 'Verifying with SasaPay...' : 'Verify & Credit Wallet'}</span>
+                  </button>
+                  {verifyCodeNotice && (
+                    <div
+                      className={`rounded-lg px-2.5 py-2 text-[11px] font-semibold border ${
+                        verifyCodeNotice.type === 'ok'
+                          ? 'bg-[#22C55E]/15 border-[#22C55E]/40 text-[#86EFAC]'
+                          : verifyCodeNotice.type === 'pending'
+                          ? 'bg-[#FFB020]/15 border-[#FFB020]/40 text-[#FDE68A]'
+                          : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#FCA5A5]'
+                      }`}
+                    >
+                      {verifyCodeNotice.text}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

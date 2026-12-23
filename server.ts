@@ -15930,6 +15930,11 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       }
 
       initialLedgerEntry.providerRef = String(providerRef);
+      if (data.TransactionReference && !initialLedgerEntry.merchantTransactionRef) {
+        initialLedgerEntry.merchantTransactionRef = String(data.TransactionReference);
+      } else if (data.TransactionReference && String(data.TransactionReference).trim() !== reference) {
+        // Keep our own reference in merchantTransactionRef if SasaPay expects it, while aliasing theirs
+      }
       initialLedgerEntry.resultDesc = data.detail || data.CustomerMessage || `SasaPay ${channel.toUpperCase()} prompt sent.`;
       initialLedgerEntry.updatedAt = Date.now();
       savePaymentLedgerEntry(initialLedgerEntry, String(providerRef), data.MerchantRequestID, data.TransactionReference);
@@ -16574,6 +16579,363 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     });
   });
 
+  // Authenticated M-Pesa receipt / reference recovery endpoint.
+  // Verifies server-to-server against SasaPay (or existing user-owned ledger entry) before crediting ONCE.
+  // Never credits unverified codes; falls back to an idempotent manual verification request for Admin review.
+  const verifyCodeRateLimit = createFinancialRateLimiter({ windowMs: 60_000, max: 10, name: 'verify-code' });
+  app.post('/api/mpesa/verify-code', requireFirebaseAuth, verifyCodeRateLimit, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
+    const rawCode = String(req.body?.code || req.body?.receiptNumber || req.body?.reference || '').trim().toUpperCase();
+    const cleanCode = rawCode.replace(/[^A-Z0-9_-]/g, '').slice(0, 48);
+    const requestedAmount = Number(req.body?.amount);
+    const rawPhone = String(req.body?.phone || '').trim().slice(0, 32);
+
+    if (!cleanCode || cleanCode.length < 6) {
+      res.status(400).json({
+        ok: false,
+        error: 'Enter a valid M-Pesa confirmation code or transaction reference (at least 6 characters).',
+      });
+      return;
+    }
+
+    const receiptOwner = usedProviderReceipts.get(cleanCode);
+    if (receiptOwner) {
+      const ownerEntry = paymentLedger.get(receiptOwner);
+      if (ownerEntry && ownerEntry.uid !== authUser.uid) {
+        res.status(403).json({
+          ok: false,
+          error: 'This M-Pesa confirmation code has already been credited to another account.',
+        });
+        return;
+      }
+      if (ownerEntry) {
+        if (!ownerEntry.creditedOnServer || ownerEntry.walletCreditStatus !== 'credited') {
+          onPaymentEntryFinalized?.(ownerEntry);
+          const p = inFlightDepositPromises.get(ownerEntry.reference);
+          if (p) await p;
+        }
+        const w =
+          playersWalletStore.get(authUser.uid) ||
+          (await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid));
+        res.json({
+          ok: true,
+          status: 'completed',
+          alreadyCredited: true,
+          receiptNumber: ownerEntry.receiptNumber || cleanCode,
+          wallet: w,
+          welcomeBonus: buildWelcomeBonusSummary(w),
+          message: `Code ${cleanCode} is confirmed and already credited to your SwariBet wallet.`,
+        });
+        return;
+      }
+    }
+
+    // 1. Check existing paymentLedger entries matching this code/reference/alias
+    let matchedEntry: PaymentLedgerEntry | undefined = paymentLedger.get(cleanCode);
+    if (!matchedEntry) {
+      for (const e of paymentLedger.values()) {
+        if (!e || e.type !== 'deposit') continue;
+        if (
+          (e.receiptNumber && e.receiptNumber.toUpperCase() === cleanCode) ||
+          e.reference.toUpperCase() === cleanCode ||
+          (e.providerRef && e.providerRef.toUpperCase() === cleanCode) ||
+          (e.merchantTransactionRef && e.merchantTransactionRef.toUpperCase() === cleanCode) ||
+          (Array.isArray(e.providerAliases) && e.providerAliases.some((a) => a.toUpperCase() === cleanCode))
+        ) {
+          matchedEntry = e;
+          break;
+        }
+      }
+    }
+
+    if (matchedEntry && matchedEntry.uid !== authUser.uid) {
+      res.status(403).json({
+        ok: false,
+        error: 'This transaction reference belongs to a different account.',
+      });
+      return;
+    }
+
+    const sasaCfg = getGatewayRuntimeConfig('sasapay');
+
+    if (matchedEntry) {
+      if (matchedEntry.status === 'pending' && matchedEntry.provider === 'sasapay' && sasaCfg.apiKey && sasaCfg.secretKey) {
+        await verifyAndFinalizeSasaPayDeposit(matchedEntry, sasaCfg, `player-code:${cleanCode}`);
+      }
+      if (matchedEntry.status === 'completed') {
+        if (!matchedEntry.creditedOnServer || matchedEntry.walletCreditStatus !== 'credited') {
+          onPaymentEntryFinalized?.(matchedEntry);
+        }
+        const pendingP = inFlightDepositPromises.get(matchedEntry.reference);
+        if (pendingP) await pendingP;
+        const pendingChain = durableWalletStepChains.get(authUser.uid);
+        if (pendingChain) await pendingChain.catch(() => {});
+        const w =
+          playersWalletStore.get(authUser.uid) ||
+          (await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid));
+        const creditAmt = Number(matchedEntry.creditedAmount ?? matchedEntry.amount);
+        res.json({
+          ok: true,
+          status: 'completed',
+          receiptNumber: matchedEntry.receiptNumber || cleanCode,
+          creditedAmount: creditAmt,
+          walletCreditStatus: matchedEntry.walletCreditStatus || 'credited',
+          wallet: w,
+          welcomeBonus: buildWelcomeBonusSummary(w),
+          message: `Verified ${matchedEntry.receiptNumber || cleanCode}! KES ${creditAmt.toLocaleString('en-KE')} is in your SwariBet wallet.`,
+        });
+        return;
+      }
+    }
+
+    // 2. Re-verify up to 5 of this player's own recent pending/uncredited SasaPay deposits live
+    if (sasaCfg.apiKey && sasaCfg.secretKey) {
+      const seenRefs = new Set<string>();
+      const myRecentPending: PaymentLedgerEntry[] = [];
+      for (const e of paymentLedger.values()) {
+        if (
+          !e?.reference ||
+          seenRefs.has(e.reference) ||
+          e.uid !== authUser.uid ||
+          e.type !== 'deposit' ||
+          e.provider !== 'sasapay'
+        ) {
+          continue;
+        }
+        seenRefs.add(e.reference);
+        if (e.status === 'pending' || (e.status === 'completed' && !e.creditedOnServer)) {
+          myRecentPending.push(e);
+        }
+      }
+      myRecentPending.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      for (const cand of myRecentPending.slice(0, 5)) {
+        if (cand.status === 'pending') {
+          await verifyAndFinalizeSasaPayDeposit(cand, sasaCfg, `player-code-scan:${cleanCode}`);
+        }
+        if (cand.status === 'completed') {
+          if (!cand.creditedOnServer || cand.walletCreditStatus !== 'credited') {
+            onPaymentEntryFinalized?.(cand);
+          }
+          const pp = inFlightDepositPromises.get(cand.reference);
+          if (pp) await pp;
+          const matchesReceipt =
+            cand.receiptNumber?.toUpperCase() === cleanCode ||
+            cand.reference.toUpperCase() === cleanCode ||
+            cand.providerRef?.toUpperCase() === cleanCode;
+          if (matchesReceipt || myRecentPending.length === 1) {
+            const w =
+              playersWalletStore.get(authUser.uid) ||
+              (await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid));
+            const creditAmt = Number(cand.creditedAmount ?? cand.amount);
+            res.json({
+              ok: true,
+              status: 'completed',
+              receiptNumber: cand.receiptNumber || cleanCode,
+              creditedAmount: creditAmt,
+              walletCreditStatus: cand.walletCreditStatus || 'credited',
+              wallet: w,
+              welcomeBonus: buildWelcomeBonusSummary(w),
+              message: `Verified ${cand.receiptNumber || cleanCode}! KES ${creditAmt.toLocaleString('en-KE')} credited to your wallet.`,
+            });
+            return;
+          }
+        }
+      }
+
+      // 3. Direct SasaPay lookup by M-Pesa receipt code / transaction reference
+      const effectiveMerchant = String(
+        sasaCfg.paybillCode || sasaCfg.tillCode || sasaCfg.merchantCode || ''
+      ).trim();
+      const v1Base = resolveSasaPayApiV1Base(sasaCfg.baseUrl);
+      const bases = [v1Base];
+      if (v1Base.includes('sasapay.app')) {
+        bases.push(
+          v1Base.includes('sandbox.sasapay.app')
+            ? 'https://api.sasapay.app/api/v1'
+            : 'https://sandbox.sasapay.app/api/v1'
+        );
+      }
+      const queryBodies: Array<Record<string, string>> = [
+        { MerchantCode: effectiveMerchant, MpesaReceiptNumber: cleanCode },
+        { MerchantCode: effectiveMerchant, TransactionReference: cleanCode },
+        { MerchantCode: effectiveMerchant, MerchantTransactionReference: cleanCode },
+      ];
+      for (const base of bases) {
+        for (const payload of queryBodies) {
+          try {
+            const token = await getSasaPayToken(base, sasaCfg.apiKey, sasaCfg.secretKey, false);
+            const r = await fetch(`${base}/transactions/status/`, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+                Accept: 'application/json',
+              },
+              body: JSON.stringify(payload),
+              signal: AbortSignal.timeout(8000),
+            });
+            if (!r.ok) continue;
+            const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+            if (j.status === false || !j.data || typeof j.data !== 'object') continue;
+            const parsed = extractSasaPayStatusResult(j);
+            const merchantOk =
+              !effectiveMerchant || !parsed.merchantCode || parsed.merchantCode === effectiveMerchant;
+            const verifiedAmt = parsed.amount !== undefined && Number.isFinite(parsed.amount) ? parsed.amount : 0;
+            const verifiedReceipt = (parsed.receiptNumber || cleanCode).trim().toUpperCase();
+            if (parsed.status === 'completed' && merchantOk && verifiedAmt > 0 && verifiedReceipt) {
+              if (usedProviderReceipts.has(verifiedReceipt)) {
+                const existingRef = usedProviderReceipts.get(verifiedReceipt)!;
+                const existingEntry = paymentLedger.get(existingRef);
+                if (existingEntry && existingEntry.uid !== authUser.uid) {
+                  res.status(403).json({
+                    ok: false,
+                    error: 'This M-Pesa receipt code has already been credited to another account.',
+                  });
+                  return;
+                }
+              }
+              const sasaSettings = sasaPayStore.getSettings();
+              const feeQuote = computeDepositFee(verifiedAmt, sasaSettings.limits);
+              const creditedAmount = Number(feeQuote.creditAmount.toFixed(2));
+              const recoveryRef = `SWARIREC_${verifiedReceipt}`;
+              const recoveryEntry: PaymentLedgerEntry = {
+                reference: recoveryRef,
+                merchantTransactionRef: cleanCode,
+                uid: authUser.uid,
+                provider: 'sasapay',
+                type: 'deposit',
+                flow: 'sasapay-c2b',
+                channel: 'mpesa',
+                amount: verifiedAmt,
+                creditedAmount,
+                fee: feeQuote.fee,
+                phone: rawPhone,
+                currency: parsed.currency || 'KES',
+                countryCode: 'KE',
+                merchantCode: effectiveMerchant,
+                status: 'completed',
+                receiptNumber: verifiedReceipt,
+                resultDesc: `Recovered & verified via M-Pesa code ${verifiedReceipt}.`,
+                walletCreditStatus: 'pending',
+                updatedAt: Date.now(),
+              };
+              usedProviderReceipts.set(verifiedReceipt, recoveryRef);
+              finalizePaymentLedgerEntry(recoveryEntry);
+              const rp = inFlightDepositPromises.get(recoveryRef);
+              if (rp) await rp;
+              const pendingChain = durableWalletStepChains.get(authUser.uid);
+              if (pendingChain) await pendingChain.catch(() => {});
+              const w =
+                playersWalletStore.get(authUser.uid) ||
+                (await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid));
+              recordFinancialAudit({
+                event: 'deposit_completed',
+                reference: recoveryRef,
+                uid: authUser.uid,
+                actorEmail: authUser.email,
+                amount: creditedAmount,
+                fee: feeQuote.fee,
+                currency: parsed.currency || 'KES',
+                status: 'completed',
+                note: `Player recovered paid deposit via M-Pesa code ${verifiedReceipt}.`,
+              });
+              res.json({
+                ok: true,
+                status: 'completed',
+                receiptNumber: verifiedReceipt,
+                creditedAmount,
+                walletCreditStatus: recoveryEntry.walletCreditStatus || 'credited',
+                wallet: w,
+                welcomeBonus: buildWelcomeBonusSummary(w),
+                message: `Verified M-Pesa code ${verifiedReceipt}! KES ${creditedAmount.toLocaleString('en-KE')} credited to your wallet.`,
+              });
+              return;
+            }
+          } catch {
+            // Try next candidate base/payload
+          }
+        }
+      }
+    }
+
+    // 4. Not yet confirmable live via SasaPay API — queue idempotent Admin verification request
+    // (NEVER credit unverified money automatically!)
+    const existingManual = manualDepositsStore.find(
+      (m) => m.referenceCode.toUpperCase() === cleanCode
+    );
+    if (existingManual) {
+      if (existingManual.userId !== authUser.uid) {
+        res.status(403).json({
+          ok: false,
+          error: 'This M-Pesa confirmation code has already been submitted by another account.',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        status: existingManual.status === 'approved' ? 'completed' : 'pending_review',
+        message:
+          existingManual.status === 'approved'
+            ? `Code ${cleanCode} is approved! Refresh your wallet to see your updated balance.`
+            : `Code ${cleanCode} is already submitted for verification. Our team will confirm with SasaPay/M-Pesa and credit your wallet shortly.`,
+      });
+      return;
+    }
+
+    const validManualAmt =
+      Number.isFinite(requestedAmount) && requestedAmount >= 1 && requestedAmount <= 250_000
+        ? Number(requestedAmount.toFixed(2))
+        : matchedEntry
+        ? Number(matchedEntry.creditedAmount ?? matchedEntry.amount)
+        : 0;
+
+    if (validManualAmt >= 1) {
+      const nowIso = new Date().toISOString();
+      const reviewRecord: ServerManualDepositRequest = {
+        id: `mdep_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+        userId: authUser.uid,
+        userEmail: authUser.email,
+        userPhone: rawPhone || matchedEntry?.phone || '',
+        accountId: 'sasapay_code_recovery',
+        accountLabel: 'M-Pesa Code Recovery (SasaPay)',
+        countryCode: 'KE',
+        currency: 'KES',
+        amount: validManualAmt,
+        referenceCode: cleanCode,
+        senderPhoneOrName: rawPhone || authUser.email || 'M-Pesa Code Claim',
+        status: 'pending',
+        creditedToWallet: false,
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
+      };
+      manualDepositsStore = [reviewRecord, ...manualDepositsStore].slice(0, 500);
+      persistManualDepositsSync();
+      void mirrorAdminDocSet('manualDeposits', reviewRecord.id, reviewRecord as unknown as Record<string, unknown>).catch(() => {});
+      recordFinancialAudit({
+        event: 'deposit_initiated',
+        reference: cleanCode,
+        uid: authUser.uid,
+        actorEmail: authUser.email,
+        amount: validManualAmt,
+        currency: 'KES',
+        status: 'pending_review',
+        note: `Submitted M-Pesa code ${cleanCode} for manual SasaPay verification.`,
+      });
+      res.json({
+        ok: true,
+        status: 'pending_review',
+        message: `SasaPay has not confirmed code ${cleanCode} yet. We saved your request (KES ${validManualAmt.toLocaleString('en-KE')}) for instant verification—once confirmed, your wallet will be credited automatically.`,
+      });
+      return;
+    }
+
+    res.status(404).json({
+      ok: false,
+      error: `We could not verify code ${cleanCode} with SasaPay yet. Enter the exact amount you sent (KES) along with your M-Pesa code so we can log it for instant verification.`,
+    });
+  });
+
   // Shared fail-closed SasaPay status helper:
   // 1. Queries SasaPay's REAL synchronous endpoint POST /api/v1/transactions/status/
   //    using { MerchantCode, MerchantTransactionReference } (instant HTTP 200 JSON).
@@ -16632,19 +16994,29 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     let lastHttpStatus = 0;
     let lastError = '';
 
+    const lookupPayloads: Array<Record<string, string>> = [];
+    if (mtr) lookupPayloads.push({ MerchantCode: effectiveMerchant, MerchantTransactionReference: mtr });
+    if (checkoutRequestId && checkoutRequestId !== mtr) {
+      lookupPayloads.push({ MerchantCode: effectiveMerchant, MerchantTransactionReference: checkoutRequestId });
+      lookupPayloads.push({ MerchantCode: effectiveMerchant, CheckoutRequestId: checkoutRequestId });
+    }
+    if (mtr) {
+      lookupPayloads.push({ MerchantCode: effectiveMerchant, TransactionReference: mtr });
+    }
+
     try {
-      // 1. Primary: synchronous /api/v1/transactions/status/ by MerchantTransactionReference
-      if (mtr) {
+      // 1. Primary: synchronous /api/v1/transactions/status/ across all known references
+      for (const payload of lookupPayloads) {
         for (const base of candidateBases) {
           try {
-            const { res, json } = await postJson(base, '/transactions/status/', {
-              MerchantCode: effectiveMerchant,
-              MerchantTransactionReference: mtr,
-            });
+            const { res, json } = await postJson(base, '/transactions/status/', payload);
             lastHttpStatus = res.status;
             if (res.ok && json.status !== false && json.data && typeof json.data === 'object') {
               const parsed = extractSasaPayStatusResult(json);
-              return { ...parsed, httpStatus: res.status };
+              if (parsed.status === 'completed' || parsed.status === 'failed' || parsed.receiptNumber) {
+                return { ...parsed, httpStatus: res.status };
+              }
+              lastError = parsed.resultDesc || lastError;
             }
             if (res.status === 404 || res.status === 401 || res.status === 403) {
               lastError = `HTTP ${res.status}: ${String(json.message || json.detail || 'Not found')}`;

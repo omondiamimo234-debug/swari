@@ -205,6 +205,77 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
   });
 }
 
+function withTimeoutMs<T>(promise: Promise<T>, ms: number, label = 'Request'): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`));
+    }, ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs = 15_000,
+  externalSignal?: AbortSignal
+): Promise<Response> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (timedOut) {
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s.`);
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      resolve();
+    };
+    const timer = window.setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+
 const AdminStudioView = lazyWithRetry(() =>
   import('./components/AdminStudioView').then((m) => ({ default: m.AdminStudioView }))
 );
@@ -4075,15 +4146,23 @@ export default function App() {
 
       const mirrorBrandingToBackend = async () => {
         const sendPut = async (forceRefresh: boolean) => {
-          const token = await firebaseUser.getIdToken(forceRefresh);
-          return fetch('/api/site-config', {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
+          const token = await withTimeoutMs(
+            firebaseUser.getIdToken(forceRefresh),
+            8_000,
+            'Auth token refresh'
+          );
+          return fetchWithTimeout(
+            '/api/site-config',
+            {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify(sanitizedPayload),
             },
-            body: JSON.stringify(sanitizedPayload),
-          });
+            12_000
+          );
         };
         try {
           let res = await sendPut(false);
@@ -4096,8 +4175,18 @@ export default function App() {
             config?: SiteConfig;
           }>(res);
           return { resOk: res.ok, status: res.status, json };
-        } catch {
-          return { resOk: false, status: 0, json: null };
+        } catch (netErr) {
+          return {
+            resOk: false,
+            status: 0,
+            json: {
+              ok: false,
+              error:
+                netErr instanceof Error && netErr.message
+                  ? netErr.message
+                  : 'Server request failed.',
+            },
+          };
         }
       };
 
@@ -4123,12 +4212,24 @@ export default function App() {
       // (like megaJackpotPrize, stakes, and logoHistory) are NEVER stripped & wiped back to 50,000,000!
       const saveDirectToFirstFirebase = async (payload: SiteConfig) => {
         try {
-          await setDoc(ref, { ...payload, updatedAt: serverTimestamp() });
+          await withTimeoutMs(
+            setDoc(ref, { ...payload, updatedAt: serverTimestamp() }),
+            8_000,
+            'Firestore save'
+          );
           return { ok: true as const };
         } catch (firstErr) {
           return { ok: false as const, err: firstErr };
         }
       };
+
+      // If the backend already saved authoritatively, apply immediately and mirror to client Firestore non-blockingly
+      if (backendResult.resOk && backendResult.json?.ok) {
+        applyLatestSiteConfig(effectiveSaved, { authoritative: true });
+        notifyTabs(effectiveSaved);
+        void saveDirectToFirstFirebase(effectiveSaved);
+        return { ok: true };
+      }
 
       const fsResult = await saveDirectToFirstFirebase(effectiveSaved);
       if (fsResult.ok) {
@@ -4137,20 +4238,15 @@ export default function App() {
         return { ok: true };
       }
 
-      if (backendResult.resOk && backendResult.json?.ok) {
-        applyLatestSiteConfig(effectiveSaved, { authoritative: true });
-        notifyTabs(effectiveSaved);
-        return { ok: true };
-      }
-
       const err = fsResult.err;
-      if (isDegradableFirestoreError(err)) {
+      if (isDegradableFirestoreError(err) || err instanceof Error) {
         const statusHint =
           backendResult.status > 0 ? ` (HTTP ${backendResult.status})` : '';
         return {
           ok: false,
           error:
             backendResult.json?.error ||
+            (err instanceof Error && err.message ? err.message : '') ||
             `Could not save site configuration${statusHint}.`,
         };
       }
@@ -4887,6 +4983,7 @@ export default function App() {
       channel?: string;
       networkCode?: string;
       checkoutMode?: 'collection' | 'payment_link';
+      signal?: AbortSignal;
     }
   ): Promise<WalletActionResult> => {
     if (!firebaseUser) {
@@ -4908,7 +5005,7 @@ export default function App() {
     }
     const cleanPhone = normalizePhoneForStorage(phone, activeCountry.code);
     try {
-      let idToken = await firebaseUser.getIdToken();
+      let idToken = await withTimeoutMs(firebaseUser.getIdToken(), 8_000, 'Auth token');
       const chosenProvider: PaymentProviderId =
         provider === 'astropay' ? 'astropay' : 'sasapay';
       const depositEndpoint =
@@ -4924,24 +5021,34 @@ export default function App() {
         ...(opts?.checkoutMode ? { checkoutMode: opts.checkoutMode } : {}),
         provider: chosenProvider,
       });
-      let res = await fetch(depositEndpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: depositPayload,
-      });
-      if (res.status === 401) {
-        idToken = await firebaseUser.getIdToken(true);
-        res = await fetch(depositEndpoint, {
+      let res = await fetchWithTimeout(
+        depositEndpoint,
+        {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${idToken}`,
           },
           body: depositPayload,
-        });
+        },
+        25_000,
+        opts?.signal
+      );
+      if (res.status === 401) {
+        idToken = await withTimeoutMs(firebaseUser.getIdToken(true), 8_000, 'Auth token refresh');
+        res = await fetchWithTimeout(
+          depositEndpoint,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: depositPayload,
+          },
+          25_000,
+          opts?.signal
+        );
       }
 
       const data = await safeParseJson<{
@@ -4989,15 +5096,35 @@ export default function App() {
       let serverBonusAwarded = 0;
       let serverWelcomeBonus: WelcomeBonusStatus | null = null;
       if (finalStatus === 'pending' && data.checkoutRequestId) {
+        const statusBase =
+          chosenProvider === 'astropay' ? '/api/astropay/status' : '/api/mpesa/status';
         const deadline = Date.now() + 180_000;
         let pollAttempt = 0;
         while (Date.now() < deadline) {
-          await new Promise((r) => setTimeout(r, pollAttempt === 0 ? 1500 : 2000));
+          if (opts?.signal?.aborted) {
+            return {
+              ok: false,
+              status: 'pending',
+              error:
+                'Stopped waiting for payment prompt. If you already paid, enter your M-Pesa confirmation code below to verify and credit your wallet.',
+            };
+          }
+          await sleepAbortable(pollAttempt === 0 ? 1500 : 2000, opts?.signal);
+          if (opts?.signal?.aborted) {
+            return {
+              ok: false,
+              status: 'pending',
+              error:
+                'Stopped waiting for payment prompt. If you already paid, enter your M-Pesa confirmation code below to verify and credit your wallet.',
+            };
+          }
           pollAttempt += 1;
           try {
-            const pollRes = await fetch(
-              `/api/mpesa/status/${encodeURIComponent(data.checkoutRequestId)}?_t=${Date.now()}`,
-              { headers: { Authorization: `Bearer ${idToken}` }, cache: 'no-store' }
+            const pollRes = await fetchWithTimeout(
+              `${statusBase}/${encodeURIComponent(data.checkoutRequestId)}?_t=${Date.now()}`,
+              { headers: { Authorization: `Bearer ${idToken}` }, cache: 'no-store' },
+              12_000,
+              opts?.signal
             );
             if (pollRes.ok) {
               const pollJson = await safeParseJson<{
@@ -5027,13 +5154,23 @@ export default function App() {
               }
             }
           } catch {
+            if (opts?.signal?.aborted) {
+              return {
+                ok: false,
+                status: 'pending',
+                error:
+                  'Stopped waiting for payment prompt. If you already paid, enter your M-Pesa confirmation code below to verify and credit your wallet.',
+              };
+            }
             // Brief mobile network blip (e.g. switching Wi-Fi/4G while entering PIN) — keep polling safely
           }
         }
         if (finalStatus === 'pending') {
           return {
             ok: false,
-            error: 'Still awaiting payment confirmation. If you already paid, your balance will credit automatically in the background.',
+            status: 'pending',
+            error:
+              'Still awaiting payment confirmation. If you already paid, enter your M-Pesa confirmation code below or wait for automatic crediting.',
           };
         }
       }
@@ -5385,9 +5522,203 @@ export default function App() {
             : finalMessage || `Deposit confirmed · ${activeCurrency} ${creditedAmount.toLocaleString()} credited.`,
       };
     } catch (err) {
+      if (opts?.signal?.aborted) {
+        return {
+          ok: false,
+          status: 'pending',
+          error:
+            'Stopped waiting for payment prompt. If you already paid, enter your M-Pesa confirmation code below to verify and credit your wallet.',
+        };
+      }
       return {
         ok: false,
         error: err instanceof Error ? err.message : 'Deposit failed.',
+      };
+    }
+  };
+
+  // Recover & verify a missing/delayed M-Pesa/SasaPay deposit using the confirmation code
+  const handleVerifyMpesaCode = async (
+    codeRaw: string,
+    amount?: number,
+    phone?: string
+  ): Promise<WalletActionResult> => {
+    if (!firebaseUser) {
+      return { ok: false, error: 'Please sign in first to verify your M-Pesa code.' };
+    }
+    const cleanCode = String(codeRaw || '').trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{6,48}$/.test(cleanCode)) {
+      return {
+        ok: false,
+        error: 'Enter a valid M-Pesa confirmation code (6–48 letters/numbers, e.g. SLK84ABCD2).',
+      };
+    }
+    try {
+      let idToken = await withTimeoutMs(firebaseUser.getIdToken(), 8_000, 'Auth token');
+      const bodyPayload = JSON.stringify({
+        code: cleanCode,
+        ...(typeof amount === 'number' && Number.isFinite(amount) && amount >= 1
+          ? { amount: Number(amount.toFixed(2)) }
+          : {}),
+        ...(phone ? { phone: String(phone).trim() } : {}),
+      });
+      let res = await fetchWithTimeout(
+        '/api/mpesa/verify-code',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: bodyPayload,
+        },
+        25_000
+      );
+      if (res.status === 401) {
+        idToken = await withTimeoutMs(firebaseUser.getIdToken(true), 8_000, 'Auth token refresh');
+        res = await fetchWithTimeout(
+          '/api/mpesa/verify-code',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: bodyPayload,
+          },
+          25_000
+        );
+      }
+
+      const json = await safeParseJson<{
+        ok?: boolean;
+        status?: 'completed' | 'pending' | 'pending_review' | 'failed';
+        alreadyCredited?: boolean;
+        reference?: string;
+        receiptNumber?: string;
+        creditedAmount?: number;
+        currency?: string;
+        bonusAwarded?: number;
+        welcomeBonus?: WelcomeBonusStatus;
+        wallet?: { balance: number; fakeBalance: number; realBalance: number } | null;
+        message?: string;
+        error?: string;
+      }>(res);
+
+      if (!res.ok || !json?.ok) {
+        return {
+          ok: false,
+          error:
+            json?.error ||
+            'Could not verify that M-Pesa code yet. Please include the amount paid and try again.',
+        };
+      }
+
+      if (json.status === 'pending_review' || json.status === 'pending') {
+        return {
+          ok: true,
+          status: 'pending_review',
+          message:
+            json.message ||
+            `Code ${cleanCode} logged for verification. Your wallet will be credited once confirmed.`,
+        };
+      }
+
+      if (json.status === 'completed') {
+        const uid = firebaseUser.uid;
+        const depCur = (json.currency || 'KES').toUpperCase();
+        const depAmt = Number(Number(json.creditedAmount || amount || 0).toFixed(2));
+        const depBonus = Math.max(0, Number(Number(json.bonusAwarded || 0).toFixed(2)));
+        const depRef = json.reference || json.receiptNumber || cleanCode;
+        const displayRef = json.receiptNumber || depRef;
+
+        if (json.wallet && Number.isFinite(json.wallet.balance)) {
+          const serverBal = Number(Math.max(0, json.wallet.balance).toFixed(2));
+          const serverFake = Number(Math.max(0, json.wallet.fakeBalance || 0).toFixed(2));
+          serverAuthoritativeBalanceRef.current = {
+            uid,
+            balance: serverBal,
+            fakeBalance: serverFake,
+            updatedAtMs: Date.now(),
+          };
+          optimisticBalanceRef.current = serverBal;
+          setOptimisticBalance(serverBal);
+          setProfile((prev) => (prev ? { ...prev, balance: serverBal } : prev));
+          writePersistedUserWallet(uid, {
+            balance: serverBal,
+            fakeBalance: serverFake,
+            updatedAtMs: Date.now(),
+            transactions: transactionsRef.current,
+            ledger: walletLedgerRef.current,
+            pendingOps: pendingOpsRef.current,
+          });
+        }
+        if (json.welcomeBonus) {
+          setWelcomeBonusStatus(json.welcomeBonus);
+        }
+
+        try {
+          const seenKey = `swaribet_seen_completed_deps_${uid}`;
+          const seenArr: string[] = JSON.parse(localStorage.getItem(seenKey) || '[]');
+          const seenSet = new Set<string>(Array.isArray(seenArr) ? seenArr : []);
+          if (depRef) seenSet.add(depRef);
+          if (json.receiptNumber) seenSet.add(json.receiptNumber);
+          seenSet.add(cleanCode);
+          localStorage.setItem(seenKey, JSON.stringify(Array.from(seenSet).slice(-150)));
+        } catch {
+          // ignore storage errors
+        }
+
+        if (!json.alreadyCredited) {
+          const depMsgId = `dep-${depRef}`;
+          const depMsgTitle = 'Deposit Verified & Credited!';
+          const depMsgBody = `${depCur} ${depAmt.toLocaleString('en-KE')}${
+            depBonus > 0 ? ` + ${depCur} ${depBonus.toLocaleString('en-KE')} Bonus` : ''
+          } credited to your SwariBet wallet (${displayRef}).`;
+          pushInboxMessage({
+            id: depMsgId,
+            title: depMsgTitle,
+            body: depMsgBody,
+            url: '/',
+            playSound: true,
+            variant: 'deposit',
+            createdAtIso: new Date().toISOString(),
+          });
+          void showLockscreenNotification({
+            title: depMsgTitle,
+            body: depMsgBody,
+            url: '/',
+            tag: depMsgId,
+            icon: resolvedAppIconRef.current,
+            playSound: true,
+            variant: 'deposit',
+          });
+        }
+
+        void reconcileWalletWithServer(firebaseUser, true);
+        return {
+          ok: true,
+          status: 'completed',
+          bonusAwarded: depBonus,
+          message:
+            json.message ||
+            (json.alreadyCredited
+              ? `Code ${displayRef} was already credited to your wallet.`
+              : `Verified! ${depCur} ${depAmt.toLocaleString('en-KE')} credited to your wallet (${displayRef}).`),
+        };
+      }
+
+      return {
+        ok: false,
+        error: json.error || 'Transaction could not be confirmed as completed.',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Could not reach verification server. Please try again.',
       };
     }
   };
@@ -8050,15 +8381,23 @@ export default function App() {
                       return { ok: false, error: 'Administrator sign-in required.' };
                     }
                     try {
-                      const token = await firebaseUser.getIdToken();
-                      const res = await fetch('/api/admin/integrations', {
-                        method: 'PUT',
-                        headers: {
-                          'Content-Type': 'application/json',
-                          Authorization: `Bearer ${token}`,
+                      const token = await withTimeoutMs(
+                        firebaseUser.getIdToken(),
+                        8_000,
+                        'Auth token'
+                      );
+                      const res = await fetchWithTimeout(
+                        '/api/admin/integrations',
+                        {
+                          method: 'PUT',
+                          headers: {
+                            'Content-Type': 'application/json',
+                            Authorization: `Bearer ${token}`,
+                          },
+                          body: JSON.stringify(payload),
                         },
-                        body: JSON.stringify(payload),
-                      });
+                        12_000
+                      );
                       const json = await safeParseJson<{
                         ok?: boolean;
                         error?: string;
@@ -8093,21 +8432,6 @@ export default function App() {
                           updatedAt: serverTimestamp(),
                         }).catch(() => {});
                       }
-                      // Save directly to Firebase Firestore so settings persist across deploys & domains
-                      let clientFirebaseSaved = false;
-                      let cloudBackupError: string | null = null;
-                      try {
-                        await setDoc(doc(db, 'adminIntegrations', 'config'), {
-                          ...json.integrations,
-                          updatedAt: serverTimestamp(),
-                        });
-                        clientFirebaseSaved = true;
-                      } catch (fsErr) {
-                        cloudBackupError =
-                          fsErr instanceof Error && fsErr.message
-                            ? fsErr.message
-                            : 'Cloud backup permission denied.';
-                      }
                       if (typeof BroadcastChannel !== 'undefined') {
                         try {
                           const bc = new BroadcastChannel('swaribet_sync_v1');
@@ -8118,15 +8442,47 @@ export default function App() {
                         }
                       }
                       void fetchLiveMatches();
-                      if (!clientFirebaseSaved && !json.firebaseSaved) {
+                      const syncClientBackup = () =>
+                        withTimeoutMs(
+                          setDoc(doc(db, 'adminIntegrations', 'config'), {
+                            ...json.integrations,
+                            updatedAt: serverTimestamp(),
+                          }),
+                          8_000,
+                          'Firestore backup'
+                        );
+                      // If the server already saved authoritatively to Firebase, return immediately
+                      // and mirror from client non-blockingly so slow client Firestore never hangs saves.
+                      if (json.firebaseSaved) {
+                        void syncClientBackup().catch(() => {});
+                        return { ok: true };
+                      }
+                      let clientFirebaseSaved = false;
+                      let cloudBackupError: string | null = null;
+                      try {
+                        await syncClientBackup();
+                        clientFirebaseSaved = true;
+                      } catch (fsErr) {
+                        cloudBackupError =
+                          fsErr instanceof Error && fsErr.message
+                            ? fsErr.message
+                            : 'Cloud backup permission denied.';
+                      }
+                      if (!clientFirebaseSaved) {
                         return {
                           ok: false,
                           error: `Could not save to Firebase (${cloudBackupError || 'Missing or insufficient permissions.'}). Sign in with a verified admin account or configure the Firebase Service Account JSON under Firebase Server Configuration.`,
                         };
                       }
                       return { ok: true };
-                    } catch {
-                      return { ok: false, error: 'Could not save API settings.' };
+                    } catch (saveErr) {
+                      return {
+                        ok: false,
+                        error:
+                          saveErr instanceof Error && saveErr.message
+                            ? saveErr.message
+                            : 'Could not save API settings.',
+                      };
                     }
                   }}
                   onTestPaymentApi={async (pay: PaymentGatewayConfig) => {
@@ -8704,6 +9060,7 @@ export default function App() {
           navigateTo('casino', null);
         }}
         onDeposit={handleMpesaDeposit}
+        onVerifyMpesaCode={handleVerifyMpesaCode}
         onWithdraw={handleMpesaWithdraw}
         onLogin={() => {
           setWalletOpen(false);

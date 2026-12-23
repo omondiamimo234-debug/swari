@@ -14,8 +14,6 @@ import { auth } from '../../firebase';
 interface FreeExternalDbStatus {
   turso: { configured: boolean; host: string; tokenSet: boolean };
   neon: { configured: boolean; host: string };
-  supabase: { configured: boolean; host: string; keySet: boolean };
-  upstash: { configured: boolean; host: string; tokenSet: boolean };
   activeCount: number;
   updatedAtIso: string;
 }
@@ -65,10 +63,6 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
     tursoUrl: '',
     tursoAuthToken: '',
     neonDatabaseUrl: '',
-    supabaseUrl: '',
-    supabaseKey: '',
-    upstashUrl: '',
-    upstashToken: '',
   });
   const [freeDbBusy, setFreeDbBusy] = useState(false);
   const [freeDbNotice, setFreeDbNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -140,10 +134,6 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
       if (freeDbForm.tursoUrl.trim()) payload.tursoUrl = freeDbForm.tursoUrl.trim();
       if (freeDbForm.tursoAuthToken.trim()) payload.tursoAuthToken = freeDbForm.tursoAuthToken.trim();
       if (freeDbForm.neonDatabaseUrl.trim()) payload.neonDatabaseUrl = freeDbForm.neonDatabaseUrl.trim();
-      if (freeDbForm.supabaseUrl.trim()) payload.supabaseUrl = freeDbForm.supabaseUrl.trim();
-      if (freeDbForm.supabaseKey.trim()) payload.supabaseKey = freeDbForm.supabaseKey.trim();
-      if (freeDbForm.upstashUrl.trim()) payload.upstashUrl = freeDbForm.upstashUrl.trim();
-      if (freeDbForm.upstashToken.trim()) payload.upstashToken = freeDbForm.upstashToken.trim();
 
       const res = await fetch('/api/admin/free-db/config', {
         method: 'POST',
@@ -163,10 +153,6 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
         tursoUrl: '',
         tursoAuthToken: '',
         neonDatabaseUrl: '',
-        supabaseUrl: '',
-        supabaseKey: '',
-        upstashUrl: '',
-        upstashToken: '',
       });
       setFreeDbNotice({
         ok: true,
@@ -179,7 +165,7 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
     }
   };
 
-  const handleTestFreeDb = async (provider: 'turso' | 'neon' | 'supabase' | 'upstash') => {
+  const handleTestFreeDb = async (provider: 'turso' | 'neon') => {
     if (!auth.currentUser) return;
     setFreeDbBusy(true);
     setFreeDbNotice(null);
@@ -227,7 +213,7 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
     }
   };
 
-  const handleDisconnectFreeDb = async (provider: 'turso' | 'neon' | 'supabase' | 'upstash') => {
+  const handleDisconnectFreeDb = async (provider: 'turso' | 'neon') => {
     if (!auth.currentUser) return;
     setFreeDbBusy(true);
     setFreeDbNotice(null);
@@ -661,7 +647,7 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
         )}
       </div>
 
-      {/* Multi-Database Free Cloud Backups (Turso 5GB, Neon 1-20GB, Supabase 500MB, Upstash REST) */}
+      {/* Multi-Database Free Cloud Backups (Turso 5GB, Neon 1-20GB) */}
       <div className="mt-2 pt-3 border-t border-slate-200 dark:border-[#30445F] flex flex-col gap-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
@@ -780,101 +766,6 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
             </div>
           </div>
 
-          {/* Supabase */}
-          <div className="rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] p-3 flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-slate-900 dark:text-white">
-                Supabase Postgres (500 MB Free)
-              </span>
-              <span className={`text-[10px] font-mono ${freeDbStatus?.supabase.configured ? 'text-[#22C55E]' : 'text-[#64748B]'}`}>
-                {freeDbStatus?.supabase.configured ? `Connected (${freeDbStatus.supabase.host})` : 'Optional'}
-              </span>
-            </div>
-            <input
-              type="text"
-              value={freeDbForm.supabaseUrl}
-              onChange={(e) => setFreeDbForm((p) => ({ ...p, supabaseUrl: e.target.value }))}
-              placeholder="https://yourproject.supabase.co"
-              autoComplete="off"
-              className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] text-[11px] font-mono text-slate-900 dark:text-white"
-            />
-            <input
-              type="password"
-              value={freeDbForm.supabaseKey}
-              onChange={(e) => setFreeDbForm((p) => ({ ...p, supabaseKey: e.target.value }))}
-              placeholder={freeDbStatus?.supabase.keySet ? 'Key stored (paste to replace)' : 'Supabase Service Role Key'}
-              autoComplete="off"
-              className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] text-[11px] font-mono text-slate-900 dark:text-white"
-            />
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={freeDbBusy || !freeDbStatus?.supabase.configured}
-                onClick={() => void handleTestFreeDb('supabase')}
-                className="px-2.5 py-1 rounded bg-[#00B8FF]/15 text-[#00B8FF] text-[10px] font-bold disabled:opacity-40 cursor-pointer"
-              >
-                Test Supabase
-              </button>
-              {freeDbStatus?.supabase.configured && (
-                <button
-                  type="button"
-                  disabled={freeDbBusy}
-                  onClick={() => void handleDisconnectFreeDb('supabase')}
-                  className="px-2.5 py-1 rounded bg-[#EF4444]/10 text-[#EF4444] text-[10px] font-bold cursor-pointer"
-                >
-                  Disconnect
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Upstash Redis */}
-          <div className="rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] p-3 flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-slate-900 dark:text-white">
-                Upstash Redis REST (500K/mo Free)
-              </span>
-              <span className={`text-[10px] font-mono ${freeDbStatus?.upstash.configured ? 'text-[#22C55E]' : 'text-[#64748B]'}`}>
-                {freeDbStatus?.upstash.configured ? `Connected (${freeDbStatus.upstash.host})` : 'Optional'}
-              </span>
-            </div>
-            <input
-              type="text"
-              value={freeDbForm.upstashUrl}
-              onChange={(e) => setFreeDbForm((p) => ({ ...p, upstashUrl: e.target.value }))}
-              placeholder="https://your-redis.upstash.io"
-              autoComplete="off"
-              className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] text-[11px] font-mono text-slate-900 dark:text-white"
-            />
-            <input
-              type="password"
-              value={freeDbForm.upstashToken}
-              onChange={(e) => setFreeDbForm((p) => ({ ...p, upstashToken: e.target.value }))}
-              placeholder={freeDbStatus?.upstash.tokenSet ? 'Token stored (paste to replace)' : 'Upstash REST Token'}
-              autoComplete="off"
-              className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#14243A] text-[11px] font-mono text-slate-900 dark:text-white"
-            />
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={freeDbBusy || !freeDbStatus?.upstash.configured}
-                onClick={() => void handleTestFreeDb('upstash')}
-                className="px-2.5 py-1 rounded bg-[#00B8FF]/15 text-[#00B8FF] text-[10px] font-bold disabled:opacity-40 cursor-pointer"
-              >
-                Test Upstash
-              </button>
-              {freeDbStatus?.upstash.configured && (
-                <button
-                  type="button"
-                  disabled={freeDbBusy}
-                  onClick={() => void handleDisconnectFreeDb('upstash')}
-                  className="px-2.5 py-1 rounded bg-[#EF4444]/10 text-[#EF4444] text-[10px] font-bold cursor-pointer"
-                >
-                  Disconnect
-                </button>
-              )}
-            </div>
-          </div>
         </div>
 
         <div className="flex items-center justify-end gap-2 flex-wrap">

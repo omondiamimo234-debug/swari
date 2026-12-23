@@ -1112,10 +1112,12 @@ export async function mirrorAdminDocSet(
   collectionPath: string,
   docId: string,
   data: Record<string, unknown>
-): Promise<{ mirroredCount: number }> {
+): Promise<{ mirroredCount: number; lastError?: string }> {
   await ensureAdminSdkInitialized();
   const targets = getAdminDbEntries();
-  if (targets.length === 0 || !fieldValueRef) return { mirroredCount: 0 };
+  if (targets.length === 0 || !fieldValueRef) {
+    return { mirroredCount: 0, lastError: 'Server Firestore client not initialized.' };
+  }
 
   const payload = {
     ...data,
@@ -1133,10 +1135,16 @@ export async function mirrorAdminDocSet(
   );
 
   let mirroredCount = 0;
+  let lastError: string | undefined;
   for (const r of results) {
-    if (r.status === 'fulfilled') mirroredCount += 1;
+    if (r.status === 'fulfilled') {
+      mirroredCount += 1;
+    } else if (!lastError) {
+      const msg = r.reason instanceof Error ? r.reason.message : String(r.reason || 'Mirror failed');
+      lastError = msg.slice(0, 140);
+    }
   }
-  return { mirroredCount };
+  return mirroredCount > 0 ? { mirroredCount } : { mirroredCount, lastError };
 }
 
 export async function mirrorAdminDocDelete(

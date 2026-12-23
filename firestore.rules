@@ -253,7 +253,7 @@ service cloud.firestore {
         (!('phone' in data) || data.phone == '' || isValidPhone(data.phone)) &&
         (!('currency' in data) || (data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 8)) &&
         (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 8)) &&
-        data.providerMode in ['sasapay-live', 'sasapay-sandbox', 'paysasa-live', 'snappay-live', 'snappay-sandbox', 'reavapay-live', 'reavapay-sandbox', 'paystack-live', 'pesapal-live', 'custom-live', 'daraja-live', 'daraja-sandbox', 'manual-account', 'preview-sandbox', 'admin-real', 'admin-fake', 'admin-payout', 'wallet'] &&
+        data.providerMode in ['sasapay-live', 'sasapay-sandbox', 'astropay-live', 'astropay-sandbox', 'paysasa-live', 'snappay-live', 'snappay-sandbox', 'reavapay-live', 'reavapay-sandbox', 'paystack-live', 'pesapal-live', 'custom-live', 'daraja-live', 'daraja-sandbox', 'manual-account', 'preview-sandbox', 'admin-real', 'admin-fake', 'admin-payout', 'wallet'] &&
         (!('checkoutRequestId' in data) || (data.checkoutRequestId is string && data.checkoutRequestId.size() <= 128)) &&
         data.status in ['pending', 'completed', 'failed'] &&
         data.timestamp is string && data.timestamp.size() >= 1 && data.timestamp.size() <= 40 &&
@@ -400,11 +400,12 @@ service cloud.firestore {
           'primaryProvider',
           'gateways'
         ]) &&
-        data.payment.primaryProvider in ['sasapay', 'paystack', 'daraja', 'custom'] &&
+        data.payment.primaryProvider in ['sasapay', 'astropay', 'paystack', 'daraja', 'custom'] &&
         data.payment.gateways is map &&
         data.payment.gateways.keys().hasAll(['sasapay', 'daraja', 'custom']) &&
-        data.payment.gateways.keys().hasOnly(['sasapay', 'paystack', 'daraja', 'custom']) &&
+        data.payment.gateways.keys().hasOnly(['sasapay', 'astropay', 'paystack', 'daraja', 'custom']) &&
         isValidPaymentGatewayConfig(data.payment.gateways.sasapay) &&
+        (!('astropay' in data.payment.gateways) || isValidPaymentGatewayConfig(data.payment.gateways.astropay)) &&
         (!('paystack' in data.payment.gateways) || isValidPaymentGatewayConfig(data.payment.gateways.paystack)) &&
         isValidPaymentGatewayConfig(data.payment.gateways.daraja) &&
         isValidPaymentGatewayConfig(data.payment.gateways.custom) &&
@@ -581,7 +582,7 @@ service cloud.firestore {
       return item is map &&
         item.keys().hasAll(['id', 'label', 'allowDeposit', 'allowWithdraw', 'depositConfigured', 'withdrawConfigured']) &&
         item.keys().hasOnly(['id', 'label', 'allowDeposit', 'allowWithdraw', 'depositConfigured', 'withdrawConfigured']) &&
-        item.id in ['sasapay', 'paysasa', 'snappay', 'reavapay', 'paystack', 'pesapal', 'daraja', 'custom'] &&
+        item.id in ['sasapay', 'astropay', 'paysasa', 'snappay', 'reavapay', 'paystack', 'pesapal', 'daraja', 'custom'] &&
         item.label is string && item.label.size() >= 1 && item.label.size() <= 80 &&
         item.allowDeposit is bool &&
         item.allowWithdraw is bool &&
@@ -602,7 +603,7 @@ service cloud.firestore {
       ];
       return data.keys().hasAll(requiredFields) &&
         data.keys().hasOnly(requiredFields) &&
-        data.primaryProvider in ['sasapay', 'paysasa', 'snappay', 'reavapay', 'paystack', 'pesapal', 'daraja', 'custom'] &&
+        data.primaryProvider in ['sasapay', 'astropay', 'paysasa', 'snappay', 'reavapay', 'paystack', 'pesapal', 'daraja', 'custom'] &&
         data.paymentConfigured is bool &&
         data.withdrawConfigured is bool &&
         data.webhookConfigured is bool &&

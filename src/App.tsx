@@ -8442,39 +8442,40 @@ export default function App() {
                         }
                       }
                       void fetchLiveMatches();
+                      const writeClientIntegrations = () =>
+                        setDoc(doc(db, 'adminIntegrations', 'config'), {
+                          ...json.integrations,
+                          updatedAt: serverTimestamp(),
+                        });
                       const syncClientBackup = () =>
-                        withTimeoutMs(
-                          setDoc(doc(db, 'adminIntegrations', 'config'), {
-                            ...json.integrations,
-                            updatedAt: serverTimestamp(),
-                          }),
-                          8_000,
-                          'Firestore backup'
-                        );
+                        withTimeoutMs(writeClientIntegrations(), 15_000, 'Firestore backup');
                       // If the server already saved authoritatively to Firebase, return immediately
                       // and mirror from client non-blockingly so slow client Firestore never hangs saves.
                       if (json.firebaseSaved) {
                         void syncClientBackup().catch(() => {});
                         return { ok: true };
                       }
-                      let clientFirebaseSaved = false;
-                      let cloudBackupError: string | null = null;
                       try {
                         await syncClientBackup();
-                        clientFirebaseSaved = true;
+                        return { ok: true };
                       } catch (fsErr) {
-                        cloudBackupError =
+                        const errMsg =
                           fsErr instanceof Error && fsErr.message
                             ? fsErr.message
-                            : 'Cloud backup permission denied.';
-                      }
-                      if (!clientFirebaseSaved) {
+                            : 'Cloud backup unavailable.';
+                        const isTimeoutOrOffline =
+                          /timed out|offline|unavailable|network|deadline/i.test(errMsg) ||
+                          isFirestoreOfflineError(fsErr);
+                        if (isTimeoutOrOffline) {
+                          // Server already saved and activated these settings; keep syncing to Firestore in the background.
+                          void writeClientIntegrations().catch(() => {});
+                          return { ok: true };
+                        }
                         return {
                           ok: false,
-                          error: `Could not save to Firebase (${cloudBackupError || 'Missing or insufficient permissions.'}). Sign in with a verified admin account or configure the Firebase Service Account JSON under Firebase Server Configuration.`,
+                          error: `Settings saved on server, but Firestore rules rejected the backup (${errMsg}). Make sure you are signed in with a verified admin account.`,
                         };
                       }
-                      return { ok: true };
                     } catch (saveErr) {
                       return {
                         ok: false,

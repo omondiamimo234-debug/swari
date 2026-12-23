@@ -1,24 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export type FreeExternalDbProvider = 'turso' | 'neon' | 'supabase' | 'upstash';
+export type FreeExternalDbProvider = 'turso' | 'neon';
 
 export interface FreeExternalDbConfig {
   tursoUrl?: string;
   tursoAuthToken?: string;
   neonDatabaseUrl?: string;
-  supabaseUrl?: string;
-  supabaseKey?: string;
-  upstashUrl?: string;
-  upstashToken?: string;
   updatedAtIso?: string;
 }
 
 export interface FreeExternalDbStatus {
   turso: { configured: boolean; host: string; tokenSet: boolean };
   neon: { configured: boolean; host: string };
-  supabase: { configured: boolean; host: string; keySet: boolean };
-  upstash: { configured: boolean; host: string; tokenSet: boolean };
   activeCount: number;
   updatedAtIso: string;
 }
@@ -48,10 +42,6 @@ function readStoredConfig(): FreeExternalDbConfig {
           tursoUrl: typeof parsed.tursoUrl === 'string' ? parsed.tursoUrl : undefined,
           tursoAuthToken: typeof parsed.tursoAuthToken === 'string' ? parsed.tursoAuthToken : undefined,
           neonDatabaseUrl: typeof parsed.neonDatabaseUrl === 'string' ? parsed.neonDatabaseUrl : undefined,
-          supabaseUrl: typeof parsed.supabaseUrl === 'string' ? parsed.supabaseUrl : undefined,
-          supabaseKey: typeof parsed.supabaseKey === 'string' ? parsed.supabaseKey : undefined,
-          upstashUrl: typeof parsed.upstashUrl === 'string' ? parsed.upstashUrl : undefined,
-          upstashToken: typeof parsed.upstashToken === 'string' ? parsed.upstashToken : undefined,
           updatedAtIso: typeof parsed.updatedAtIso === 'string' ? parsed.updatedAtIso : undefined,
         };
         return cachedConfig;
@@ -120,37 +110,14 @@ function parseNeonEndpoint(rawConn: string): { httpSqlUrl: string; connString: s
   }
 }
 
-function normalizeHttpsBase(rawUrl: string): string {
-  const clean = rawUrl.trim().replace(/\/+$/, '');
-  if (!clean) return '';
-  try {
-    const u = new URL(clean);
-    if (u.protocol !== 'https:' || isDisallowedHost(u.hostname)) return '';
-    return `${u.protocol}//${u.host}`;
-  } catch {
-    return '';
-  }
-}
-
 function resolveEffective() {
   const s = readStoredConfig();
   const tursoUrlRaw = (s.tursoUrl || process.env.TURSO_DATABASE_URL || '').trim();
   const tursoToken = (s.tursoAuthToken || process.env.TURSO_AUTH_TOKEN || '').trim();
   const neonRaw = (s.neonDatabaseUrl || process.env.NEON_DATABASE_URL || '').trim();
-  const supabaseRaw = (s.supabaseUrl || process.env.SUPABASE_URL || '').trim();
-  const supabaseKey = (
-    s.supabaseKey ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    ''
-  ).trim();
-  const upstashRaw = (s.upstashUrl || process.env.UPSTASH_REDIS_REST_URL || '').trim();
-  const upstashToken = (s.upstashToken || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
 
   const tursoBase = normalizeTursoHttpBase(tursoUrlRaw);
   const neon = parseNeonEndpoint(neonRaw);
-  const supabaseBase = normalizeHttpsBase(supabaseRaw);
-  const upstashBase = normalizeHttpsBase(upstashRaw);
 
   return {
     turso: {
@@ -163,16 +130,6 @@ function resolveEffective() {
       connString: neon?.connString || '',
       host: neon?.host || '',
       configured: Boolean(neon?.httpSqlUrl && neon?.connString),
-    },
-    supabase: {
-      baseUrl: supabaseBase,
-      key: supabaseKey,
-      configured: Boolean(supabaseBase && supabaseKey),
-    },
-    upstash: {
-      baseUrl: upstashBase,
-      token: upstashToken,
-      configured: Boolean(upstashBase && upstashToken),
     },
     updatedAtIso: s.updatedAtIso || '',
   };
@@ -189,12 +146,7 @@ function safeHostOf(urlStr: string): string {
 
 export function getFreeDbPublicStatus(): FreeExternalDbStatus {
   const eff = resolveEffective();
-  const activeCount = [
-    eff.turso.configured,
-    eff.neon.configured,
-    eff.supabase.configured,
-    eff.upstash.configured,
-  ].filter(Boolean).length;
+  const activeCount = [eff.turso.configured, eff.neon.configured].filter(Boolean).length;
 
   return {
     turso: {
@@ -206,16 +158,6 @@ export function getFreeDbPublicStatus(): FreeExternalDbStatus {
       configured: eff.neon.configured,
       host: eff.neon.host,
     },
-    supabase: {
-      configured: eff.supabase.configured,
-      host: safeHostOf(eff.supabase.baseUrl),
-      keySet: Boolean(eff.supabase.key),
-    },
-    upstash: {
-      configured: eff.upstash.configured,
-      host: safeHostOf(eff.upstash.baseUrl),
-      tokenSet: Boolean(eff.upstash.token),
-    },
     activeCount,
     updatedAtIso: eff.updatedAtIso,
   };
@@ -225,10 +167,6 @@ export function saveFreeDbConfig(input: {
   tursoUrl?: string;
   tursoAuthToken?: string;
   neonDatabaseUrl?: string;
-  supabaseUrl?: string;
-  supabaseKey?: string;
-  upstashUrl?: string;
-  upstashToken?: string;
 }): { ok: boolean; status?: FreeExternalDbStatus; error?: string } {
   const current = readStoredConfig();
   const next: FreeExternalDbConfig = { ...current };
@@ -258,36 +196,6 @@ export function saveFreeDbConfig(input: {
       }
       next.neonDatabaseUrl = n;
     }
-  }
-
-  if (typeof input.supabaseUrl === 'string') {
-    const s = input.supabaseUrl.trim();
-    if (!s) {
-      delete next.supabaseUrl;
-    } else {
-      if (!normalizeHttpsBase(s)) {
-        return { ok: false, error: 'Supabase URL must start with https:// and use a public host.' };
-      }
-      next.supabaseUrl = s;
-    }
-  }
-  if (typeof input.supabaseKey === 'string' && input.supabaseKey.trim()) {
-    next.supabaseKey = input.supabaseKey.trim();
-  }
-
-  if (typeof input.upstashUrl === 'string') {
-    const u = input.upstashUrl.trim();
-    if (!u) {
-      delete next.upstashUrl;
-    } else {
-      if (!normalizeHttpsBase(u)) {
-        return { ok: false, error: 'Upstash REST URL must start with https:// and use a public host.' };
-      }
-      next.upstashUrl = u;
-    }
-  }
-  if (typeof input.upstashToken === 'string' && input.upstashToken.trim()) {
-    next.upstashToken = input.upstashToken.trim();
   }
 
   next.updatedAtIso = new Date().toISOString();
@@ -320,12 +228,6 @@ export function clearFreeDbProvider(provider: FreeExternalDbProvider): FreeExter
   } else if (provider === 'neon') {
     delete current.neonDatabaseUrl;
     neonSchemaReadyFor = '';
-  } else if (provider === 'supabase') {
-    delete current.supabaseUrl;
-    delete current.supabaseKey;
-  } else if (provider === 'upstash') {
-    delete current.upstashUrl;
-    delete current.upstashToken;
   }
   current.updatedAtIso = new Date().toISOString();
   try {
@@ -470,75 +372,17 @@ export async function testFreeDbProvider(
       : { ok: false, error: probe.error || 'Turso probe failed.' };
   }
 
-  if (provider === 'neon') {
-    if (!eff.neon.configured) {
-      return { ok: false, error: 'Enter Neon Postgres connection string first.' };
-    }
-    const okSchema = await ensureNeonSchema(eff.neon.httpSqlUrl, eff.neon.connString);
-    if (!okSchema) {
-      return { ok: false, error: 'Neon Serverless HTTP connection or schema setup failed.' };
-    }
-    const probe = await execNeonSql(eff.neon.httpSqlUrl, eff.neon.connString, 'SELECT 1 AS ok');
-    return probe.ok
-      ? { ok: true, message: `Neon Postgres (1–20 GB Free) connected cleanly via HTTPS (${eff.neon.host}).` }
-      : { ok: false, error: probe.error || 'Neon probe failed.' };
+  if (!eff.neon.configured) {
+    return { ok: false, error: 'Enter Neon Postgres connection string first.' };
   }
-
-  if (provider === 'supabase') {
-    if (!eff.supabase.configured) {
-      return { ok: false, error: 'Enter Supabase Project URL and Service Role Key first.' };
-    }
-    try {
-      const resp = await fetch(
-        `${eff.supabase.baseUrl}/rest/v1/swaribet_records?select=doc_key&limit=1`,
-        {
-          headers: {
-            apikey: eff.supabase.key,
-            Authorization: `Bearer ${eff.supabase.key}`,
-          },
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        }
-      );
-      if (resp.ok) {
-        return {
-          ok: true,
-          message: `Supabase (500 MB Free) connected & swaribet_records table verified.`,
-        };
-      }
-      const errJson = (await resp.json().catch(() => ({}))) as { message?: string; hint?: string };
-      return {
-        ok: false,
-        error:
-          errJson.message?.includes('swaribet_records')
-            ? 'Supabase connected, but run once in Supabase SQL Editor: CREATE TABLE IF NOT EXISTS swaribet_records (doc_key text primary key, collection text, doc_id text, payload jsonb, updated_at timestamptz default now());'
-            : errJson.message || `Supabase HTTP ${resp.status}`,
-      };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : 'Supabase probe failed.' };
-    }
+  const okSchema = await ensureNeonSchema(eff.neon.httpSqlUrl, eff.neon.connString);
+  if (!okSchema) {
+    return { ok: false, error: 'Neon Serverless HTTP connection or schema setup failed.' };
   }
-
-  if (!eff.upstash.configured) {
-    return { ok: false, error: 'Enter Upstash Redis REST URL and Token first.' };
-  }
-  try {
-    const resp = await fetch(eff.upstash.baseUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${eff.upstash.token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(['PING']),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    const json = (await resp.json().catch(() => ({}))) as { result?: string; error?: string };
-    if (resp.ok && json.result) {
-      return { ok: true, message: `Upstash Redis REST connected cleanly (${json.result}).` };
-    }
-    return { ok: false, error: json.error || `Upstash HTTP ${resp.status}` };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Upstash probe failed.' };
-  }
+  const probe = await execNeonSql(eff.neon.httpSqlUrl, eff.neon.connString, 'SELECT 1 AS ok');
+  return probe.ok
+    ? { ok: true, message: `Neon Postgres (1–20 GB Free) connected cleanly via HTTPS (${eff.neon.host}).` }
+    : { ok: false, error: probe.error || 'Neon probe failed.' };
 }
 
 export async function mirrorRecordToFreeDbs(
@@ -549,12 +393,7 @@ export async function mirrorRecordToFreeDbs(
   const eff = resolveEffective();
   const synced: FreeExternalDbProvider[] = [];
   const failed: FreeExternalDbProvider[] = [];
-  if (
-    !eff.turso.configured &&
-    !eff.neon.configured &&
-    !eff.supabase.configured &&
-    !eff.upstash.configured
-  ) {
+  if (!eff.turso.configured && !eff.neon.configured) {
     return { synced, failed };
   }
 
@@ -616,61 +455,6 @@ export async function mirrorRecordToFreeDbs(
     );
   }
 
-  if (eff.supabase.configured) {
-    tasks.push(
-      (async () => {
-        try {
-          const resp = await fetch(
-            `${eff.supabase.baseUrl}/rest/v1/swaribet_records?on_conflict=doc_key`,
-            {
-              method: 'POST',
-              headers: {
-                apikey: eff.supabase.key,
-                Authorization: `Bearer ${eff.supabase.key}`,
-                'Content-Type': 'application/json',
-                Prefer: 'resolution=merge-duplicates,return=minimal',
-              },
-              body: JSON.stringify({
-                doc_key: docKey,
-                collection: cleanCol,
-                doc_id: cleanId,
-                payload: payload ?? {},
-                updated_at: updatedAt,
-              }),
-              signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-            }
-          );
-          if (resp.ok) synced.push('supabase');
-          else failed.push('supabase');
-        } catch {
-          failed.push('supabase');
-        }
-      })()
-    );
-  }
-
-  if (eff.upstash.configured) {
-    tasks.push(
-      (async () => {
-        try {
-          const resp = await fetch(eff.upstash.baseUrl, {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${eff.upstash.token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(['SET', `swaribet:${docKey}`, serialized]),
-            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-          });
-          if (resp.ok) synced.push('upstash');
-          else failed.push('upstash');
-        } catch {
-          failed.push('upstash');
-        }
-      })()
-    );
-  }
-
   await Promise.allSettled(tasks);
   return { synced, failed };
 }
@@ -717,53 +501,6 @@ export async function readRecordFromFreeDbs<T = Record<string, unknown>>(
       } else if (typeof raw === 'object') {
         return raw as T;
       }
-    }
-  }
-
-  if (eff.supabase.configured) {
-    try {
-      const resp = await fetch(
-        `${eff.supabase.baseUrl}/rest/v1/swaribet_records?doc_key=eq.${encodeURIComponent(docKey)}&select=payload&limit=1`,
-        {
-          headers: {
-            apikey: eff.supabase.key,
-            Authorization: `Bearer ${eff.supabase.key}`,
-          },
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        }
-      );
-      if (resp.ok) {
-        const rows = (await resp.json().catch(() => [])) as Array<{ payload?: T }>;
-        if (rows[0]?.payload) return rows[0].payload;
-      }
-    } catch {
-      // Continue
-    }
-  }
-
-  if (eff.upstash.configured) {
-    try {
-      const resp = await fetch(eff.upstash.baseUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${eff.upstash.token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(['GET', `swaribet:${docKey}`]),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-      if (resp.ok) {
-        const json = (await resp.json().catch(() => ({}))) as { result?: string | null };
-        if (typeof json.result === 'string') {
-          try {
-            return JSON.parse(json.result) as T;
-          } catch {
-            // Ignore malformed JSON
-          }
-        }
-      }
-    } catch {
-      // Ignore
     }
   }
 

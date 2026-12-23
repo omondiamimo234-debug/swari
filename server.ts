@@ -13062,7 +13062,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     }
   });
 
-  // Multi-Database Free Cloud Backup & Failover (Turso, Neon Postgres, Supabase, Upstash REST)
+  // Multi-Database Free Cloud Backup & Failover (Turso, Neon Postgres)
   app.get('/api/admin/free-db/status', requireFirebaseAuth, requireAdminAuth, (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, status: getFreeDbPublicStatus() });
@@ -13077,10 +13077,6 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       tursoUrl: strOrUndef('tursoUrl'),
       tursoAuthToken: strOrUndef('tursoAuthToken'),
       neonDatabaseUrl: strOrUndef('neonDatabaseUrl'),
-      supabaseUrl: strOrUndef('supabaseUrl'),
-      supabaseKey: strOrUndef('supabaseKey'),
-      upstashUrl: strOrUndef('upstashUrl'),
-      upstashToken: strOrUndef('upstashToken'),
     });
     if (!saved.ok) {
       res.status(400).json({ ok: false, error: saved.error });
@@ -13092,12 +13088,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
   app.post('/api/admin/free-db/test', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const rawProvider = String(req.body?.provider || '').trim().toLowerCase();
-    if (
-      rawProvider !== 'turso' &&
-      rawProvider !== 'neon' &&
-      rawProvider !== 'supabase' &&
-      rawProvider !== 'upstash'
-    ) {
+    if (rawProvider !== 'turso' && rawProvider !== 'neon') {
       res.status(400).json({ ok: false, error: 'Unsupported free database provider.' });
       return;
     }
@@ -13108,12 +13099,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
   app.delete('/api/admin/free-db/:provider', requireFirebaseAuth, requireAdminAuth, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const rawProvider = String(req.params.provider || '').trim().toLowerCase();
-    if (
-      rawProvider !== 'turso' &&
-      rawProvider !== 'neon' &&
-      rawProvider !== 'supabase' &&
-      rawProvider !== 'upstash'
-    ) {
+    if (rawProvider !== 'turso' && rawProvider !== 'neon') {
       res.status(400).json({ ok: false, error: 'Unsupported free database provider.' });
       return;
     }
@@ -13127,7 +13113,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     if (currentStatus.activeCount === 0) {
       res.status(400).json({
         ok: false,
-        error: 'Configure at least one free backup database (Turso, Neon, Supabase, or Upstash) first.',
+        error: 'Configure at least one free backup database (Turso or Neon) first.',
       });
       return;
     }
@@ -13443,7 +13429,10 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         'adminIntegrations',
         'config',
         adminIntegrationsStore as unknown as Record<string, unknown>
-      ).catch(() => ({ mirroredCount: 0 })),
+      ).catch((err: unknown): { mirroredCount: number; lastError?: string } => ({
+        mirroredCount: 0,
+        lastError: err instanceof Error ? err.message.slice(0, 140) : 'Mirror failed',
+      })),
       mirrorAdminDocSet('paymentConfig', 'public', {
         primaryProvider: adminIntegrationsStore.payment.primaryProvider,
         paymentConfigured: Boolean(effectiveStatus.paymentConfigured),
@@ -13454,7 +13443,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           ? effectiveStatus.activeGateways.slice(0, 16)
           : [],
         updatedAtIso: adminIntegrationsStore.updatedAtIso,
-      }).catch(() => ({ mirroredCount: 0 })),
+      }).catch((): { mirroredCount: number; lastError?: string } => ({ mirroredCount: 0 })),
     ]);
 
     try {
@@ -13482,6 +13471,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       ok: true,
       firebaseSaved: mirrorRes.mirroredCount > 0,
       mirroredCount: mirrorRes.mirroredCount,
+      ...(mirrorRes.lastError ? { firebaseError: mirrorRes.lastError } : {}),
       integrations: adminIntegrationsStore,
       effectiveStatus,
     });

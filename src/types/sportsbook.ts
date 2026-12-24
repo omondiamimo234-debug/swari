@@ -334,8 +334,54 @@ export type CasinoEngine =
   | 'mines'
   | 'plinko'
   | 'dice'
+  | 'limbo'
   | 'wheel'
+  | 'keno'
+  | 'hilo'
+  | 'coinflip'
+  | 'scratch'
+  | 'videopoker'
   | 'virtual';
+
+export type CasinoWalletMode = 'demo' | 'real';
+
+export interface CasinoDemoWalletState {
+  playerKey: string;
+  displayName: string;
+  balance: number;
+  totalWagered: number;
+  totalWon: number;
+  roundsPlayed: number;
+  refillCount: number;
+  storageBackend: 'neon' | 'local';
+  updatedAtIso: string;
+}
+
+export interface CasinoHistoryItem {
+  id: string;
+  playerKey: string;
+  walletMode: CasinoWalletMode;
+  gameId: string;
+  gameTitle: string;
+  engine: CasinoEngine;
+  stake: number;
+  multiplier: number;
+  payout: number;
+  netProfit: number;
+  outcomeSummary: string;
+  rngProofHash: string;
+  balanceAfter: number | null;
+  createdAtIso: string;
+}
+
+export interface OpenSourceGameLicense {
+  id: string;
+  repo: string;
+  url: string;
+  author: string;
+  license: string;
+  adaptedFor: string;
+}
 
 export interface CasinoGame {
   id: string;
@@ -355,6 +401,8 @@ export interface CasinoGame {
   featured?: boolean;
   isFlagshipAviator?: boolean;
   themeKey?: string;
+  openSourceRepo?: string;
+  openSourceLicense?: string;
 }
 
 export type PaymentProviderId =

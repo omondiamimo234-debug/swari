@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Gift, Play, Trophy, Volume2, VolumeX } from 'lucide-react';
-import { CasinoGame } from '../../types/sportsbook';
+import { CasinoGame, CasinoWalletMode } from '../../types/sportsbook';
 import { casinoAudio, isCasinoMuted, setCasinoMuted } from '../../utils/casinoAudio';
-import { requestCasinoOutcome } from '../../utils/casinoControlClient';
+import { logRealCasinoHistory, requestCasinoOutcome } from '../../utils/casinoControlClient';
 import { readActiveGameState, writeActiveGameState } from '../../utils/walletPersistence';
 import { VirtualStadium3D } from './three/VirtualStadium3D';
 
@@ -22,6 +22,7 @@ interface VirtualMatchArenaProps {
   game: CasinoGame;
   userId?: string | null;
   customImageUrl?: string;
+  walletMode?: CasinoWalletMode;
   balance: number;
   isLoggedIn: boolean;
   isPaused?: boolean;
@@ -77,6 +78,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
   game,
   userId = null,
   customImageUrl,
+  walletMode = 'real',
   balance,
   isLoggedIn,
   isPaused = false,
@@ -85,6 +87,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
   onOpenWallet,
   onLogin,
 }) => {
+  const unitLabel = walletMode === 'demo' ? 'DEMO' : 'KSh';
   const stageBg = (customImageUrl || '').trim() || game.imageUrl;
   const isPickABox = game.themeKey === 'pickabox';
   const savedBox = isPickABox
@@ -223,7 +226,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
   }, [isPickABox, boxPlaying, boxPrizes, matchRunning, stake, userId, game.id, onInPlayStakeChange]);
 
   const debitStake = (label: string): boolean => {
-    if (!isLoggedIn) {
+    if (walletMode === 'real' && !isLoggedIn) {
       setStatusMsg({ type: 'err', text: 'Sign in and deposit via M-Pesa to play real KES games.' });
       onLogin();
       return false;
@@ -231,13 +234,22 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
     if (balance < stake || balance <= 0) {
       setStatusMsg({
         type: 'err',
-        text: `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
+        text:
+          walletMode === 'demo'
+            ? `Insufficient Demo Chips (${balance.toLocaleString()} DEMO). Tap Refill Demo Chips.`
+            : `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
       });
       return false;
     }
     const ok = onWalletDelta(-stake, label);
     if (!ok) {
-      setStatusMsg({ type: 'err', text: 'Insufficient wallet balance. Deposit via M-Pesa.' });
+      setStatusMsg({
+        type: 'err',
+        text:
+          walletMode === 'demo'
+            ? 'Insufficient Demo Chips. Tap Refill Demo Chips.'
+            : 'Insufficient wallet balance. Deposit via M-Pesa.',
+      });
       return false;
     }
     return true;
@@ -250,7 +262,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
       setStatusMsg({ type: 'err', text: `${game.title} is temporarily paused by Admin.` });
       return;
     }
-    if (!isLoggedIn) {
+    if (walletMode === 'real' && !isLoggedIn) {
       setStatusMsg({ type: 'err', text: 'Sign in and deposit via M-Pesa to play real KES games.' });
       onLogin();
       return;
@@ -258,7 +270,10 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
     if (balance < stake || balance <= 0) {
       setStatusMsg({
         type: 'err',
-        text: `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
+        text:
+          walletMode === 'demo'
+            ? `Insufficient Demo Chips (${balance.toLocaleString()} DEMO). Tap Refill Demo Chips.`
+            : `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
       });
       return;
     }
@@ -303,13 +318,24 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
       casinoAudio.win(mult >= 3);
       setStatusMsg({
         type: 'ok',
-        text: `Vault #${idx + 1} held ${mult}x! Credited KSh ${win.toLocaleString()}!`,
+        text: `Vault #${idx + 1} held ${mult}x! Credited ${unitLabel} ${win.toLocaleString()}!`,
       });
     } else {
       casinoAudio.lose();
       setStatusMsg({
         type: 'info',
         text: `Vault #${idx + 1} was empty (0x). Play again!`,
+      });
+    }
+    if (walletMode === 'real') {
+      void logRealCasinoHistory({
+        gameId: game.id,
+        gameTitle: game.title,
+        engine: game.engine,
+        stake,
+        payout: win,
+        multiplier: mult,
+        outcomeSummary: `Pick-A-Box Vault #${idx + 1} (${mult}x)`,
       });
     }
   };
@@ -321,7 +347,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
       setStatusMsg({ type: 'err', text: `${game.title} is temporarily paused by Admin.` });
       return;
     }
-    if (!isLoggedIn) {
+    if (walletMode === 'real' && !isLoggedIn) {
       setStatusMsg({ type: 'err', text: 'Sign in and deposit via M-Pesa to play real KES games.' });
       onLogin();
       return;
@@ -329,7 +355,10 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
     if (balance < stake || balance <= 0) {
       setStatusMsg({
         type: 'err',
-        text: `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
+        text:
+          walletMode === 'demo'
+            ? `Insufficient Demo Chips (${balance.toLocaleString()} DEMO). Tap Refill Demo Chips.`
+            : `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
       });
       return;
     }
@@ -469,14 +498,36 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
           casinoAudio.win();
           setStatusMsg({
             type: 'ok',
-            text: `Full Time ${hGoals}-${aGoals}! Won KSh ${payout.toLocaleString()}!`,
+            text: `Full Time ${hGoals}-${aGoals}! Won ${unitLabel} ${payout.toLocaleString()}!`,
           });
+          if (walletMode === 'real') {
+            void logRealCasinoHistory({
+              gameId: game.id,
+              gameTitle: game.title,
+              engine: game.engine,
+              stake,
+              payout,
+              multiplier: mult,
+              outcomeSummary: `Virtual FT ${hGoals}-${aGoals} (${pick})`,
+            });
+          }
         } else {
           casinoAudio.lose();
           setStatusMsg({
             type: 'info',
             text: `Full Time ${hGoals}-${aGoals} (${result1x2}). Try the next fixture!`,
           });
+          if (walletMode === 'real') {
+            void logRealCasinoHistory({
+              gameId: game.id,
+              gameTitle: game.title,
+              engine: game.engine,
+              stake,
+              payout: 0,
+              multiplier: 0,
+              outcomeSummary: `Virtual FT ${hGoals}-${aGoals} (${result1x2})`,
+            });
+          }
         }
         setFixtureIdx((i) => (i + 1) % MATCHUPS.length);
       }
@@ -584,13 +635,13 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
                   type="button"
                   disabled={boxPlaying}
                   onClick={() => setStake(v)}
-                  className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
+                  className={`px-3 py-1.5 min-h-[44px] rounded-lg font-mono text-xs font-bold border cursor-pointer ${
                     stake === v
                       ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
                       : 'bg-[#071426] border-[#30445F] text-white'
                   }`}
                 >
-                  KSh {v}
+                  {unitLabel} {v}
                 </button>
               ))}
             </div>
@@ -598,9 +649,9 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
               type="button"
               disabled={boxPlaying || isPaused}
               onClick={() => void startPickABox()}
-              className="px-7 py-2.5 rounded-xl sb-btn-amber disabled:opacity-60 text-sm font-black cursor-pointer"
+              className="px-7 py-2.5 min-h-[44px] rounded-xl sb-btn-amber disabled:opacity-60 text-sm font-black cursor-pointer"
             >
-              {boxPlaying ? 'Pick a Vault Above' : `Play Round · KSh ${stake}`}
+              {boxPlaying ? 'Pick a Vault Above' : `Play Round · ${unitLabel} ${stake}`}
             </button>
           </div>
         </div>
@@ -638,7 +689,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
                   type="button"
                   disabled={matchRunning}
                   onClick={() => setPick(opt.id)}
-                  className={`py-2.5 px-2 rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-60 ${
+                  className={`py-2.5 px-2 min-h-[44px] rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-60 ${
                     pick === opt.id
                       ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
                       : 'bg-[#101F33] border-[#30445F] text-[#AAB6C8] hover:border-[#A3F500]/50'
@@ -658,13 +709,13 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
                   type="button"
                   disabled={matchRunning}
                   onClick={() => setStake(v)}
-                  className={`px-3 py-2 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
+                  className={`px-3 py-2 min-h-[44px] rounded-lg font-mono text-xs font-bold border cursor-pointer ${
                     stake === v
                       ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
                       : 'bg-[#071426] border-[#30445F] text-white'
                   }`}
                 >
-                  KSh {v}
+                  {unitLabel} {v}
                 </button>
               ))}
               <input
@@ -674,8 +725,8 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
                 disabled={matchRunning}
                 value={stake}
                 onChange={(e) => setStake(Math.max(game.minBet, Number(e.target.value) || game.minBet))}
-                aria-label="Stake amount in KSh"
-                className="w-24 min-h-[36px] px-2.5 rounded-lg bg-[#071426] border border-[#30445F] font-mono text-xs font-bold text-white text-right"
+                aria-label="Stake amount"
+                className="w-24 min-h-[44px] px-2.5 rounded-lg bg-[#071426] border border-[#30445F] font-mono text-xs font-bold text-white text-right"
               />
             </div>
             <button
@@ -687,7 +738,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
               <Play className="w-4 h-4 fill-current" />
               {matchRunning
                 ? `Match Live (${minute}')`
-                : `Place Bet & Kickoff · KSh ${stake.toLocaleString('en-KE')}`}
+                : `Place Bet & Kickoff · ${unitLabel} ${stake.toLocaleString('en-KE')}`}
             </button>
           </div>
         </div>
@@ -710,7 +761,7 @@ export const VirtualMatchArena: React.FC<VirtualMatchArenaProps> = ({
               onClick={onOpenWallet}
               className="px-2.5 py-1 rounded bg-[#A3F500] hover:bg-[#B7FF2E] text-[#071426] text-[11px] font-extrabold cursor-pointer"
             >
-              Deposit M-Pesa
+              {walletMode === 'demo' ? 'Refill Demo Chips' : 'Deposit M-Pesa'}
             </button>
           )}
         </div>

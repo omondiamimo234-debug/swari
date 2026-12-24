@@ -10,9 +10,13 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { CasinoGame } from '../../types/sportsbook';
+import { CasinoGame, CasinoWalletMode } from '../../types/sportsbook';
 import { casinoAudio, isCasinoMuted, setCasinoMuted } from '../../utils/casinoAudio';
-import { requestCasinoOutcome } from '../../utils/casinoControlClient';
+import {
+  logRealCasinoHistory,
+  playAuthoritativeCasinoRound,
+  requestCasinoOutcome,
+} from '../../utils/casinoControlClient';
 import { readActiveGameState, writeActiveGameState } from '../../utils/walletPersistence';
 import { InstantHero3D } from './three/InstantHero3D';
 
@@ -29,6 +33,7 @@ interface InstantGamesArenaProps {
   game: CasinoGame;
   userId?: string | null;
   customImageUrl?: string;
+  walletMode?: CasinoWalletMode;
   balance: number;
   isLoggedIn: boolean;
   isPaused?: boolean;
@@ -94,6 +99,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
   game,
   userId = null,
   customImageUrl,
+  walletMode = 'real',
   balance,
   isLoggedIn,
   isPaused = false,
@@ -102,6 +108,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
   onOpenWallet,
   onLogin,
 }) => {
+  const unitLabel = walletMode === 'demo' ? 'DEMO' : 'KSh';
   const stageBg = (customImageUrl || '').trim() || game.imageUrl;
   const savedMines =
     game.engine === 'mines'
@@ -117,7 +124,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       savedMines?.minesActive
         ? {
             type: 'info',
-            text: `Resumed active Mines round (KSh ${savedMines.stake.toLocaleString()} staked). Reveal tiles or Cash Out.`,
+            text: `Resumed active Mines round (${unitLabel} ${savedMines.stake.toLocaleString()} staked). Reveal tiles or Cash Out.`,
           }
         : null
   );
@@ -155,13 +162,15 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
   const [wheelResult, setWheelResult] = useState<number | null>(null);
 
   // Dice / Limbo State
-  const isLimbo = game.themeKey === 'limbo';
+  const isLimbo = game.engine === 'limbo' || game.themeKey === 'limbo';
   const [diceTarget, setDiceTarget] = useState<number>(50);
   const [diceMode, setDiceMode] = useState<'over' | 'under'>('over');
   const [limboTarget, setLimboTarget] = useState<number>(2.0);
   const [diceRollValue, setDiceRollValue] = useState<number | null>(null);
   const [diceRolling, setDiceRolling] = useState<boolean>(false);
 
+  const plinkoCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const winwheelCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const timersRef = useRef<number[]>([]);
   const rafRef = useRef<number | null>(null);
   const wheelAngleRef = useRef(0);
@@ -244,8 +253,155 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
     onInPlayStakeChange,
   ]);
 
+  // HTML5 Canvas Plinko renderer (gamelabz/html5-game-plinko MIT physics feel)
+  useEffect(() => {
+    if (game.engine !== 'plinko') return;
+    const canvas = plinkoCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const W = canvas.width;
+    const H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#071426');
+    bg.addColorStop(1, '#101F33');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Draw 10-row peg pyramid
+    for (let row = 0; row < PLINKO_ROWS; row += 1) {
+      const pinsInRow = row + 3;
+      const y = 28 + row * 22;
+      const startX = W / 2 - ((pinsInRow - 1) * 30) / 2;
+      for (let p = 0; p < pinsInRow; p += 1) {
+        const px = startX + p * 30;
+        const pegGrad = ctx.createRadialGradient(px - 1, y - 1, 1, px, y, 4.5);
+        pegGrad.addColorStop(0, '#FFFFFF');
+        pegGrad.addColorStop(1, '#475569');
+        ctx.fillStyle = pegGrad;
+        ctx.beginPath();
+        ctx.arc(px, y, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Draw multiplier pockets
+    const buckets = PLINKO_BUCKETS[plinkoRisk];
+    const startBx = W / 2 - ((buckets.length - 1) * 30) / 2;
+    buckets.forEach((mult, idx) => {
+      const bx = startBx + idx * 30;
+      const isHit = droppingBall.hitBucket === idx;
+      ctx.fillStyle =
+        mult >= 10 ? '#E11D48' : mult >= 2 ? '#FFB020' : mult >= 1 ? '#22C55E' : '#334155';
+      ctx.strokeStyle = isHit ? '#A3F500' : 'rgba(255,255,255,0.2)';
+      ctx.lineWidth = isHit ? 2.5 : 1;
+      ctx.beginPath();
+      ctx.roundRect(bx - 13, H - 34, 26, 24, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 9.5px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${mult}x`, bx, H - 22);
+    });
+
+    // Draw animated glowing Plinko chip
+    if (droppingBall.active || droppingBall.hitBucket !== null) {
+      const ballX = W / 2 + (droppingBall.colOffset - droppingBall.row / 2) * 30;
+      const ballY = 14 + droppingBall.row * 22;
+      ctx.save();
+      ctx.shadowColor = '#EC4899';
+      ctx.shadowBlur = 16;
+      const ballGrad = ctx.createRadialGradient(ballX - 2, ballY - 2, 1, ballX, ballY, 9);
+      ballGrad.addColorStop(0, '#FEF08A');
+      ballGrad.addColorStop(0.6, '#EC4899');
+      ballGrad.addColorStop(1, '#9D174D');
+      ctx.fillStyle = ballGrad;
+      ctx.beginPath();
+      ctx.arc(ballX, ballY, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#FDE047';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }, [game.engine, plinkoRisk, droppingBall]);
+
+  // HTML5 Canvas Winwheel renderer (zarocknz/javascript-winwheel MIT physics wheel)
+  useEffect(() => {
+    if (game.engine !== 'wheel') return;
+    const canvas = winwheelCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const size = canvas.width;
+    const cx = size / 2;
+    const cy = size / 2;
+    const r = size / 2 - 14;
+    ctx.clearRect(0, 0, size, size);
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(((wheelAngle - 90) * Math.PI) / 180);
+
+    const n = WHEEL_SEGMENTS.length;
+    const arc = (Math.PI * 2) / n;
+    for (let i = 0; i < n; i += 1) {
+      const seg = WHEEL_SEGMENTS[i];
+      const start = i * arc - arc / 2;
+      const end = start + arc;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, r, start, end);
+      ctx.closePath();
+      ctx.fillStyle = seg.color;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.save();
+      ctx.rotate(i * arc);
+      ctx.fillStyle = seg.text;
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${seg.val}x`, r - 12, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // Outer metallic rim & center hub
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = '#FFB020';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, 24, 0, Math.PI * 2);
+    ctx.fillStyle = '#071426';
+    ctx.fill();
+    ctx.strokeStyle = '#A3F500';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Top pointer pin
+    ctx.fillStyle = '#A3F500';
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, 4);
+    ctx.lineTo(cx + 10, 4);
+    ctx.lineTo(cx, 22);
+    ctx.closePath();
+    ctx.fill();
+  }, [game.engine, wheelAngle]);
+
   const checkAndDebit = (amt: number, label: string): boolean => {
-    if (!isLoggedIn) {
+    if (walletMode === 'real' && !isLoggedIn) {
       setStatusMsg({ type: 'err', text: 'Sign in and deposit via M-Pesa to play real KES games.' });
       onLogin();
       return false;
@@ -253,13 +409,22 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
     if (balance < amt || balance <= 0) {
       setStatusMsg({
         type: 'err',
-        text: `Insufficient balance (KSh ${balance.toLocaleString('en-KE')}). Deposit via M-Pesa.`,
+        text:
+          walletMode === 'demo'
+            ? `Insufficient Demo Chips (${balance.toLocaleString()} DEMO). Tap Refill Demo Chips.`
+            : `Insufficient balance (KSh ${balance.toLocaleString('en-KE')}). Deposit via M-Pesa.`,
       });
       return false;
     }
     const ok = onWalletDelta(-amt, label);
     if (!ok) {
-      setStatusMsg({ type: 'err', text: 'Insufficient wallet balance. Deposit via M-Pesa.' });
+      setStatusMsg({
+        type: 'err',
+        text:
+          walletMode === 'demo'
+            ? 'Insufficient Demo Chips. Tap Refill Demo Chips.'
+            : 'Insufficient wallet balance. Deposit via M-Pesa.',
+      });
       return false;
     }
     return true;
@@ -277,7 +442,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       setStatusMsg({ type: 'err', text: `${game.title} is temporarily paused by Admin.` });
       return;
     }
-    if (!isLoggedIn) {
+    if (walletMode === 'real' && !isLoggedIn) {
       setStatusMsg({ type: 'err', text: 'Sign in and deposit via M-Pesa to play real KES games.' });
       onLogin();
       return;
@@ -285,7 +450,10 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
     if (balance < stake || balance <= 0) {
       setStatusMsg({
         type: 'err',
-        text: `Insufficient balance (KSh ${balance.toLocaleString('en-KE')}). Deposit via M-Pesa.`,
+        text:
+          walletMode === 'demo'
+            ? `Insufficient Demo Chips (${balance.toLocaleString()} DEMO). Tap Refill Demo Chips.`
+            : `Insufficient balance (KSh ${balance.toLocaleString('en-KE')}). Deposit via M-Pesa.`,
       });
       return;
     }
@@ -359,6 +527,17 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       minesSafeClicksAllowedRef.current = null;
       casinoAudio.crash();
       setStatusMsg({ type: 'info', text: 'Boom! Hit a mine. Adjust mines or start a new grid.' });
+      if (walletMode === 'real') {
+        void logRealCasinoHistory({
+          gameId: game.id,
+          gameTitle: game.title,
+          engine: game.engine,
+          stake,
+          payout: 0,
+          multiplier: 0,
+          outcomeSummary: `Mines Hit Bomb (${minesCount} mines, ${next.size - 1} gems)`,
+        });
+      }
     } else {
       const next = new Set(revealedTiles);
       next.add(idx);
@@ -372,7 +551,18 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
         setMinesEnded('won');
         minesSafeClicksAllowedRef.current = null;
         casinoAudio.win(true);
-        setStatusMsg({ type: 'ok', text: `Board cleared! Won KSh ${win.toLocaleString()}!` });
+        setStatusMsg({ type: 'ok', text: `Board cleared! Won ${unitLabel} ${win.toLocaleString()}!` });
+        if (walletMode === 'real') {
+          void logRealCasinoHistory({
+            gameId: game.id,
+            gameTitle: game.title,
+            engine: game.engine,
+            stake,
+            payout: win,
+            multiplier: mult,
+            outcomeSummary: `Mines Full Clear (${next.size} gems · ${mult}x)`,
+          });
+        }
       }
     }
   };
@@ -387,8 +577,19 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
     casinoAudio.win(currentMinesMult >= 3);
     setStatusMsg({
       type: 'ok',
-      text: `Cashed out ${revealedTiles.size} gems at ${currentMinesMult}x · KSh ${payout.toLocaleString()}!`,
+      text: `Cashed out ${revealedTiles.size} gems at ${currentMinesMult}x · ${unitLabel} ${payout.toLocaleString()}!`,
     });
+    if (walletMode === 'real') {
+      void logRealCasinoHistory({
+        gameId: game.id,
+        gameTitle: game.title,
+        engine: game.engine,
+        stake,
+        payout,
+        multiplier: currentMinesMult,
+        outcomeSummary: `Mines Cashout (${revealedTiles.size} gems · ${currentMinesMult}x)`,
+      });
+    }
   };
 
   // ================= PLINKO HANDLERS =================
@@ -398,7 +599,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       setStatusMsg({ type: 'err', text: `${game.title} is temporarily paused by Admin.` });
       return;
     }
-    if (!isLoggedIn) {
+    if (walletMode === 'real' && !isLoggedIn) {
       setStatusMsg({ type: 'err', text: 'Sign in and deposit via M-Pesa to play real KES games.' });
       onLogin();
       return;
@@ -406,7 +607,10 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
     if (balance < stake || balance <= 0) {
       setStatusMsg({
         type: 'err',
-        text: `Insufficient balance (KSh ${balance.toLocaleString('en-KE')}). Deposit via M-Pesa.`,
+        text:
+          walletMode === 'demo'
+            ? `Insufficient Demo Chips (${balance.toLocaleString()} DEMO). Tap Refill Demo Chips.`
+            : `Insufficient balance (KSh ${balance.toLocaleString('en-KE')}). Deposit via M-Pesa.`,
       });
       return;
     }
@@ -452,7 +656,18 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
           if (mult >= 2) casinoAudio.win(mult >= 10);
           setStatusMsg({
             type: mult >= 1 ? 'ok' : 'info',
-            text: `Landed on ${mult}x bucket · Credited KSh ${win.toLocaleString()}`,
+            text: `Landed on ${mult}x bucket · Credited ${unitLabel} ${win.toLocaleString()}`,
+          });
+        }
+        if (walletMode === 'real') {
+          void logRealCasinoHistory({
+            gameId: game.id,
+            gameTitle: game.title,
+            engine: game.engine,
+            stake,
+            payout: win,
+            multiplier: mult,
+            outcomeSummary: `Plinko ${plinkoRisk.toUpperCase()} bucket ${mult}x`,
           });
         }
         return;
@@ -492,7 +707,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       setStatusMsg({ type: 'info', text: 'Select multiplier wedges below to place chips.' });
       return;
     }
-    if (!isLoggedIn) {
+    if (walletMode === 'real' && !isLoggedIn) {
       setStatusMsg({ type: 'err', text: 'Sign in and deposit via M-Pesa to play real KES games.' });
       onLogin();
       return;
@@ -500,7 +715,10 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
     if (balance < totalWheelBet || balance <= 0) {
       setStatusMsg({
         type: 'err',
-        text: `Insufficient balance (KSh ${balance.toLocaleString('en-KE')}). Deposit via M-Pesa.`,
+        text:
+          walletMode === 'demo'
+            ? `Insufficient Demo Chips (${balance.toLocaleString()} DEMO). Tap Refill Demo Chips.`
+            : `Insufficient balance (KSh ${balance.toLocaleString('en-KE')}). Deposit via M-Pesa.`,
       });
       return;
     }
@@ -556,19 +774,30 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
         setWheelSpinning(false);
         setWheelResult(winningSeg.val);
         const betOnHit = snapshot[winningSeg.val] || 0;
-        if (betOnHit > 0) {
-          const payout = Math.round(betOnHit * (winningSeg.val + 1));
-          onWalletDelta(payout, `${game.title} ${winningSeg.val}x Hit`);
+        const wheelPayout = betOnHit > 0 ? Math.round(betOnHit * (winningSeg.val + 1)) : 0;
+        if (wheelPayout > 0) {
+          onWalletDelta(wheelPayout, `${game.title} ${winningSeg.val}x Hit`);
           casinoAudio.win(winningSeg.val >= 10);
           setStatusMsg({
             type: 'ok',
-            text: `Wheel stopped on ${winningSeg.val}x! Won KSh ${payout.toLocaleString()}!`,
+            text: `Wheel stopped on ${winningSeg.val}x! Won ${unitLabel} ${wheelPayout.toLocaleString()}!`,
           });
         } else {
           casinoAudio.lose();
           setStatusMsg({
             type: 'info',
             text: `Wheel landed on ${winningSeg.val}x. Place bets and spin again!`,
+          });
+        }
+        if (walletMode === 'real') {
+          void logRealCasinoHistory({
+            gameId: game.id,
+            gameTitle: game.title,
+            engine: game.engine,
+            stake: totalWheelBet,
+            payout: wheelPayout,
+            multiplier: wheelPayout > 0 ? Number((wheelPayout / Math.max(1, totalWheelBet)).toFixed(2)) : 0,
+            outcomeSummary: `Wheel Stopped on ${winningSeg.val}x`,
           });
         }
       }
@@ -588,7 +817,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       setStatusMsg({ type: 'err', text: `${game.title} is temporarily paused by Admin.` });
       return;
     }
-    if (!isLoggedIn) {
+    if (walletMode === 'real' && !isLoggedIn) {
       setStatusMsg({ type: 'err', text: 'Sign in and deposit via M-Pesa to play real KES games.' });
       onLogin();
       return;
@@ -596,7 +825,10 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
     if (balance < stake || balance <= 0) {
       setStatusMsg({
         type: 'err',
-        text: `Insufficient balance (KSh ${balance.toLocaleString('en-KE')}). Deposit via M-Pesa.`,
+        text:
+          walletMode === 'demo'
+            ? `Insufficient Demo Chips (${balance.toLocaleString()} DEMO). Tap Refill Demo Chips.`
+            : `Insufficient balance (KSh ${balance.toLocaleString('en-KE')}). Deposit via M-Pesa.`,
       });
       return;
     }
@@ -635,14 +867,36 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
           casinoAudio.win(limboTarget >= 5);
           setStatusMsg({
             type: 'ok',
-            text: `Struck ${rolled.toFixed(2)}x (>= ${limboTarget}x)! Won KSh ${win.toLocaleString()}!`,
+            text: `Struck ${rolled.toFixed(2)}x (>= ${limboTarget}x)! Won ${unitLabel} ${win.toLocaleString()}!`,
           });
+          if (walletMode === 'real') {
+            void logRealCasinoHistory({
+              gameId: game.id,
+              gameTitle: game.title,
+              engine: game.engine,
+              stake,
+              payout: win,
+              multiplier: limboTarget,
+              outcomeSummary: `Limbo ${rolled.toFixed(2)}x >= ${limboTarget}x`,
+            });
+          }
         } else {
           casinoAudio.lose();
           setStatusMsg({
             type: 'info',
             text: `Rolled ${rolled.toFixed(2)}x (target ${limboTarget}x). Try again!`,
           });
+          if (walletMode === 'real') {
+            void logRealCasinoHistory({
+              gameId: game.id,
+              gameTitle: game.title,
+              engine: game.engine,
+              stake,
+              payout: 0,
+              multiplier: 0,
+              outcomeSummary: `Limbo ${rolled.toFixed(2)}x (target ${limboTarget}x)`,
+            });
+          }
         }
       } else {
         const srvRoll = Number(serverRes.outcome?.roll);
@@ -657,14 +911,36 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
           casinoAudio.win(diceMultiplier >= 3);
           setStatusMsg({
             type: 'ok',
-            text: `Rolled ${rolled.toFixed(2)}! Won KSh ${win.toLocaleString()} (${diceMultiplier}x)`,
+            text: `Rolled ${rolled.toFixed(2)}! Won ${unitLabel} ${win.toLocaleString()} (${diceMultiplier}x)`,
           });
+          if (walletMode === 'real') {
+            void logRealCasinoHistory({
+              gameId: game.id,
+              gameTitle: game.title,
+              engine: game.engine,
+              stake,
+              payout: win,
+              multiplier: diceMultiplier,
+              outcomeSummary: `Dice ${rolled.toFixed(2)} (${diceMode} ${diceTarget})`,
+            });
+          }
         } else {
           casinoAudio.lose();
           setStatusMsg({
             type: 'info',
             text: `Rolled ${rolled.toFixed(2)}. Target was ${diceMode} ${diceTarget}.`,
           });
+          if (walletMode === 'real') {
+            void logRealCasinoHistory({
+              gameId: game.id,
+              gameTitle: game.title,
+              engine: game.engine,
+              stake,
+              payout: 0,
+              multiplier: 0,
+              outcomeSummary: `Dice ${rolled.toFixed(2)} (${diceMode} ${diceTarget})`,
+            });
+          }
         }
       }
     }, 260);
@@ -733,7 +1009,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <div className="lg:col-span-5 flex flex-col gap-4 rounded-xl bg-[#101F33]/92 border border-[#30445F] p-4">
             <div>
-              <label className="text-xs font-bold text-[#AAB6C8]">Bet Amount (KSh)</label>
+              <label className="text-xs font-bold text-[#AAB6C8]">Bet Amount ({unitLabel})</label>
               <div className="grid grid-cols-4 gap-1.5 mt-2">
                 {[20, 50, 100, 500].map((v) => (
                   <button
@@ -741,7 +1017,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     type="button"
                     disabled={minesActive}
                     onClick={() => setStake(v)}
-                    className={`py-2 rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-50 ${
+                    className={`py-2 min-h-[44px] rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-50 ${
                       stake === v
                         ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
                         : 'bg-[#071426] border-[#30445F] text-white'
@@ -764,7 +1040,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     type="button"
                     disabled={minesActive}
                     onClick={() => setMinesCount(m)}
-                    className={`py-2 rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-50 ${
+                    className={`py-2 min-h-[44px] rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-50 ${
                       minesCount === m
                         ? 'bg-[#EF4444] border-[#EF4444] text-white'
                         : 'bg-[#071426] border-[#30445F] text-[#AAB6C8]'
@@ -788,20 +1064,20 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                 type="button"
                 disabled={revealedTiles.size === 0}
                 onClick={cashOutMines}
-                className="w-full py-3 rounded-xl sb-btn-amber disabled:opacity-40 text-sm font-black cursor-pointer"
+                className="w-full py-3 min-h-[44px] rounded-xl sb-btn-amber disabled:opacity-40 text-sm font-black cursor-pointer"
               >
                 {revealedTiles.size === 0
                   ? 'Pick a tile on the grid...'
-                  : `Cash Out KSh ${Math.round(stake * currentMinesMult).toLocaleString()}`}
+                  : `Cash Out ${unitLabel} ${Math.round(stake * currentMinesMult).toLocaleString()}`}
               </button>
             ) : (
               <button
                 type="button"
                 disabled={isPaused}
                 onClick={() => void startMinesRound()}
-                className="w-full py-3 rounded-xl sb-btn-lime disabled:opacity-50 text-sm font-black cursor-pointer"
+                className="w-full py-3 min-h-[44px] rounded-xl sb-btn-lime disabled:opacity-50 text-sm font-black cursor-pointer"
               >
-                Bet &amp; Start · KSh {stake}
+                Bet &amp; Start · {unitLabel} {stake}
               </button>
             )}
           </div>
@@ -859,7 +1135,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
           <div className="lg:col-span-4 flex flex-col gap-4 rounded-xl bg-[#101F33]/92 border border-[#30445F] p-4">
             <div>
-              <label className="text-xs font-bold text-[#AAB6C8]">Bet Amount (KSh)</label>
+              <label className="text-xs font-bold text-[#AAB6C8]">Bet Amount ({unitLabel})</label>
               <div className="grid grid-cols-4 gap-1.5 mt-2">
                 {[20, 50, 100, 500].map((v) => (
                   <button
@@ -867,7 +1143,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     type="button"
                     disabled={droppingBall.active}
                     onClick={() => setStake(v)}
-                    className={`py-2 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
+                    className={`py-2 min-h-[44px] rounded-lg font-mono text-xs font-bold border cursor-pointer ${
                       stake === v
                         ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
                         : 'bg-[#071426] border-[#30445F] text-white'
@@ -888,7 +1164,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                     type="button"
                     disabled={droppingBall.active}
                     onClick={() => setPlinkoRisk(r)}
-                    className={`py-2 rounded-lg text-xs font-bold capitalize border cursor-pointer ${
+                    className={`py-2 min-h-[44px] rounded-lg text-xs font-bold capitalize border cursor-pointer ${
                       plinkoRisk === r
                         ? 'bg-[#00B8FF] border-[#00B8FF] text-[#071426]'
                         : 'bg-[#071426] border-[#30445F] text-[#AAB6C8]'
@@ -904,9 +1180,9 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
               type="button"
               disabled={droppingBall.active || isPaused}
               onClick={() => void dropPlinkoBall()}
-              className="w-full py-3 rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black cursor-pointer"
+              className="w-full py-3 min-h-[44px] rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black cursor-pointer"
             >
-              {droppingBall.active ? 'Ball Dropping...' : `Drop Ball · KSh ${stake}`}
+              {droppingBall.active ? 'Ball Dropping...' : `Drop Ball · ${unitLabel} ${stake}`}
             </button>
 
             {plinkoHistory.length > 0 && (
@@ -929,118 +1205,27 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
             )}
           </div>
 
-          <div className="lg:col-span-8 flex flex-col items-center rounded-xl bg-[#071426]/92 border border-[#30445F] p-4 overflow-x-auto shadow-[inset_0_0_40px_rgba(0,184,255,0.08)]">
-            <svg viewBox="0 0 360 250" className="w-full max-w-md">
-              <defs>
-                <radialGradient id="plinkoPegGrad" cx="35%" cy="30%" r="70%">
-                  <stop offset="0%" stopColor="#FFFFFF" />
-                  <stop offset="55%" stopColor="#CBD5E1" />
-                  <stop offset="100%" stopColor="#475569" />
-                </radialGradient>
-                <radialGradient id="plinkoBallGrad" cx="35%" cy="30%" r="65%">
-                  <stop offset="0%" stopColor="#FEF08A" />
-                  <stop offset="45%" stopColor="#EC4899" />
-                  <stop offset="100%" stopColor="#9D174D" />
-                </radialGradient>
-                <filter id="plinkoBallGlow" x="-60%" y="-60%" width="220%" height="220%">
-                  <feGaussianBlur stdDeviation="3.5" result="blur" />
-                  <feMerge>
-                    <feMergeNode in="blur" />
-                    <feMergeNode in="SourceGraphic" />
-                  </feMerge>
-                </filter>
-              </defs>
-              {/* Pyramid Pegs */}
-              {Array.from({ length: PLINKO_ROWS }, (_, row) => {
-                const pinsInRow = row + 3;
-                const y = 24 + row * 19;
-                const startX = 180 - ((pinsInRow - 1) * 26) / 2;
-                return Array.from({ length: pinsInRow }, (__, p) => (
-                  <circle
-                    key={`${row}-${p}`}
-                    cx={startX + p * 26}
-                    cy={y}
-                    r="3.4"
-                    fill="url(#plinkoPegGrad)"
-                  />
-                ));
-              })}
-
-              {/* Animated Glowing 3D Ball */}
-              {(droppingBall.active || droppingBall.hitBucket !== null) && (
-                <g filter="url(#plinkoBallGlow)">
-                  <circle
-                    cx={180 + (droppingBall.colOffset - droppingBall.row / 2) * 26}
-                    cy={14 + droppingBall.row * 19}
-                    r="11"
-                    fill="rgba(236,72,153,0.28)"
-                    className="transition-all duration-100"
-                  />
-                  <circle
-                    cx={180 + (droppingBall.colOffset - droppingBall.row / 2) * 26}
-                    cy={14 + droppingBall.row * 19}
-                    r="7.5"
-                    fill="url(#plinkoBallGrad)"
-                    stroke="#FDE047"
-                    strokeWidth="1.6"
-                    className="transition-all duration-100"
-                  />
-                </g>
-              )}
-
-              {/* Multiplier Buckets */}
-              {PLINKO_BUCKETS[plinkoRisk].map((mult, idx) => {
-                const bx = 50 + idx * 26;
-                const isHit = droppingBall.hitBucket === idx;
-                const bg =
-                  mult >= 10
-                    ? '#E11D48'
-                    : mult >= 2
-                    ? '#F59E0B'
-                    : mult >= 1
-                    ? '#10B981'
-                    : '#334155';
-                return (
-                  <g key={idx}>
-                    <rect
-                      x={bx - 11}
-                      y={220}
-                      width="22"
-                      height="22"
-                      rx="4"
-                      fill={bg}
-                      stroke={isHit ? '#FFFFFF' : 'none'}
-                      strokeWidth="2"
-                    />
-                    <text
-                      x={bx}
-                      y={234}
-                      textAnchor="middle"
-                      fill="#FFFFFF"
-                      fontSize="7.5"
-                      fontWeight="bold"
-                    >
-                      {mult}x
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
+          <div className="lg:col-span-8 flex flex-col items-center rounded-xl bg-[#071426]/92 border border-[#30445F] p-3 sm:p-4 overflow-x-auto shadow-[inset_0_0_40px_rgba(0,184,255,0.08)]">
+            <canvas
+              ref={plinkoCanvasRef}
+              width={420}
+              height={292}
+              className="w-full max-w-md rounded-xl"
+            />
           </div>
         </div>
       )}
 
-      {/* ================= MEGA WHEEL UI ================= */}
+      {/* ================= MEGA WHEEL UI (HTML5 Winwheel Canvas) ================= */}
       {game.engine === 'wheel' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
           <div className="lg:col-span-5 flex flex-col items-center">
-            <div className="relative w-full max-w-[300px] rounded-2xl border border-[#30445F] bg-[#071426]/90 overflow-hidden">
-              <InstantHero3D
-                mode="wheel"
-                active={wheelSpinning}
-                wheelAngle={wheelAngle}
-                accentColor={game.accentColor}
-                heightClass="h-64 sm:h-72"
+            <div className="relative w-full max-w-[300px] rounded-2xl border border-[#30445F] bg-[#071426]/90 p-2 flex items-center justify-center">
+              <canvas
+                ref={winwheelCanvasRef}
+                width={280}
+                height={280}
+                className="w-full max-w-[280px] aspect-square"
               />
               {wheelResult !== null && !wheelSpinning && (
                 <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-[#071426] border border-[#FFB020] font-mono text-sm font-black text-[#FFB020] shadow-lg animate-win-pop">
@@ -1052,14 +1237,14 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
 
           <div className="lg:col-span-7 flex flex-col gap-4">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs text-[#AAB6C8] font-semibold">Chip (KSh):</span>
+              <span className="text-xs text-[#AAB6C8] font-semibold">Chip ({unitLabel}):</span>
               {[20, 50, 100, 500].map((c) => (
                 <button
                   key={c}
                   type="button"
                   disabled={wheelSpinning}
                   onClick={() => setWheelChip(c)}
-                  className={`px-3 py-1.5 rounded-full font-mono text-xs font-black border cursor-pointer ${
+                  className={`px-3 py-1.5 min-h-[44px] rounded-full font-mono text-xs font-black border cursor-pointer ${
                     wheelChip === c
                       ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
                       : 'bg-[#071426] border-[#30445F] text-white'
@@ -1081,7 +1266,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                 >
                   <div className="font-mono text-lg font-black text-[#FFB020]">{w}x</div>
                   <div className="text-[11px] font-mono text-[#A3F500] mt-1">
-                    {wheelBets[w] ? `KSh ${wheelBets[w]}` : 'Tap to bet'}
+                    {wheelBets[w] ? `${unitLabel} ${wheelBets[w]}` : 'Tap to bet'}
                   </div>
                 </button>
               ))}
@@ -1092,7 +1277,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                 type="button"
                 disabled={wheelSpinning}
                 onClick={() => setWheelBets({})}
-                className="px-4 py-2.5 rounded-xl bg-[#14243A] border border-[#30445F] text-xs font-bold text-[#AAB6C8] inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#14243A] border border-[#30445F] text-xs font-bold text-[#AAB6C8] inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" /> Clear
               </button>
@@ -1100,9 +1285,9 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                 type="button"
                 disabled={wheelSpinning || isPaused}
                 onClick={() => void spinMegaWheel()}
-                className="flex-1 py-2.5 px-6 rounded-xl sb-btn-amber disabled:opacity-60 text-sm font-black cursor-pointer"
+                className="flex-1 py-2.5 px-6 min-h-[44px] rounded-xl sb-btn-amber disabled:opacity-60 text-sm font-black cursor-pointer"
               >
-                {wheelSpinning ? 'Spinning Wheel...' : `Spin Wheel · KSh ${totalWheelBet}`}
+                {wheelSpinning ? 'Spinning Wheel...' : `Spin Wheel · ${unitLabel} ${totalWheelBet}`}
               </button>
             </div>
           </div>
@@ -1110,7 +1295,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       )}
 
       {/* ================= DICE & LIMBO UI ================= */}
-      {game.engine === 'dice' && (
+      {(game.engine === 'dice' || game.engine === 'limbo') && (
         <div className="flex flex-col gap-5">
           <div className="rounded-xl bg-[#071426]/92 border border-[#30445F] p-4 sm:p-6 flex flex-col items-center gap-4">
             <div className="w-full max-w-md rounded-xl overflow-hidden bg-[#101F33]/85 border border-[#30445F]">
@@ -1191,13 +1376,13 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs text-[#AAB6C8] font-semibold mr-1">Bet (KES):</span>
+              <span className="text-xs text-[#AAB6C8] font-semibold mr-1">Bet ({unitLabel}):</span>
               {[10, 50, 100, 500, 1000].map((v) => (
                 <button
                   key={v}
                   type="button"
                   onClick={() => setStake(v)}
-                  className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold border cursor-pointer ${
+                  className={`px-3 py-1.5 min-h-[44px] rounded-lg font-mono text-xs font-bold border cursor-pointer ${
                     stake === v
                       ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
                       : 'bg-[#071426] border-[#30445F] text-white'
@@ -1211,10 +1396,10 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
               type="button"
               disabled={diceRolling || isPaused}
               onClick={() => void playDiceOrLimbo()}
-              className="px-8 py-2.5 rounded-xl sb-btn-lime disabled:opacity-50 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
+              className="px-8 py-2.5 min-h-[44px] rounded-xl sb-btn-lime disabled:opacity-50 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current" />
-              {isLimbo ? `Strike · KSh ${stake}` : `Roll Dice · KSh ${stake}`}
+              {isLimbo ? `Strike · ${unitLabel} ${stake}` : `Roll Dice · ${unitLabel} ${stake}`}
             </button>
           </div>
         </div>
@@ -1237,7 +1422,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
               onClick={onOpenWallet}
               className="px-2.5 py-1 rounded bg-[#A3F500] hover:bg-[#B7FF2E] text-[#071426] text-[11px] font-extrabold cursor-pointer"
             >
-              Deposit M-Pesa
+              {walletMode === 'demo' ? 'Refill Demo Chips' : 'Deposit M-Pesa'}
             </button>
           )}
         </div>

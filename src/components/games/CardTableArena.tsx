@@ -1,14 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Layers, Play, RotateCcw, Shield, Volume2, VolumeX } from 'lucide-react';
-import { CasinoGame } from '../../types/sportsbook';
+import { CasinoGame, CasinoWalletMode } from '../../types/sportsbook';
 import { casinoAudio, isCasinoMuted, setCasinoMuted } from '../../utils/casinoAudio';
-import { requestCasinoOutcome } from '../../utils/casinoControlClient';
+import { logRealCasinoHistory, requestCasinoOutcome } from '../../utils/casinoControlClient';
 import { readActiveGameState, writeActiveGameState } from '../../utils/walletPersistence';
 
 interface CardTableArenaProps {
   game: CasinoGame;
   userId?: string | null;
   customImageUrl?: string;
+  walletMode?: CasinoWalletMode;
   balance: number;
   isLoggedIn: boolean;
   isPaused?: boolean;
@@ -116,6 +117,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
   game,
   userId = null,
   customImageUrl,
+  walletMode = 'real',
   balance,
   isLoggedIn,
   isPaused = false,
@@ -124,6 +126,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
   onOpenWallet,
   onLogin,
 }) => {
+  const unitLabel = walletMode === 'demo' ? 'DEMO' : 'KSh';
   const stageBg = (customImageUrl || '').trim() || game.imageUrl;
   const isBlackjack = game.engine === 'blackjack';
   const isDragonTiger = game.themeKey === 'dragontiger';
@@ -276,7 +279,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
       setStatusMsg({ type: 'err', text: `${game.title} is temporarily paused by Admin.` });
       return;
     }
-    if (!isLoggedIn) {
+    if (walletMode === 'real' && !isLoggedIn) {
       setStatusMsg({ type: 'err', text: 'Sign in and deposit via M-Pesa to play Blackjack.' });
       onLogin();
       return;
@@ -284,7 +287,10 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
     if (balance < stake || balance <= 0) {
       setStatusMsg({
         type: 'err',
-        text: `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
+        text:
+          walletMode === 'demo'
+            ? `Insufficient Demo Chips (${balance.toLocaleString()} DEMO). Tap Refill Demo Chips.`
+            : `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
       });
       return;
     }
@@ -299,7 +305,13 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
 
     const ok = onWalletDelta(-stake, `${game.title} Deal`);
     if (!ok) {
-      setStatusMsg({ type: 'err', text: 'Insufficient wallet balance. Deposit via M-Pesa.' });
+      setStatusMsg({
+        type: 'err',
+        text:
+          walletMode === 'demo'
+            ? 'Insufficient Demo Chips. Tap Refill Demo Chips.'
+            : 'Insufficient wallet balance. Deposit via M-Pesa.',
+      });
       return;
     }
 
@@ -326,12 +338,34 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
       setBjPhase('settled');
       if (dTotal === 21) {
         onWalletDelta(stake, `${game.title} Push`);
-        setStatusMsg({ type: 'info', text: `Both hit Blackjack! Push — KSh ${stake} returned.` });
+        setStatusMsg({ type: 'info', text: `Both hit Blackjack! Push — ${unitLabel} ${stake} returned.` });
+        if (walletMode === 'real') {
+          void logRealCasinoHistory({
+            gameId: game.id,
+            gameTitle: game.title,
+            engine: game.engine,
+            stake,
+            payout: stake,
+            multiplier: 1,
+            outcomeSummary: 'Blackjack Push (21 vs 21)',
+          });
+        }
       } else {
         const win = Math.round(stake * 2.5);
         onWalletDelta(win, `${game.title} Blackjack 3:2`);
         casinoAudio.win(true);
-        setStatusMsg({ type: 'ok', text: `BLACKJACK 21! Paid 3:2 · Won KSh ${win.toLocaleString()}!` });
+        setStatusMsg({ type: 'ok', text: `BLACKJACK 21! Paid 3:2 · Won ${unitLabel} ${win.toLocaleString()}!` });
+        if (walletMode === 'real') {
+          void logRealCasinoHistory({
+            gameId: game.id,
+            gameTitle: game.title,
+            engine: game.engine,
+            stake,
+            payout: win,
+            multiplier: 2.5,
+            outcomeSummary: 'Natural Blackjack 21 (3:2)',
+          });
+        }
       }
       return;
     }
@@ -396,20 +430,53 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
             casinoAudio.win();
             setStatusMsg({
               type: 'ok',
-              text: `${dFinal > 21 ? `Dealer Busts (${dFinal})!` : `You win ${pTotal} vs ${dFinal}!`} Won KSh ${win.toLocaleString()}`,
+              text: `${dFinal > 21 ? `Dealer Busts (${dFinal})!` : `You win ${pTotal} vs ${dFinal}!`} Won ${unitLabel} ${win.toLocaleString()}`,
             });
+            if (walletMode === 'real') {
+              void logRealCasinoHistory({
+                gameId: game.id,
+                gameTitle: game.title,
+                engine: game.engine,
+                stake: betAmt,
+                payout: win,
+                multiplier: 2,
+                outcomeSummary: `Blackjack Win (${pTotal} vs ${dFinal})`,
+              });
+            }
           } else if (pTotal === dFinal) {
             onWalletDelta(betAmt, `${game.title} Push`);
             setStatusMsg({
               type: 'info',
-              text: `Push (${pTotal} vs ${dFinal}) · KSh ${betAmt.toLocaleString()} returned.`,
+              text: `Push (${pTotal} vs ${dFinal}) · ${unitLabel} ${betAmt.toLocaleString()} returned.`,
             });
+            if (walletMode === 'real') {
+              void logRealCasinoHistory({
+                gameId: game.id,
+                gameTitle: game.title,
+                engine: game.engine,
+                stake: betAmt,
+                payout: betAmt,
+                multiplier: 1,
+                outcomeSummary: `Blackjack Push (${pTotal} vs ${dFinal})`,
+              });
+            }
           } else {
             casinoAudio.lose();
             setStatusMsg({
               type: 'info',
               text: `Dealer wins ${dFinal} vs ${pTotal}. Deal next hand.`,
             });
+            if (walletMode === 'real') {
+              void logRealCasinoHistory({
+                gameId: game.id,
+                gameTitle: game.title,
+                engine: game.engine,
+                stake: betAmt,
+                payout: 0,
+                multiplier: 0,
+                outcomeSummary: `Dealer Wins (${dFinal} vs ${pTotal})`,
+              });
+            }
           }
         }, 350);
         timersRef.current.push(t);
@@ -475,7 +542,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
       setStatusMsg({ type: 'err', text: `${game.title} is temporarily paused by Admin.` });
       return;
     }
-    if (!isLoggedIn) {
+    if (walletMode === 'real' && !isLoggedIn) {
       setStatusMsg({ type: 'err', text: `Sign in and deposit via M-Pesa to play ${game.title}.` });
       onLogin();
       return;
@@ -483,7 +550,10 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
     if (balance < stake || balance <= 0) {
       setStatusMsg({
         type: 'err',
-        text: `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
+        text:
+          walletMode === 'demo'
+            ? `Insufficient Demo Chips (${balance.toLocaleString()} DEMO). Tap Refill Demo Chips.`
+            : `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
       });
       return;
     }
@@ -558,14 +628,14 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
           casinoAudio.win(winner === 'tie');
           setStatusMsg({
             type: 'ok',
-            text: `${winner === 'sideA' ? 'DRAGON' : winner === 'sideB' ? 'TIGER' : 'TIE'} wins! Paid KSh ${win.toLocaleString()}`,
+            text: `${winner === 'sideA' ? 'DRAGON' : winner === 'sideB' ? 'TIGER' : 'TIE'} wins! Paid ${unitLabel} ${win.toLocaleString()}`,
           });
         } else if (winner === 'tie' && baccPick !== 'tie') {
           const refund = Math.round(stake * 0.5);
           onWalletDelta(refund, `${game.title} Tie Half Return`);
           setStatusMsg({
             type: 'info',
-            text: `Tie (${dCard.rank} vs ${tCard.rank}) · 50% stake returned (KSh ${refund}).`,
+            text: `Tie (${dCard.rank} vs ${tCard.rank}) · 50% stake returned (${unitLabel} ${refund}).`,
           });
         } else {
           casinoAudio.lose();
@@ -657,17 +727,39 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
           casinoAudio.win(winner === 'tie');
           setStatusMsg({
             type: 'ok',
-            text: `${winner === 'sideA' ? 'Player' : winner === 'sideB' ? 'Banker' : 'Tie'} (${pScore}-${bScore}) · Won KSh ${win.toLocaleString()}!`,
+            text: `${winner === 'sideA' ? 'Player' : winner === 'sideB' ? 'Banker' : 'Tie'} (${pScore}-${bScore}) · Won ${unitLabel} ${win.toLocaleString()}!`,
           });
+          if (walletMode === 'real') {
+            void logRealCasinoHistory({
+              gameId: game.id,
+              gameTitle: game.title,
+              engine: game.engine,
+              stake,
+              payout: win,
+              multiplier: mult,
+              outcomeSummary: `Baccarat ${winner.toUpperCase()} (${pScore}-${bScore})`,
+            });
+          }
         } else if (winner === 'tie' && baccPick !== 'tie') {
           onWalletDelta(stake, `${game.title} Tie Push`);
-          setStatusMsg({ type: 'info', text: `Tie ${pScore}-${bScore} · Stake KSh ${stake} returned.` });
+          setStatusMsg({ type: 'info', text: `Tie ${pScore}-${bScore} · Stake ${unitLabel} ${stake} returned.` });
         } else {
           casinoAudio.lose();
           setStatusMsg({
             type: 'info',
             text: `${winner === 'sideA' ? 'Player' : 'Banker'} won ${pScore}-${bScore}.`,
           });
+          if (walletMode === 'real') {
+            void logRealCasinoHistory({
+              gameId: game.id,
+              gameTitle: game.title,
+              engine: game.engine,
+              stake,
+              payout: 0,
+              multiplier: 0,
+              outcomeSummary: `Baccarat ${winner.toUpperCase()} (${pScore}-${bScore})`,
+            });
+          }
         }
       };
 
@@ -891,7 +983,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
               onClick={onOpenWallet}
               className="px-2.5 py-1 rounded bg-[#A3F500] hover:bg-[#B7FF2E] text-[#071426] text-[11px] font-extrabold cursor-pointer"
             >
-              Deposit M-Pesa
+              {walletMode === 'demo' ? 'Refill Demo Chips' : 'Deposit M-Pesa'}
             </button>
           )}
         </div>
@@ -900,7 +992,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
       {/* Action Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#30445F]">
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-xs text-[#AAB6C8] font-semibold mr-1">Bet (KES):</span>
+          <span className="text-xs text-[#AAB6C8] font-semibold mr-1">Bet ({unitLabel}):</span>
           {[50, 100, 250, 500, 1000].map((amt) => (
             <button
               key={amt}
@@ -910,7 +1002,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
                 casinoAudio.chip();
                 setStake(amt);
               }}
-              className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-50 ${
+              className={`px-3 py-1.5 min-h-[44px] rounded-lg font-mono text-xs font-bold border cursor-pointer disabled:opacity-50 ${
                 stake === amt
                   ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
                   : 'bg-[#071426] border-[#30445F] text-white'
@@ -927,14 +1019,14 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
               <button
                 type="button"
                 onClick={handleHit}
-                className="px-5 py-2.5 rounded-xl sb-btn-lime text-sm font-black cursor-pointer"
+                className="px-5 py-2.5 min-h-[44px] rounded-xl sb-btn-lime text-sm font-black cursor-pointer"
               >
                 HIT
               </button>
               <button
                 type="button"
                 onClick={handleStand}
-                className="px-5 py-2.5 rounded-xl sb-btn-amber text-sm font-black cursor-pointer"
+                className="px-5 py-2.5 min-h-[44px] rounded-xl sb-btn-amber text-sm font-black cursor-pointer"
               >
                 STAND
               </button>
@@ -942,7 +1034,7 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
                 <button
                   type="button"
                   onClick={handleDouble}
-                  className="px-4 py-2.5 rounded-xl sb-btn-blue text-sm font-black cursor-pointer"
+                  className="px-4 py-2.5 min-h-[44px] rounded-xl sb-btn-blue text-sm font-black cursor-pointer"
                 >
                   DOUBLE (2x)
                 </button>
@@ -953,17 +1045,17 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
               type="button"
               disabled={bjPhase === 'dealer' || isPaused}
               onClick={() => void startBlackjackDeal()}
-              className="px-7 py-2.5 rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
+              className="px-7 py-2.5 min-h-[44px] rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
             >
               {bjPhase === 'settled' ? (
                 <>
                   <RotateCcw className="w-4 h-4" />
-                  New Hand · KSh {stake}
+                  New Hand · {unitLabel} {stake}
                 </>
               ) : (
                 <>
                   <Play className="w-4 h-4 fill-current" />
-                  Deal Hand · KSh {stake}
+                  Deal Hand · {unitLabel} {stake}
                 </>
               )}
             </button>
@@ -973,10 +1065,10 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
             type="button"
             disabled={baccDealing || isPaused}
             onClick={() => void dealBaccaratOrDT()}
-            className="px-7 py-2.5 rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
+            className="px-7 py-2.5 min-h-[44px] rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black inline-flex items-center gap-2 cursor-pointer"
           >
             <Play className="w-4 h-4 fill-current" />
-            {baccDealing ? 'Dealing...' : `Deal · KSh ${stake}`}
+            {baccDealing ? 'Dealing...' : `Deal · ${unitLabel} ${stake}`}
           </button>
         )}
       </div>

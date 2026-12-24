@@ -721,17 +721,17 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                       void patchGame(
                         g.gameId,
                         { paused: !isPaused },
-                        `${g.title} ${!isPaused ? 'paused' : 'resumed'}.`
+                        `${g.title} ${!isPaused ? 'disabled' : 'enabled'} (saved to Neon).`
                       )
                     }
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold shrink-0 cursor-pointer ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-bold shrink-0 cursor-pointer ${
                       isPaused
                         ? 'bg-[#A3F500] text-[#071426]'
-                        : 'bg-slate-200 dark:bg-[#071426] border border-transparent dark:border-[#30445F] text-slate-700 dark:text-[#AAB6C8]'
+                        : 'bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] hover:bg-[#EF4444]/25'
                     }`}
                   >
                     {isPaused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
-                    {isPaused ? 'Resume' : 'Pause'}
+                    {isPaused ? 'Enable' : 'Disable'}
                   </button>
                 </div>
 
@@ -1003,7 +1003,7 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
                     </>
                   )}
 
-                  {g.engine === 'dice' && isLimbo && (
+                  {(g.engine === 'limbo' || (g.engine === 'dice' && isLimbo)) && (
                     <>
                       <input
                         type="number"

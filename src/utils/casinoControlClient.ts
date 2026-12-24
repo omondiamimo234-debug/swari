@@ -1,5 +1,11 @@
 import { auth } from '../firebase';
-import { CasinoPublicConfig } from '../types/sportsbook';
+import {
+  CasinoDemoWalletState,
+  CasinoEngine,
+  CasinoHistoryItem,
+  CasinoPublicConfig,
+  CasinoWalletMode,
+} from '../types/sportsbook';
 import { safeFetchJson } from './safeFetch';
 
 const DEFAULT_PUBLIC_CONFIG: CasinoPublicConfig = {
@@ -396,3 +402,246 @@ export async function verifyCrashedRoundServer(roundKey: string): Promise<number
   if (!ok || !data?.ok || typeof data.crashPoint !== 'number') return null;
   return data.crashPoint;
 }
+
+// =========================================================================
+// Neon-Backed Demo Wallet, Authoritative Play & Casino History Client
+// =========================================================================
+const DEMO_KEY_STORAGE = 'swaribet_demo_player_key_v1';
+let cachedDemoWallet: CasinoDemoWalletState | null = null;
+let cachedDemoHistory: CasinoHistoryItem[] = [];
+const demoListeners = new Set<
+  (wallet: CasinoDemoWalletState | null, history: CasinoHistoryItem[]) => void
+>();
+
+export function getDemoPlayerKey(): string {
+  if (typeof window === 'undefined') return 'demo_ssr_guest';
+  try {
+    const uid = auth.currentUser?.uid;
+    if (uid) return `uid_${uid}`;
+    const saved = window.localStorage.getItem(DEMO_KEY_STORAGE);
+    if (saved && /^demo_[a-zA-Z0-9_-]{8,64}$/.test(saved)) return saved;
+    const rnd =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '')
+        : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+    const next = `demo_${rnd}`.slice(0, 48);
+    window.localStorage.setItem(DEMO_KEY_STORAGE, next);
+    return next;
+  } catch {
+    return `demo_${Date.now().toString(36)}`;
+  }
+}
+
+function notifyDemoListeners(
+  wallet: CasinoDemoWalletState | null,
+  history?: CasinoHistoryItem[]
+) {
+  if (wallet) cachedDemoWallet = wallet;
+  if (Array.isArray(history)) cachedDemoHistory = history;
+  demoListeners.forEach((fn) => {
+    try {
+      fn(cachedDemoWallet, cachedDemoHistory);
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+export function prependLocalHistoryItem(item?: CasinoHistoryItem) {
+  if (!item) return;
+  cachedDemoHistory = [item, ...cachedDemoHistory.filter((h) => h.id !== item.id)].slice(0, 30);
+  notifyDemoListeners(cachedDemoWallet, cachedDemoHistory);
+}
+
+export function getCachedDemoState(): {
+  wallet: CasinoDemoWalletState | null;
+  history: CasinoHistoryItem[];
+} {
+  return { wallet: cachedDemoWallet, history: cachedDemoHistory };
+}
+
+export function subscribeDemoWallet(
+  onChange: (wallet: CasinoDemoWalletState | null, history: CasinoHistoryItem[]) => void
+): () => void {
+  demoListeners.add(onChange);
+  onChange(cachedDemoWallet, cachedDemoHistory);
+  if (!cachedDemoWallet) {
+    void fetchDemoWallet();
+  }
+  return () => {
+    demoListeners.delete(onChange);
+  };
+}
+
+export async function fetchDemoWallet(): Promise<{
+  ok: boolean;
+  wallet?: CasinoDemoWalletState;
+  history?: CasinoHistoryItem[];
+  error?: string;
+}> {
+  const playerKey = getDemoPlayerKey();
+  const headers = await getOptionalAuthHeaders();
+  const { ok, data } = await safeFetchJson<{
+    ok?: boolean;
+    wallet?: CasinoDemoWalletState;
+    history?: CasinoHistoryItem[];
+    error?: string;
+  }>(`/api/casino/demo-wallet?playerKey=${encodeURIComponent(playerKey)}`, {
+    headers,
+    cache: 'no-store',
+  });
+  if (ok && data?.ok && data.wallet) {
+    notifyDemoListeners(data.wallet, data.history || []);
+    return { ok: true, wallet: data.wallet, history: data.history || [] };
+  }
+  return { ok: false, error: data?.error || 'Could not load demo wallet.' };
+}
+
+export async function refillDemoWalletServer(): Promise<{
+  ok: boolean;
+  wallet?: CasinoDemoWalletState;
+  error?: string;
+}> {
+  const playerKey = getDemoPlayerKey();
+  const headers = await getOptionalAuthHeaders();
+  const { ok, data } = await safeFetchJson<{
+    ok?: boolean;
+    wallet?: CasinoDemoWalletState;
+    history?: CasinoHistoryItem[];
+    error?: string;
+  }>('/api/casino/demo-wallet/refill', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ playerKey }),
+  });
+  if (ok && data?.ok && data.wallet) {
+    notifyDemoListeners(data.wallet, data.history);
+    return { ok: true, wallet: data.wallet };
+  }
+  return { ok: false, error: data?.error || 'Could not refill demo chips.' };
+}
+
+let demoDeltaQueue: Promise<void> = Promise.resolve();
+
+export async function sendDemoWalletDelta(params: {
+  delta: number;
+  gameId: string;
+  gameTitle: string;
+  engine: CasinoEngine;
+  label: string;
+  multiplier?: number;
+}): Promise<{ ok: boolean; wallet?: CasinoDemoWalletState; error?: string }> {
+  const execute = async () => {
+    const playerKey = getDemoPlayerKey();
+    const headers = await getOptionalAuthHeaders();
+    const { ok, data } = await safeFetchJson<{
+      ok?: boolean;
+      wallet?: CasinoDemoWalletState;
+      historyItem?: CasinoHistoryItem;
+      error?: string;
+    }>('/api/casino/demo-wallet/delta', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ ...params, playerKey }),
+    });
+    if (ok && data?.ok && data.wallet) {
+      if (data.historyItem) prependLocalHistoryItem(data.historyItem);
+      notifyDemoListeners(data.wallet);
+      return { ok: true, wallet: data.wallet };
+    }
+    return { ok: false, error: data?.error || 'Demo wallet adjustment failed.' };
+  };
+
+  const queued = demoDeltaQueue.then(execute, execute);
+  demoDeltaQueue = queued.then(
+    () => undefined,
+    () => undefined
+  );
+  return queued;
+}
+
+export async function playAuthoritativeCasinoRound<
+  T = Record<string, unknown>
+>(params: {
+  gameId: string;
+  stake?: number;
+  walletMode: CasinoWalletMode;
+  action?: string;
+  roundId?: string;
+  heldIndices?: number[];
+  choice?: string;
+  betParams?: Record<string, unknown>;
+}): Promise<{
+  ok: boolean;
+  paused?: boolean;
+  error?: string;
+  wallet?: CasinoDemoWalletState;
+  historyItem?: CasinoHistoryItem;
+} & T> {
+  const playerKey = getDemoPlayerKey();
+  const headers = await getOptionalAuthHeaders();
+  const { ok, status, data } = await safeFetchJson<
+    {
+      ok?: boolean;
+      paused?: boolean;
+      error?: string;
+      wallet?: CasinoDemoWalletState;
+      historyItem?: CasinoHistoryItem;
+    } & T
+  >('/api/casino/play', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ ...params, playerKey }),
+  });
+
+  if (!ok || !data?.ok) {
+    return {
+      ok: false,
+      paused: Boolean(data?.paused || status === 423),
+      error:
+        data?.error ||
+        (status === 423
+          ? 'This game is currently disabled by Admin.'
+          : 'Unable to execute casino round.'),
+    } as { ok: boolean; paused?: boolean; error?: string } & T;
+  }
+
+  if (data.wallet) {
+    notifyDemoListeners(data.wallet);
+  }
+  if (data.historyItem) {
+    prependLocalHistoryItem(data.historyItem);
+  }
+  return { ...data, ok: true };
+}
+
+export async function logRealCasinoHistory(params: {
+  gameId: string;
+  gameTitle: string;
+  engine: CasinoEngine;
+  stake: number;
+  payout: number;
+  multiplier: number;
+  outcomeSummary: string;
+  rngProofHash?: string;
+  balanceAfter?: number | null;
+}): Promise<void> {
+  try {
+    const playerKey = getDemoPlayerKey();
+    const headers = await getOptionalAuthHeaders();
+    const { ok, data } = await safeFetchJson<{ ok?: boolean; historyItem?: CasinoHistoryItem }>(
+      '/api/casino/history',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ...params, walletMode: 'real', playerKey }),
+      }
+    );
+    if (ok && data?.historyItem) {
+      prependLocalHistoryItem(data.historyItem);
+    }
+  } catch {
+    // Non-fatal history logging
+  }
+}
+

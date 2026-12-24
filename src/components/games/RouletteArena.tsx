@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Trash2, Undo2, Volume2, VolumeX, Zap } from 'lucide-react';
-import { CasinoGame } from '../../types/sportsbook';
+import { CasinoGame, CasinoWalletMode } from '../../types/sportsbook';
 import { casinoAudio, isCasinoMuted, setCasinoMuted } from '../../utils/casinoAudio';
-import { requestCasinoOutcome } from '../../utils/casinoControlClient';
+import { logRealCasinoHistory, requestCasinoOutcome } from '../../utils/casinoControlClient';
 import { readActiveGameState, writeActiveGameState } from '../../utils/walletPersistence';
 import { RouletteWheel3D } from './three/RouletteWheel3D';
 
@@ -18,6 +18,7 @@ interface RouletteArenaProps {
   game: CasinoGame;
   userId?: string | null;
   customImageUrl?: string;
+  walletMode?: CasinoWalletMode;
   balance: number;
   isLoggedIn: boolean;
   isPaused?: boolean;
@@ -65,6 +66,7 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
   game,
   userId = null,
   customImageUrl,
+  walletMode = 'real',
   balance,
   isLoggedIn,
   isPaused = false,
@@ -73,6 +75,7 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
   onOpenWallet,
   onLogin,
 }) => {
+  const unitLabel = walletMode === 'demo' ? 'DEMO' : 'KSh';
   const isLightning = game.themeKey === 'lightning';
   const stageBg = (customImageUrl || '').trim() || game.imageUrl;
 
@@ -107,7 +110,7 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
           casinoAudio.win(payout >= saved.totalStake * 5);
           setStatusMsg({
             type: 'ok',
-            text: `Resumed spin settled on ${saved.drawn} (${getNumberColor(saved.drawn).toUpperCase()}) · Won KSh ${payout.toLocaleString()}!`,
+            text: `Resumed spin settled on ${saved.drawn} (${getNumberColor(saved.drawn).toUpperCase()}) · Won ${unitLabel} ${payout.toLocaleString()}!`,
           });
         } else {
           setStatusMsg({
@@ -232,7 +235,7 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
       setStatusMsg({ type: 'info', text: 'Tap numbers or Red/Black on the felt to place chips.' });
       return;
     }
-    if (!isLoggedIn) {
+    if (walletMode === 'real' && !isLoggedIn) {
       setStatusMsg({ type: 'err', text: 'Sign in and deposit via M-Pesa to play real KES Roulette.' });
       onLogin();
       return;
@@ -240,7 +243,10 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
     if (balance < totalStake || balance <= 0) {
       setStatusMsg({
         type: 'err',
-        text: `Insufficient wallet balance (KSh ${balance.toLocaleString('en-KE')}). Deposit via M-Pesa.`,
+        text:
+          walletMode === 'demo'
+            ? `Insufficient Demo Chips (${balance.toLocaleString()} DEMO). Tap Refill Demo Chips.`
+            : `Insufficient wallet balance (KSh ${balance.toLocaleString('en-KE')}). Deposit via M-Pesa.`,
       });
       return;
     }
@@ -259,7 +265,13 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
     const activeSnapshot = { ...bets };
     const debited = onWalletDelta(-totalStake, `${game.title} Spin`);
     if (!debited) {
-      setStatusMsg({ type: 'err', text: 'Insufficient wallet balance. Deposit via M-Pesa.' });
+      setStatusMsg({
+        type: 'err',
+        text:
+          walletMode === 'demo'
+            ? 'Insufficient Demo Chips. Tap Refill Demo Chips.'
+            : 'Insufficient wallet balance. Deposit via M-Pesa.',
+      });
       return;
     }
 
@@ -348,13 +360,24 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
           casinoAudio.win(payout >= totalStake * 5);
           setStatusMsg({
             type: 'ok',
-            text: `Ball landed on ${drawn} (${getNumberColor(drawn).toUpperCase()}) · Won KSh ${payout.toLocaleString()}!`,
+            text: `Ball landed on ${drawn} (${getNumberColor(drawn).toUpperCase()}) · Won ${unitLabel} ${payout.toLocaleString()}!`,
           });
         } else {
           casinoAudio.lose();
           setStatusMsg({
             type: 'info',
             text: `Result: ${drawn} (${getNumberColor(drawn).toUpperCase()}) · Place your next spin.`,
+          });
+        }
+        if (walletMode === 'real') {
+          void logRealCasinoHistory({
+            gameId: game.id,
+            gameTitle: game.title,
+            engine: game.engine,
+            stake: totalStake,
+            payout,
+            multiplier: payout > 0 ? Number((payout / Math.max(1, totalStake)).toFixed(2)) : 0,
+            outcomeSummary: `Roulette #${drawn} (${getNumberColor(drawn).toUpperCase()})`,
           });
         }
       }
@@ -612,7 +635,7 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
                   onClick={onOpenWallet}
                   className="px-2.5 py-1 rounded bg-[#A3F500] hover:bg-[#B7FF2E] text-[#071426] text-[11px] font-extrabold cursor-pointer"
                 >
-                  Deposit M-Pesa
+                  {walletMode === 'demo' ? 'Refill Demo Chips' : 'Deposit M-Pesa'}
                 </button>
               )}
             </div>
@@ -680,9 +703,9 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
                 type="button"
                 disabled={spinning || isPaused}
                 onClick={() => void handleSpin()}
-                className="px-6 py-2.5 rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black cursor-pointer"
+                className="px-6 py-2.5 min-h-[44px] rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black cursor-pointer"
               >
-                {spinning ? 'Spinning...' : `Spin · KSh ${totalStake.toLocaleString()}`}
+                {spinning ? 'Spinning...' : `Spin · ${unitLabel} ${totalStake.toLocaleString()}`}
               </button>
             </div>
           </div>

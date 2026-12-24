@@ -104,6 +104,182 @@ const PLINKO_BUCKETS: Record<'low' | 'medium' | 'high', number[]> = {
   high: [48, 7.5, 2.2, 1.1, 0.4, 0.1, 0.4, 1.1, 2.2, 7.5, 48],
 };
 
+// Verified paytable from charliegdev/keno-server (MIT) + 1-4 spot extensions
+export const KENO_PAYTABLE: Record<number, number[]> = {
+  1: [0, 3.6],
+  2: [0, 1.2, 5.5],
+  3: [0, 0, 2.6, 22],
+  4: [0, 0, 1.6, 6, 45],
+  5: [0, 0, 1, 2, 15, 75],
+  6: [0, 0, 0, 2, 6, 77, 150],
+  7: [0, 0, 0, 1, 3, 14, 300, 1000],
+  8: [0, 0, 0, 1, 2, 5, 77, 200, 1000],
+  9: [0, 0, 0, 0, 1, 6, 50, 166, 500, 1000],
+  10: [0, 0, 0, 0, 1, 5, 10, 90, 275, 500, 1000],
+};
+
+export interface PlayingCard {
+  rank: number; // 2..14 (14 = Ace)
+  suit: 'S' | 'H' | 'D' | 'C';
+  label: string;
+}
+
+const SUITS: PlayingCard['suit'][] = ['S', 'H', 'D', 'C'];
+const RANK_LABELS: Record<number, string> = {
+  2: '2',
+  3: '3',
+  4: '4',
+  5: '5',
+  6: '6',
+  7: '7',
+  8: '8',
+  9: '9',
+  10: '10',
+  11: 'J',
+  12: 'Q',
+  13: 'K',
+  14: 'A',
+};
+
+export function createShuffledDeck(): PlayingCard[] {
+  const deck: PlayingCard[] = [];
+  for (const suit of SUITS) {
+    for (let rank = 2; rank <= 14; rank += 1) {
+      deck.push({ rank, suit, label: `${RANK_LABELS[rank]}${suit}` });
+    }
+  }
+  for (let i = deck.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(0, i + 1);
+    const tmp = deck[i];
+    deck[i] = deck[j];
+    deck[j] = tmp;
+  }
+  return deck;
+}
+
+// Ported from sxales/videopoker & BeFiveINFO/Lucky-Five-Video-Poker (MIT)
+export function evaluateJacksOrBetterHand(hand: PlayingCard[]): {
+  handName: string;
+  multiplier: number;
+} {
+  if (hand.length !== 5) return { handName: 'No Win', multiplier: 0 };
+  const suitCounts = new Map<string, number>();
+  const rankCounts = new Map<number, number>();
+  const ranksSorted = hand.map((c) => c.rank).sort((a, b) => a - b);
+
+  for (const c of hand) {
+    suitCounts.set(c.suit, (suitCounts.get(c.suit) || 0) + 1);
+    rankCounts.set(c.rank, (rankCounts.get(c.rank) || 0) + 1);
+  }
+
+  const isFlush = suitCounts.size === 1;
+  const uniqueRanks = Array.from(new Set(ranksSorted));
+  let isStraight = false;
+  if (uniqueRanks.length === 5) {
+    if (uniqueRanks[4] - uniqueRanks[0] === 4) {
+      isStraight = true;
+    } else if (
+      uniqueRanks[0] === 2 &&
+      uniqueRanks[1] === 3 &&
+      uniqueRanks[2] === 4 &&
+      uniqueRanks[3] === 5 &&
+      uniqueRanks[4] === 14
+    ) {
+      isStraight = true; // A-2-3-4-5 wheel straight
+    }
+  }
+
+  const isRoyal =
+    isFlush &&
+    uniqueRanks.length === 5 &&
+    uniqueRanks[0] === 10 &&
+    uniqueRanks[4] === 14;
+
+  if (isRoyal) return { handName: 'Royal Flush', multiplier: 250 };
+  if (isFlush && isStraight) return { handName: 'Straight Flush', multiplier: 50 };
+
+  const counts = Array.from(rankCounts.values()).sort((a, b) => b - a);
+  if (counts[0] === 4) return { handName: 'Four of a Kind', multiplier: 25 };
+  if (counts[0] === 3 && counts[1] === 2) return { handName: 'Full House', multiplier: 9 };
+  if (isFlush) return { handName: 'Flush', multiplier: 6 };
+  if (isStraight) return { handName: 'Straight', multiplier: 4 };
+  if (counts[0] === 3) return { handName: 'Three of a Kind', multiplier: 3 };
+  if (counts[0] === 2 && counts[1] === 2) return { handName: 'Two Pair', multiplier: 2 };
+  if (counts[0] === 2) {
+    for (const [rank, cnt] of rankCounts.entries()) {
+      if (cnt === 2 && rank >= 11) {
+        return { handName: 'Jacks or Better', multiplier: 1 };
+      }
+    }
+  }
+  return { handName: 'No Qualifying Hand', multiplier: 0 };
+}
+
+const SCRATCH_SYMBOLS = [
+  { id: 'crown', label: 'Royal Crown', mult: 100 },
+  { id: 'diamond', label: 'Safari Diamond', mult: 25 },
+  { id: 'seven', label: 'Golden 777', mult: 10 },
+  { id: 'coin', label: 'Gold Coin', mult: 5 },
+  { id: 'cherry', label: 'Lucky Cherry', mult: 2 },
+  { id: 'star', label: 'Emerald Star', mult: 1.5 },
+];
+
+function generateScratchGrid(shouldWin: boolean, maxCap: number): {
+  cells: Array<{ id: string; label: string; mult: number }>;
+  winningSymbol: { id: string; label: string; mult: number } | null;
+} {
+  if (shouldWin) {
+    const r = crypto.randomInt(0, 100);
+    const chosen =
+      r >= 97
+        ? SCRATCH_SYMBOLS[0]
+        : r >= 90
+        ? SCRATCH_SYMBOLS[1]
+        : r >= 75
+        ? SCRATCH_SYMBOLS[2]
+        : r >= 50
+        ? SCRATCH_SYMBOLS[3]
+        : r >= 22
+        ? SCRATCH_SYMBOLS[4]
+        : SCRATCH_SYMBOLS[5];
+    const cappedMult = Math.min(maxCap, chosen.mult);
+    const winning = { ...chosen, mult: cappedMult };
+    const positions = new Set<number>();
+    while (positions.size < 3) {
+      positions.add(crypto.randomInt(0, 9));
+    }
+    const others = SCRATCH_SYMBOLS.filter((s) => s.id !== chosen.id);
+    const otherCounts = new Map<string, number>();
+    const cells = Array.from({ length: 9 }, (_, idx) => {
+      if (positions.has(idx)) return winning;
+      const available = others.filter((o) => (otherCounts.get(o.id) || 0) < 2);
+      const pick = available[crypto.randomInt(0, available.length)] || others[0];
+      otherCounts.set(pick.id, (otherCounts.get(pick.id) || 0) + 1);
+      return pick;
+    });
+    return { cells, winningSymbol: winning };
+  }
+
+  // Guaranteed max 2 of any symbol
+  const counts = new Map<string, number>();
+  const cells = Array.from({ length: 9 }, () => {
+    const available = SCRATCH_SYMBOLS.filter((s) => (counts.get(s.id) || 0) < 2);
+    const pick = available[crypto.randomInt(0, available.length)] || SCRATCH_SYMBOLS[0];
+    counts.set(pick.id, (counts.get(pick.id) || 0) + 1);
+    return pick;
+  });
+  return { cells, winningSymbol: null };
+}
+
+function generateRngProofHash(gameId: string, payload: unknown): string {
+  const nonce = crypto.randomBytes(8).toString('hex');
+  return crypto
+    .createHash('sha256')
+    .update(`${gameId}:${Date.now()}:${nonce}:${JSON.stringify(payload)}`)
+    .digest('hex')
+    .slice(0, 24);
+}
+
 function defaultWinRateForMode(mode: CasinoHouseMode): number {
   if (mode === 'house_favor') return 22;
   if (mode === 'player_boost') return 72;
@@ -190,6 +366,24 @@ export class ServerCasinoControlEngine {
   private crashQueues = new Map<string, CrashScheduledRound[]>();
   private resolvedCrashRounds = new Map<string, number>();
   private onControlChanged?: (publicCfg: CasinoPublicConfig) => void;
+  private activeVideoPokerRounds = new Map<
+    string,
+    { playerKey: string; gameId: string; stake: number; deck: PlayingCard[]; hand: PlayingCard[]; createdAtMs: number }
+  >();
+  private activeHiLoRounds = new Map<
+    string,
+    {
+      playerKey: string;
+      gameId: string;
+      stake: number;
+      deck: PlayingCard[];
+      currentCard: PlayingCard;
+      streak: number;
+      multiplier: number;
+      history: PlayingCard[];
+      createdAtMs: number;
+    }
+  >();
 
   constructor(dataDir: string, onControlChanged?: (publicCfg: CasinoPublicConfig) => void) {
     this.filePath = path.join(dataDir, 'casino_control.json');
@@ -197,6 +391,46 @@ export class ServerCasinoControlEngine {
     this.state = this.loadOrInitState();
     this.bootstrapCrashQueues();
     this.ensureAllPrecomputedPredictions();
+  }
+
+  public hydrateGameSettingsFromNeon(
+    rows: Array<{
+      gameId: string;
+      enabled: boolean;
+      mode: CasinoHouseMode;
+      winRatePct: number;
+      maxMultiplierCap: number;
+    }>
+  ) {
+    if (!rows.length) return;
+    const pausedSet = new Set(this.state.pausedGames);
+    for (const r of rows) {
+      const existing = this.getEffectiveRule(r.gameId);
+      if (!r.enabled) pausedSet.add(r.gameId);
+      else pausedSet.delete(r.gameId);
+      this.state.rulesByGame[r.gameId] = {
+        mode: r.mode,
+        winRatePct: Math.max(5, Math.min(95, Number(r.winRatePct) || 44)),
+        maxMultiplierCap: Math.max(1.05, Math.min(MAX_CRASH_MULTIPLIER, Number(r.maxMultiplierCap) || MAX_CRASH_MULTIPLIER)),
+        paused: !r.enabled,
+        forcedQueue: existing.forcedQueue,
+      };
+    }
+    this.state.pausedGames = Array.from(pausedSet).slice(0, 120);
+    this.persistState(true);
+  }
+
+  public exportGameSettingsForNeon() {
+    return CASINO_GAMES.map((g) => {
+      const rule = this.getEffectiveRule(g.id);
+      return {
+        gameId: g.id,
+        enabled: !rule.paused,
+        mode: rule.mode,
+        winRatePct: rule.winRatePct,
+        maxMultiplierCap: rule.maxMultiplierCap,
+      };
+    });
   }
 
   private loadOrInitState(): CasinoControlStateFile {
@@ -664,22 +898,6 @@ export class ServerCasinoControlEngine {
     }
 
     if (engine === 'dice') {
-      const isLimbo = gameId.toLowerCase().includes('limbo');
-      if (isLimbo) {
-        const limboCrash = rollWin
-          ? Number(Math.min(rule.maxMultiplierCap, 2 + crypto.randomInt(50, 900) / 100).toFixed(2))
-          : Number((1.0 + crypto.randomInt(0, 75) / 100).toFixed(2));
-        return {
-          predictionId,
-          gameId,
-          engine,
-          source: 'rng',
-          summary: `Limbo Rocket Target ${limboCrash}x`,
-          winProbabilityPct: rule.winRatePct,
-          payload: { limboCrash, outcome: rollWin ? 'win' : 'loss' },
-          generatedAtIso,
-        };
-      }
       const diceRoll = Number((crypto.randomInt(100, 9999) / 100).toFixed(2));
       return {
         predictionId,
@@ -689,6 +907,105 @@ export class ServerCasinoControlEngine {
         summary: `Dice ${rollWin ? 'Favors Player' : 'Favors House'} (Est. ${diceRoll})`,
         winProbabilityPct: rule.winRatePct,
         payload: { outcome: rollWin ? 'win' : 'loss', suggestedRoll: diceRoll },
+        generatedAtIso,
+      };
+    }
+
+    if (engine === 'limbo') {
+      const limboCrash = rollWin
+        ? Number(Math.min(rule.maxMultiplierCap, 2 + crypto.randomInt(20, 800) / 100).toFixed(2))
+        : Number((1.0 + crypto.randomInt(0, 75) / 100).toFixed(2));
+      return {
+        predictionId,
+        gameId,
+        engine,
+        source: 'rng',
+        summary: `Limbo Multiplier ${limboCrash}x`,
+        winProbabilityPct: rule.winRatePct,
+        payload: { limboCrash, outcome: rollWin ? 'win' : 'loss' },
+        generatedAtIso,
+      };
+    }
+
+    if (engine === 'coinflip') {
+      const side = crypto.randomInt(0, 2) === 0 ? 'heads' : 'tails';
+      return {
+        predictionId,
+        gameId,
+        engine,
+        source: 'rng',
+        summary: `Coin Flip · ${side.toUpperCase()}`,
+        winProbabilityPct: rule.winRatePct,
+        payload: { side, outcome: rollWin ? 'win' : 'loss' },
+        generatedAtIso,
+      };
+    }
+
+    if (engine === 'keno') {
+      const drawn: number[] = [];
+      while (drawn.length < 20) {
+        const n = crypto.randomInt(1, 81);
+        if (!drawn.includes(n)) drawn.push(n);
+      }
+      drawn.sort((a, b) => a - b);
+      return {
+        predictionId,
+        gameId,
+        engine,
+        source: 'rng',
+        summary: `Keno 20-Ball Draw Ready`,
+        winProbabilityPct: rule.winRatePct,
+        payload: { drawn },
+        generatedAtIso,
+      };
+    }
+
+    if (engine === 'scratch') {
+      const grid = generateScratchGrid(rollWin, rule.maxMultiplierCap);
+      return {
+        predictionId,
+        gameId,
+        engine,
+        source: 'rng',
+        summary: grid.winningSymbol
+          ? `Scratch Win · ${grid.winningSymbol.mult}x (${grid.winningSymbol.label})`
+          : 'Scratch Non-Match',
+        winProbabilityPct: rule.winRatePct,
+        payload: {
+          cells: grid.cells,
+          winningSymbol: grid.winningSymbol,
+          outcome: grid.winningSymbol ? 'win' : 'loss',
+        },
+        generatedAtIso,
+      };
+    }
+
+    if (engine === 'hilo') {
+      const deck = createShuffledDeck();
+      return {
+        predictionId,
+        gameId,
+        engine,
+        source: 'rng',
+        summary: `Hi-Lo Card Draw · ${deck[0].label}`,
+        winProbabilityPct: rule.winRatePct,
+        payload: { nextCard: deck[0], outcome: rollWin ? 'win' : 'loss' },
+        generatedAtIso,
+      };
+    }
+
+    if (engine === 'videopoker') {
+      const deck = createShuffledDeck();
+      const hand = deck.slice(0, 5);
+      const evalRes = evaluateJacksOrBetterHand(hand);
+      return {
+        predictionId,
+        gameId,
+        engine,
+        source: 'rng',
+        summary: `Video Poker Deal (${evalRes.handName})`,
+        winProbabilityPct: rule.winRatePct,
+        payload: { previewHand: hand },
         generatedAtIso,
       };
     }
@@ -985,7 +1302,7 @@ export class ServerCasinoControlEngine {
     }
 
     // Apply player bet context (e.g. Dice target + Over/Under, or Mines count)
-    const finalOutcome = this.materializeOutcome(gameId, engine, chosenPayload, betParams, rule);
+    const finalOutcome = this.materializeOutcome(gameId, engine, chosenPayload, betParams, rule, source);
 
     this.state.recentOutcomes = [
       {
@@ -1011,7 +1328,334 @@ export class ServerCasinoControlEngine {
       gameId,
       engine,
       maxMultiplierCap: rule.maxMultiplierCap,
+      rngProofHash: generateRngProofHash(gameId, finalOutcome),
       outcome: finalOutcome,
+    };
+  }
+
+  public startVideoPokerRound(playerKey: string, gameId: string, stake: number) {
+    const rule = this.getEffectiveRule(gameId);
+    if (rule.paused) {
+      return { ok: false as const, paused: true, error: 'Video Poker is temporarily disabled by Admin.' };
+    }
+    const deck = createShuffledDeck();
+    const hand = deck.slice(0, 5);
+    const remainingDeck = deck.slice(5);
+    const roundId = `vp_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+    this.activeVideoPokerRounds.set(roundId, {
+      playerKey,
+      gameId,
+      stake,
+      deck: remainingDeck,
+      hand,
+      createdAtMs: Date.now(),
+    });
+    if (this.activeVideoPokerRounds.size > 400) {
+      const first = this.activeVideoPokerRounds.keys().next().value;
+      if (first) this.activeVideoPokerRounds.delete(first);
+    }
+    return {
+      ok: true as const,
+      roundId,
+      hand,
+      evaluation: evaluateJacksOrBetterHand(hand),
+      rngProofHash: generateRngProofHash(gameId, hand),
+    };
+  }
+
+  public drawVideoPokerRound(playerKey: string, roundId: string, heldIndices: number[]) {
+    const round = this.activeVideoPokerRounds.get(roundId);
+    if (!round || round.playerKey !== playerKey) {
+      return { ok: false as const, error: 'Video Poker round expired or not found.' };
+    }
+    this.activeVideoPokerRounds.delete(roundId);
+    const holdSet = new Set(heldIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < 5));
+    let deckCursor = 0;
+    const finalHand = round.hand.map((card, idx) => {
+      if (holdSet.has(idx)) return card;
+      const drawn = round.deck[deckCursor] || card;
+      deckCursor += 1;
+      return drawn;
+    });
+    const rule = this.getEffectiveRule(round.gameId);
+    const evalRes = evaluateJacksOrBetterHand(finalHand);
+    const multiplier = Math.min(rule.maxMultiplierCap, evalRes.multiplier);
+    const payout = Math.round(round.stake * multiplier * 100) / 100;
+    const rngProofHash = generateRngProofHash(round.gameId, { finalHand, evalRes });
+    return {
+      ok: true as const,
+      gameId: round.gameId,
+      stake: round.stake,
+      finalHand,
+      handName: evalRes.handName,
+      multiplier,
+      payout,
+      rngProofHash,
+    };
+  }
+
+  public startHiLoRound(playerKey: string, gameId: string, stake: number) {
+    const rule = this.getEffectiveRule(gameId);
+    if (rule.paused) {
+      return { ok: false as const, paused: true, error: 'Hi-Lo Streak is temporarily disabled by Admin.' };
+    }
+    const deck = createShuffledDeck();
+    const firstCard = deck[0];
+    const remainingDeck = deck.slice(1);
+    const roundId = `hl_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+    this.activeHiLoRounds.set(roundId, {
+      playerKey,
+      gameId,
+      stake,
+      deck: remainingDeck,
+      currentCard: firstCard,
+      streak: 0,
+      multiplier: 1.0,
+      history: [firstCard],
+      createdAtMs: Date.now(),
+    });
+    if (this.activeHiLoRounds.size > 400) {
+      const first = this.activeHiLoRounds.keys().next().value;
+      if (first) this.activeHiLoRounds.delete(first);
+    }
+    return {
+      ok: true as const,
+      roundId,
+      currentCard: firstCard,
+      streak: 0,
+      multiplier: 1.0,
+      history: [firstCard],
+      rngProofHash: generateRngProofHash(gameId, firstCard),
+    };
+  }
+
+  public stepHiLoRound(
+    playerKey: string,
+    roundId: string,
+    action: 'guess' | 'cashout',
+    choice?: 'higher' | 'lower' | 'equal'
+  ) {
+    const round = this.activeHiLoRounds.get(roundId);
+    if (!round || round.playerKey !== playerKey) {
+      return { ok: false as const, error: 'Hi-Lo round expired or not found.' };
+    }
+    if (action === 'cashout') {
+      if (round.streak < 1) {
+        return { ok: false as const, error: 'Make at least 1 winning prediction before cashing out.' };
+      }
+      this.activeHiLoRounds.delete(roundId);
+      const payout = Math.round(round.stake * round.multiplier * 100) / 100;
+      return {
+        ok: true as const,
+        finished: true,
+        won: true,
+        gameId: round.gameId,
+        stake: round.stake,
+        streak: round.streak,
+        multiplier: round.multiplier,
+        payout,
+        currentCard: round.currentCard,
+        history: round.history,
+        rngProofHash: generateRngProofHash(round.gameId, { cashout: true, streak: round.streak }),
+      };
+    }
+
+    const nextCard = round.deck.shift();
+    if (!nextCard) {
+      this.activeHiLoRounds.delete(roundId);
+      const payout = Math.round(round.stake * round.multiplier * 100) / 100;
+      return {
+        ok: true as const,
+        finished: true,
+        won: true,
+        gameId: round.gameId,
+        stake: round.stake,
+        streak: round.streak,
+        multiplier: round.multiplier,
+        payout,
+        currentCard: round.currentCard,
+        history: round.history,
+        rngProofHash: generateRngProofHash(round.gameId, { deckExhausted: true }),
+      };
+    }
+
+    const curRank = round.currentCard.rank;
+    const picked = choice === 'lower' ? 'lower' : choice === 'equal' ? 'equal' : 'higher';
+    // Fair odds by card rank probability (out of 13 ranks)
+    const higherRanks = Math.max(1, 14 - curRank);
+    const lowerRanks = Math.max(1, curRank - 2);
+    const stepMult =
+      picked === 'equal'
+        ? 11.5
+        : picked === 'higher'
+        ? Math.max(1.08, Number((12.4 / higherRanks).toFixed(2)))
+        : Math.max(1.08, Number((12.4 / lowerRanks).toFixed(2)));
+
+    const isCorrect =
+      picked === 'higher'
+        ? nextCard.rank > curRank
+        : picked === 'lower'
+        ? nextCard.rank < curRank
+        : nextCard.rank === curRank;
+
+    round.history.push(nextCard);
+    const rule = this.getEffectiveRule(round.gameId);
+
+    if (!isCorrect) {
+      this.activeHiLoRounds.delete(roundId);
+      return {
+        ok: true as const,
+        finished: true,
+        won: false,
+        gameId: round.gameId,
+        stake: round.stake,
+        streak: round.streak,
+        multiplier: 0,
+        payout: 0,
+        previousCard: round.currentCard,
+        currentCard: nextCard,
+        history: round.history,
+        rngProofHash: generateRngProofHash(round.gameId, nextCard),
+      };
+    }
+
+    round.currentCard = nextCard;
+    round.streak += 1;
+    round.multiplier = Math.min(
+      rule.maxMultiplierCap,
+      Number((round.multiplier * stepMult).toFixed(2))
+    );
+
+    return {
+      ok: true as const,
+      finished: false,
+      won: true,
+      gameId: round.gameId,
+      stake: round.stake,
+      streak: round.streak,
+      multiplier: round.multiplier,
+      stepMult,
+      currentCard: nextCard,
+      history: round.history,
+      rngProofHash: generateRngProofHash(round.gameId, nextCard),
+    };
+  }
+
+  public evaluateAuthoritativeSingleRound(
+    gameId: string,
+    stake: number,
+    betParams: Record<string, unknown> = {}
+  ) {
+    const res = this.resolveRoundOutcome(gameId, betParams);
+    if (!res.ok) return res;
+
+    const { engine, outcome, maxMultiplierCap, rngProofHash } = res;
+    let multiplier = 0;
+    let outcomeSummary = `${engine} round`;
+
+    if (engine === 'coinflip') {
+      const choice = betParams.choice === 'tails' ? 'tails' : 'heads';
+      const landed = outcome.side === 'tails' ? 'tails' : 'heads';
+      const won = choice === landed;
+      multiplier = won ? Math.min(maxMultiplierCap, 1.94) : 0;
+      outcomeSummary = `Landed ${landed.toUpperCase()} (picked ${choice.toUpperCase()})`;
+    } else if (engine === 'keno') {
+      const rawSpots = Array.isArray(betParams.spots) ? betParams.spots : [];
+      const spots = Array.from(
+        new Set(rawSpots.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 1 && n <= 80))
+      ).slice(0, 10);
+      const drawn = Array.isArray(outcome.drawn) ? (outcome.drawn as number[]) : [];
+      const matched = spots.filter((s) => drawn.includes(s));
+      const payRow = KENO_PAYTABLE[spots.length] || [];
+      multiplier = Math.min(maxMultiplierCap, Number(payRow[matched.length] || 0));
+      outcomeSummary = `Matched ${matched.length}/${spots.length} Keno numbers (${multiplier}x)`;
+    } else if (engine === 'scratch') {
+      const winSym = outcome.winningSymbol as { label?: string; mult?: number } | null;
+      multiplier = winSym && typeof winSym.mult === 'number' ? Math.min(maxMultiplierCap, winSym.mult) : 0;
+      outcomeSummary = winSym ? `Matched 3× ${winSym.label} (${multiplier}x)` : 'No 3-of-a-kind match';
+    } else if (engine === 'limbo') {
+      const target = Math.max(1.05, Math.min(1000, Number(betParams.limboTarget) || 2.0));
+      const crashMult = Number(outcome.crashMultiplier || 1.0);
+      const won = crashMult >= target;
+      multiplier = won ? Math.min(maxMultiplierCap, target) : 0;
+      outcomeSummary = won
+        ? `Rocket struck ${crashMult.toFixed(2)}x (>= ${target.toFixed(2)}x)`
+        : `Rocket crashed at ${crashMult.toFixed(2)}x (target ${target.toFixed(2)}x)`;
+    } else if (engine === 'dice') {
+      const mode = betParams.diceMode === 'under' ? 'under' : 'over';
+      const target = Math.max(5, Math.min(95, Number(betParams.diceTarget) || 50));
+      const roll = Number(outcome.roll || 50);
+      const winChance = mode === 'over' ? 99 - target : target;
+      const calcMult = Number((91.0 / Math.max(2, winChance)).toFixed(2));
+      const won = mode === 'over' ? roll > target : roll < target;
+      multiplier = won ? Math.min(maxMultiplierCap, calcMult) : 0;
+      outcomeSummary = won
+        ? `Dice rolled ${roll.toFixed(2)} (${mode} ${target})`
+        : `Dice rolled ${roll.toFixed(2)} (needed ${mode} ${target})`;
+    } else if (engine === 'plinko') {
+      const risk = betParams.risk === 'low' || betParams.risk === 'high' ? betParams.risk : 'medium';
+      const b = Number(outcome.bucketIndex ?? 5);
+      const buckets = PLINKO_BUCKETS[risk];
+      multiplier = Math.min(maxMultiplierCap, Number(buckets[b] ?? 0.2));
+      outcomeSummary = `Plinko ${risk} bucket #${b + 1} (${multiplier}x)`;
+    } else if (engine === 'slot') {
+      const tm = Number(outcome.targetMultiplier || 0);
+      multiplier = tm > 0 ? Math.min(maxMultiplierCap, tm) : 0;
+      outcomeSummary = multiplier > 0 ? `Slot Spin Win (${multiplier}x)` : 'Slot Spin · No Match';
+    } else if (engine === 'wheel') {
+      const wheelMult = Number(outcome.multiplier || 1.1);
+      const betsMap =
+        betParams.bets && typeof betParams.bets === 'object'
+          ? (betParams.bets as Record<string, number>)
+          : {};
+      const betOnHit = Number(betsMap[String(wheelMult)] || 0);
+      if (betOnHit > 0 && stake > 0) {
+        const wonAmount = betOnHit * (wheelMult + 1);
+        multiplier = Number((wonAmount / stake).toFixed(4));
+      }
+      outcomeSummary = `Wheel landed ${wheelMult}x`;
+    } else if (engine === 'roulette') {
+      const num = Number(outcome.number ?? 0);
+      const betType = String(betParams.betType || 'red');
+      let mult = 0;
+      if (betType === 'number' && Number(betParams.pickNumber) === num) mult = 36;
+      else if (betType === 'red' && RED_NUMBERS.has(num)) mult = 2;
+      else if (betType === 'black' && num !== 0 && !RED_NUMBERS.has(num)) mult = 2;
+      else if (betType === 'even' && num !== 0 && num % 2 === 0) mult = 2;
+      else if (betType === 'odd' && num % 2 === 1) mult = 2;
+      else if (betType === 'zero' && num === 0) mult = 36;
+      multiplier = Math.min(maxMultiplierCap, mult);
+      outcomeSummary = pickRouletteSummary(num);
+    } else if (engine === 'baccarat') {
+      const pick = betParams.pick === 'banker' || betParams.pick === 'tie' ? betParams.pick : 'player';
+      const winner = outcome.winner === 'tie' ? 'tie' : outcome.winner === 'dealer' ? 'banker' : 'player';
+      if (winner === pick) {
+        multiplier = pick === 'tie' ? 9 : pick === 'banker' ? 1.95 : 2;
+      }
+      outcomeSummary = `Baccarat Result: ${winner.toUpperCase()}`;
+    } else if (engine === 'virtual') {
+      const boxMult = typeof outcome.boxMult === 'number' ? outcome.boxMult : 0;
+      multiplier = boxMult > 0 ? Math.min(maxMultiplierCap, boxMult) : 0;
+      outcomeSummary =
+        typeof outcome.homeGoals === 'number'
+          ? `Score ${outcome.homeGoals}-${outcome.awayGoals}`
+          : boxMult > 0
+          ? `Vault Prize ${boxMult}x`
+          : 'Empty Vault (0x)';
+    }
+
+    const payout = Math.round(stake * multiplier * 100) / 100;
+    return {
+      ok: true as const,
+      gameId,
+      engine,
+      stake,
+      multiplier,
+      payout,
+      outcomeSummary,
+      rngProofHash,
+      outcome,
+      maxMultiplierCap,
     };
   }
 
@@ -1020,20 +1664,10 @@ export class ServerCasinoControlEngine {
     engine: CasinoEngine,
     payload: Record<string, unknown>,
     betParams: Record<string, unknown>,
-    rule: GameControlRule
+    rule: GameControlRule,
+    source: 'forced' | 'rng' = 'rng'
   ): Record<string, unknown> {
     if (engine === 'dice') {
-      const isLimbo = Boolean(betParams.isLimbo) || gameId.toLowerCase().includes('limbo');
-      if (isLimbo) {
-        const crash = Math.max(
-          1.0,
-          Math.min(
-            rule.maxMultiplierCap,
-            Number(payload.limboCrash ?? (payload.outcome === 'win' ? 3.5 : 1.05))
-          )
-        );
-        return { crashMultiplier: Number(crash.toFixed(2)) };
-      }
       const mode = betParams.diceMode === 'under' ? 'under' : 'over';
       const target = Math.max(5, Math.min(95, Number(betParams.diceTarget) || 50));
       if (typeof payload.exactRoll === 'number') {
@@ -1057,6 +1691,74 @@ export class ServerCasinoControlEngine {
         }
       }
       return { roll: Number(roll.toFixed(2)) };
+    }
+
+    if (engine === 'limbo') {
+      if (source === 'forced' && typeof payload.limboCrash === 'number') {
+        return {
+          crashMultiplier: Number(
+            Math.min(rule.maxMultiplierCap, Math.max(1.0, payload.limboCrash)).toFixed(2)
+          ),
+        };
+      }
+      const target = Math.max(1.05, Math.min(rule.maxMultiplierCap, Number(betParams.limboTarget) || 2.0));
+      const pWin = Math.min(0.94, Math.max(0.01, (rule.winRatePct / 100) * (2 / Math.max(1.5, target))));
+      const forceWin = payload.outcome === 'win' && crypto.randomInt(0, 1000) / 1000 < Math.min(0.92, pWin * 1.4);
+      const crash = forceWin
+        ? Math.min(rule.maxMultiplierCap, target + 0.05 + crypto.randomInt(0, 350) / 100)
+        : Number(
+            Math.max(
+              1.0,
+              Math.min(target - 0.02, 1.0 + (crypto.randomInt(0, 1000) / 1000) * Math.max(0.2, target - 1.02))
+            ).toFixed(2)
+          );
+      return { crashMultiplier: Number(crash.toFixed(2)) };
+    }
+
+    if (engine === 'coinflip') {
+      const picked = betParams.choice === 'tails' ? 'tails' : 'heads';
+      const rollWin = crypto.randomInt(0, 1000) / 1000 < rule.winRatePct / 100;
+      const side =
+        betParams.choice
+          ? rollWin
+            ? picked
+            : picked === 'heads'
+            ? 'tails'
+            : 'heads'
+          : payload.side === 'tails'
+          ? 'tails'
+          : 'heads';
+      return { side };
+    }
+
+    if (engine === 'keno') {
+      const drawn = Array.isArray(payload.drawn) && payload.drawn.length === 20
+        ? (payload.drawn as number[])
+        : (() => {
+            const nums: number[] = [];
+            while (nums.length < 20) {
+              const n = crypto.randomInt(1, 81);
+              if (!nums.includes(n)) nums.push(n);
+            }
+            return nums.sort((a, b) => a - b);
+          })();
+      return { drawn };
+    }
+
+    if (engine === 'scratch') {
+      const rollWin = payload.outcome === 'win' || crypto.randomInt(0, 1000) / 1000 < rule.winRatePct / 100;
+      const grid = generateScratchGrid(rollWin, rule.maxMultiplierCap);
+      return { cells: grid.cells, winningSymbol: grid.winningSymbol };
+    }
+
+    if (engine === 'hilo') {
+      const deck = createShuffledDeck();
+      return { card: deck[0], nextCard: deck[1] };
+    }
+
+    if (engine === 'videopoker') {
+      const deck = createShuffledDeck();
+      return { hand: deck.slice(0, 5), spare: deck.slice(5, 10) };
     }
 
     if (engine === 'roulette') {

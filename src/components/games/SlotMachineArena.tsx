@@ -11,9 +11,9 @@ import {
   Zap,
 } from 'lucide-react';
 import { ASSETS } from '../../data/sportsbookData';
-import { CasinoGame } from '../../types/sportsbook';
+import { CasinoGame, CasinoWalletMode } from '../../types/sportsbook';
 import { casinoAudio, isCasinoMuted, setCasinoMuted } from '../../utils/casinoAudio';
-import { requestCasinoOutcome } from '../../utils/casinoControlClient';
+import { logRealCasinoHistory, requestCasinoOutcome } from '../../utils/casinoControlClient';
 import { readActiveGameState, writeActiveGameState } from '../../utils/walletPersistence';
 
 interface PersistedSlotState {
@@ -27,6 +27,7 @@ interface SlotMachineArenaProps {
   game: CasinoGame;
   userId?: string | null;
   customImageUrl?: string;
+  walletMode?: CasinoWalletMode;
   balance: number;
   isLoggedIn: boolean;
   isPaused?: boolean;
@@ -481,6 +482,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
   game,
   userId = null,
   customImageUrl,
+  walletMode = 'real',
   balance,
   isLoggedIn,
   isPaused = false,
@@ -489,6 +491,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
   onOpenWallet,
   onLogin,
 }) => {
+  const unitLabel = walletMode === 'demo' ? 'DEMO' : 'KSh';
   const theme = useMemo(
     () => SLOT_THEMES[game.themeKey || 'bonanza'] || SLOT_THEMES.bonanza,
     [game.themeKey]
@@ -625,11 +628,33 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
       casinoAudio.win(payout >= currentStake * 5);
       setStatusMsg({
         type: 'ok',
-        text: `${finalOrb ? `${finalOrb}x Multiplier! ` : ''}Won KSh ${payout.toLocaleString()}`,
+        text: `${finalOrb ? `${finalOrb}x Multiplier! ` : ''}Won ${unitLabel} ${payout.toLocaleString()}`,
       });
+      if (walletMode === 'real') {
+        void logRealCasinoHistory({
+          gameId: game.id,
+          gameTitle: game.title,
+          engine: game.engine,
+          stake: currentStake,
+          payout,
+          multiplier: Number(appliedMult.toFixed(2)),
+          outcomeSummary: lineNames.slice(0, 2).join(' + ') || 'Payline Win',
+        });
+      }
     } else {
       setLastWin(0);
       setStatusMsg({ type: 'info', text: 'No payline match this spin. Spin again!' });
+      if (walletMode === 'real') {
+        void logRealCasinoHistory({
+          gameId: game.id,
+          gameTitle: game.title,
+          engine: game.engine,
+          stake: currentStake,
+          payout: 0,
+          multiplier: 0,
+          outcomeSummary: 'No payline match',
+        });
+      }
     }
   };
 
@@ -644,7 +669,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
       return;
     }
 
-    if (!isLoggedIn) {
+    if (walletMode === 'real' && !isLoggedIn) {
       setAutoSpinsLeft(0);
       setStatusMsg({ type: 'err', text: 'Sign in and deposit via M-Pesa to play real KES slots.' });
       onLogin();
@@ -655,7 +680,10 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
       setAutoSpinsLeft(0);
       setStatusMsg({
         type: 'err',
-        text: `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
+        text:
+          walletMode === 'demo'
+            ? `Demo balance ${balance.toLocaleString()} DEMO is below stake ${stake} DEMO. Tap Refill Demo Chips.`
+            : `Balance KSh ${balance.toLocaleString('en-KE')} is below stake KSh ${stake}. Deposit via M-Pesa.`,
       });
       return;
     }
@@ -676,7 +704,13 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
     const debited = onWalletDelta(-stake, `${game.title} Spin`);
     if (!debited) {
       setAutoSpinsLeft(0);
-      setStatusMsg({ type: 'err', text: 'Insufficient wallet balance. Deposit via M-Pesa.' });
+      setStatusMsg({
+        type: 'err',
+        text:
+          walletMode === 'demo'
+            ? 'Insufficient Demo Chips. Tap Refill Demo Chips.'
+            : 'Insufficient wallet balance. Deposit via M-Pesa.',
+      });
       return;
     }
 
@@ -876,7 +910,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
           />
           {lastWin >= stake * 4 && !isSpinning && (
             <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20 px-4 py-1 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 font-black text-xs tracking-wider shadow-xl animate-win-pop">
-              {lastWin >= stake * 15 ? 'MEGA WIN!' : 'BIG WIN!'} · KSh {lastWin.toLocaleString()}
+              {lastWin >= stake * 15 ? 'MEGA WIN!' : 'BIG WIN!'} · {unitLabel} {lastWin.toLocaleString()}
             </div>
           )}
           <div className="grid grid-cols-5 gap-2 sm:gap-3">
@@ -952,7 +986,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
                   onClick={onOpenWallet}
                   className="px-2.5 py-1 rounded bg-[#A3F500] hover:bg-[#B7FF2E] text-[#071426] text-[11px] font-extrabold cursor-pointer"
                 >
-                  Deposit M-Pesa
+                  {walletMode === 'demo' ? 'Refill Demo Chips' : 'Deposit M-Pesa'}
                 </button>
               )}
             </div>
@@ -964,7 +998,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
 
           {lastWin > 0 && (
             <div className="font-mono text-sm font-black text-[#A3F500] tabular-nums">
-              LAST WIN: KSh {lastWin.toLocaleString()}
+              LAST WIN: {unitLabel} {lastWin.toLocaleString()}
             </div>
           )}
         </div>
@@ -972,7 +1006,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
         {/* Control Deck */}
         <div className="mt-4 pt-4 border-t border-white/10 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-[#AAB6C8] font-semibold mr-1">Bet (KES):</span>
+            <span className="text-xs text-[#AAB6C8] font-semibold mr-1">Bet ({unitLabel}):</span>
             {[20, 50, 100, 250, 500, 1000].map((v) => (
               <button
                 key={v}
@@ -982,7 +1016,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
                   casinoAudio.chip();
                   setStake(v);
                 }}
-                className={`px-3 py-1.5 rounded-lg font-mono text-xs font-bold tabular-nums border cursor-pointer disabled:opacity-50 ${
+                className={`px-3 py-1.5 min-h-[44px] rounded-lg font-mono text-xs font-bold tabular-nums border cursor-pointer disabled:opacity-50 ${
                   stake === v
                     ? 'bg-[#A3F500] border-[#A3F500] text-[#071426]'
                     : 'bg-[#071426]/80 border-[#30445F] text-white hover:border-[#A3F500]/50'
@@ -997,7 +1031,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
             <button
               type="button"
               onClick={() => setTurbo((t) => !t)}
-              className={`px-3 py-2.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer ${
                 turbo
                   ? 'bg-[#FFB020]/20 border-[#FFB020] text-[#FFB020]'
                   : 'bg-[#071426]/80 border-[#30445F] text-[#AAB6C8]'
@@ -1011,7 +1045,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
               <button
                 type="button"
                 onClick={() => setAutoSpinsLeft(0)}
-                className="px-4 py-2.5 rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
                 Stop Auto ({autoSpinsLeft})
@@ -1024,7 +1058,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
                   setAutoSpinsLeft(9);
                   void triggerSpin();
                 }}
-                className="px-3.5 py-2.5 rounded-xl bg-[#14243A] hover:bg-[#172A42] border border-[#30445F] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                className="px-3.5 py-2.5 min-h-[44px] rounded-xl bg-[#14243A] hover:bg-[#172A42] border border-[#30445F] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
               >
                 <RotateCw className="w-3.5 h-3.5" />
                 Auto 10
@@ -1035,7 +1069,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
               type="button"
               disabled={isSpinning || isPaused}
               onClick={() => void triggerSpin()}
-              className="flex-1 sm:flex-initial px-7 py-2.5 rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="flex-1 sm:flex-initial px-7 py-2.5 min-h-[44px] rounded-xl sb-btn-lime disabled:opacity-60 text-sm font-black inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               {isSpinning ? (
                 <>
@@ -1045,7 +1079,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
               ) : (
                 <>
                   <Play className="w-4 h-4 fill-current" />
-                  SPIN · KSh {stake}
+                  SPIN · {unitLabel} {stake}
                 </>
               )}
             </button>
@@ -1064,7 +1098,7 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
               key={i}
               className="font-mono font-bold text-[#22C55E] shrink-0 tabular-nums"
             >
-              +KSh {item.win.toLocaleString()}
+              +{unitLabel} {item.win.toLocaleString()}
             </span>
           ))}
         </div>

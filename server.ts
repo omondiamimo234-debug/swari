@@ -11,6 +11,16 @@ import { CASINO_GAMES, POPULAR_LEAGUES, SPORTS_CATEGORIES } from './src/data/spo
 import { COUNTRY_OPTIONS } from './src/utils/phone';
 import { ServerCasinoControlEngine } from './serverCasinoEngine';
 import {
+  applyDemoRoundSettlement,
+  getOrCreateDemoWallet,
+  getPlayerCasinoHistory,
+  loadCasinoGameSettingsFromNeon,
+  normalizeDemoPlayerKey,
+  recordCasinoHistoryEntry,
+  refillDemoWallet,
+  syncCasinoGameSettingsToNeon,
+} from './serverCasinoNeon';
+import {
   SasaPayChannelId,
   FinancialAuditLogEntry,
   SasaPayStatusQueryParsed,
@@ -4861,6 +4871,11 @@ async function startServer() {
   const casinoEngine = new ServerCasinoControlEngine(dataDir, (publicCfg) => {
     broadcastRealtimeEvent('casinoControl', publicCfg);
   });
+  void loadCasinoGameSettingsFromNeon()
+    .then((rows) => {
+      if (rows.length > 0) casinoEngine.hydrateGameSettingsFromNeon(rows);
+    })
+    .catch(() => {});
 
   function stableJsonStringify(val: unknown): string {
     if (val === null || typeof val !== 'object') return JSON.stringify(val);
@@ -12756,6 +12771,408 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
     res.json({ ok: true, roundKey, crashPoint });
   });
 
+  async function resolveCasinoPlayerKey(req: express.Request): Promise<{
+    playerKey: string;
+    displayName: string;
+  }> {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const rawKey = typeof body.playerKey === 'string' ? body.playerKey : String(req.query.playerKey || '');
+    const authHeader = String(req.headers.authorization || '');
+    if (authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        try {
+          const verified = await verifyFirebaseIdToken(token);
+          if (verified?.uid) {
+            return {
+              playerKey: normalizeDemoPlayerKey(`uid_${verified.uid}`),
+              displayName: verified.name || (verified.email ? verified.email.split('@')[0] : 'SwariBet Player'),
+            };
+          }
+        } catch {
+          // Fall back cleanly to guest demo playerKey
+        }
+      }
+    }
+    return {
+      playerKey: normalizeDemoPlayerKey(rawKey || req.ip || 'guest'),
+      displayName: 'Demo Player',
+    };
+  }
+
+  app.get('/api/casino/demo-wallet', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const { playerKey, displayName } = await resolveCasinoPlayerKey(req);
+      const wallet = await getOrCreateDemoWallet(playerKey, displayName);
+      const history = await getPlayerCasinoHistory(playerKey, 20);
+      res.json({ ok: true, wallet, history });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Failed to load demo wallet.' });
+    }
+  });
+
+  app.post('/api/casino/demo-wallet/refill', async (req, res) => {
+    try {
+      const { playerKey, displayName } = await resolveCasinoPlayerKey(req);
+      const wallet = await refillDemoWallet(playerKey, displayName);
+      const history = await getPlayerCasinoHistory(playerKey, 20);
+      res.json({ ok: true, wallet, history });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Failed to refill demo chips.' });
+    }
+  });
+
+  app.post('/api/casino/demo-wallet/delta', async (req, res) => {
+    try {
+      const { playerKey, displayName } = await resolveCasinoPlayerKey(req);
+      const delta = Math.round((Number(req.body?.delta) || 0) * 100) / 100;
+      const gameId = String(req.body?.gameId || 'casino').trim().slice(0, 60);
+      const gameTitle = String(req.body?.gameTitle || gameId).trim().slice(0, 80);
+      const engine = (String(req.body?.engine || 'crash').trim().slice(0, 24) || 'crash') as Parameters<
+        typeof applyDemoRoundSettlement
+      >[0]['engine'];
+      const label = String(req.body?.label || gameTitle).trim().slice(0, 160);
+      if (!Number.isFinite(delta) || Math.abs(delta) > 5_000_000) {
+        res.status(400).json({ ok: false, error: 'Invalid demo balance delta.' });
+        return;
+      }
+      const stake = delta < 0 ? Math.abs(delta) : 0;
+      const payout = delta > 0 ? delta : 0;
+      const proof = crypto
+        .createHash('sha256')
+        .update(`${playerKey}:${gameId}:${delta}:${Date.now()}`)
+        .digest('hex')
+        .slice(0, 24);
+      const settled = await applyDemoRoundSettlement({
+        playerKey,
+        displayName,
+        gameId,
+        gameTitle,
+        engine,
+        stake,
+        payout,
+        multiplier: payout > 0 ? Number(req.body?.multiplier || 1) : 0,
+        outcomeSummary: label,
+        rngProofHash: proof,
+        skipHistory: delta === 0,
+      });
+      if (!settled.ok) {
+        res.status(400).json({ ok: false, error: settled.error });
+        return;
+      }
+      res.json({ ok: true, wallet: settled.wallet, historyItem: settled.historyItem });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Demo delta failed.' });
+    }
+  });
+
+  app.get('/api/casino/history', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const { playerKey } = await resolveCasinoPlayerKey(req);
+      const limit = Number(req.query.limit) || 25;
+      const history = await getPlayerCasinoHistory(playerKey, limit);
+      res.json({ ok: true, history });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'History query failed.' });
+    }
+  });
+
+  app.post('/api/casino/history', async (req, res) => {
+    try {
+      const { playerKey } = await resolveCasinoPlayerKey(req);
+      const gameId = String(req.body?.gameId || '').trim().slice(0, 60);
+      if (!gameId) {
+        res.status(400).json({ ok: false, error: 'Missing gameId.' });
+        return;
+      }
+      const gameObj = CASINO_GAMES.find((g) => g.id === gameId);
+      const item = await recordCasinoHistoryEntry({
+        playerKey,
+        walletMode: req.body?.walletMode === 'real' ? 'real' : 'demo',
+        gameId,
+        gameTitle: String(req.body?.gameTitle || gameObj?.title || gameId).slice(0, 80),
+        engine: (gameObj?.engine || String(req.body?.engine || 'slot')) as Parameters<
+          typeof recordCasinoHistoryEntry
+        >[0]['engine'],
+        stake: Number(req.body?.stake) || 0,
+        payout: Number(req.body?.payout) || 0,
+        multiplier: Number(req.body?.multiplier) || 0,
+        outcomeSummary: String(req.body?.outcomeSummary || 'Round Completed').slice(0, 200),
+        rngProofHash: String(req.body?.rngProofHash || 'client-verified').slice(0, 48),
+        balanceAfter: typeof req.body?.balanceAfter === 'number' ? req.body.balanceAfter : null,
+      });
+      res.json({ ok: true, historyItem: item });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Failed to log history.' });
+    }
+  });
+
+  app.post('/api/casino/play', async (req, res) => {
+    try {
+      const gameId = String(req.body?.gameId || '').trim().slice(0, 60);
+      if (!gameId) {
+        res.status(400).json({ ok: false, error: 'Missing casino gameId.' });
+        return;
+      }
+      const gameObj = CASINO_GAMES.find((g) => g.id === gameId);
+      if (!gameObj) {
+        res.status(404).json({ ok: false, error: 'Unknown casino game.' });
+        return;
+      }
+      const walletMode: 'demo' | 'real' = req.body?.walletMode === 'real' ? 'real' : 'demo';
+      const stake = Math.round((Number(req.body?.stake) || 0) * 100) / 100;
+      const action = String(req.body?.action || 'play').trim();
+      const betParams =
+        req.body?.betParams && typeof req.body.betParams === 'object'
+          ? (req.body.betParams as Record<string, unknown>)
+          : {};
+      const { playerKey, displayName } = await resolveCasinoPlayerKey(req);
+
+      // Stateful 2-step Video Poker (Deal -> Draw)
+      if (gameObj.engine === 'videopoker') {
+        if (action === 'deal') {
+          if (!Number.isFinite(stake) || stake < 1 || stake > 5_000_000) {
+            res.status(400).json({ ok: false, error: 'Invalid stake amount.' });
+            return;
+          }
+          const dealt = casinoEngine.startVideoPokerRound(playerKey, gameId, stake);
+          if (!dealt.ok) {
+            res.status(dealt.paused ? 423 : 400).json(dealt);
+            return;
+          }
+          let wallet = undefined;
+          if (walletMode === 'demo') {
+            const deb = await applyDemoRoundSettlement({
+              playerKey,
+              displayName,
+              gameId,
+              gameTitle: gameObj.title,
+              engine: 'videopoker',
+              stake,
+              payout: 0,
+              multiplier: 0,
+              outcomeSummary: 'Video Poker Deal',
+              rngProofHash: dealt.rngProofHash,
+              skipHistory: true,
+            });
+            if (!deb.ok) {
+              res.status(400).json({ ok: false, error: deb.error });
+              return;
+            }
+            wallet = deb.wallet;
+          }
+          res.json({ ...dealt, wallet });
+          return;
+        }
+
+        if (action === 'draw') {
+          const roundId = String(req.body?.roundId || '');
+          const heldIndices = Array.isArray(req.body?.heldIndices)
+            ? req.body.heldIndices.map((n: unknown) => Number(n))
+            : [];
+          const drawn = casinoEngine.drawVideoPokerRound(playerKey, roundId, heldIndices);
+          if (!drawn.ok) {
+            res.status(400).json(drawn);
+            return;
+          }
+          if (walletMode === 'demo') {
+            const credited = await applyDemoRoundSettlement({
+              playerKey,
+              displayName,
+              gameId,
+              gameTitle: gameObj.title,
+              engine: 'videopoker',
+              stake: 0,
+              payout: drawn.payout,
+              multiplier: drawn.multiplier,
+              outcomeSummary: `${drawn.handName} (${drawn.multiplier}x)`,
+              rngProofHash: drawn.rngProofHash,
+            });
+            if (!credited.ok) {
+              res.status(400).json({ ok: false, error: credited.error });
+              return;
+            }
+            res.json({ ...drawn, wallet: credited.wallet, historyItem: credited.historyItem });
+            return;
+          }
+          const historyItem = await recordCasinoHistoryEntry({
+            playerKey,
+            walletMode: 'real',
+            gameId,
+            gameTitle: gameObj.title,
+            engine: 'videopoker',
+            stake: drawn.stake,
+            payout: drawn.payout,
+            multiplier: drawn.multiplier,
+            outcomeSummary: `${drawn.handName} (${drawn.multiplier}x)`,
+            rngProofHash: drawn.rngProofHash,
+          });
+          res.json({ ...drawn, historyItem });
+          return;
+        }
+      }
+
+      // Stateful Multi-step Hi-Lo (Start -> Guess / Cashout)
+      if (gameObj.engine === 'hilo') {
+        if (action === 'start') {
+          if (!Number.isFinite(stake) || stake < 1 || stake > 5_000_000) {
+            res.status(400).json({ ok: false, error: 'Invalid stake amount.' });
+            return;
+          }
+          const started = casinoEngine.startHiLoRound(playerKey, gameId, stake);
+          if (!started.ok) {
+            res.status(started.paused ? 423 : 400).json(started);
+            return;
+          }
+          let wallet = undefined;
+          if (walletMode === 'demo') {
+            const deb = await applyDemoRoundSettlement({
+              playerKey,
+              displayName,
+              gameId,
+              gameTitle: gameObj.title,
+              engine: 'hilo',
+              stake,
+              payout: 0,
+              multiplier: 0,
+              outcomeSummary: 'Hi-Lo Round Start',
+              rngProofHash: started.rngProofHash,
+              skipHistory: true,
+            });
+            if (!deb.ok) {
+              res.status(400).json({ ok: false, error: deb.error });
+              return;
+            }
+            wallet = deb.wallet;
+          }
+          res.json({ ...started, wallet });
+          return;
+        }
+
+        if (action === 'guess' || action === 'cashout') {
+          const roundId = String(req.body?.roundId || '');
+          const choice =
+            req.body?.choice === 'lower'
+              ? 'lower'
+              : req.body?.choice === 'equal'
+              ? 'equal'
+              : 'higher';
+          const step = casinoEngine.stepHiLoRound(playerKey, roundId, action, choice);
+          if (!step.ok) {
+            res.status(400).json(step);
+            return;
+          }
+          if (step.finished) {
+            const safePayout = Number(step.payout || 0);
+            const safeMult = Number(step.multiplier || 0);
+            const safeStake = Number(step.stake || 0);
+            const summary = step.won
+              ? `Hi-Lo Cashout · ${step.streak} streak (${safeMult}x)`
+              : `Hi-Lo Missed at card ${step.currentCard.label} (streak ${step.streak})`;
+            if (walletMode === 'demo') {
+              const settled = await applyDemoRoundSettlement({
+                playerKey,
+                displayName,
+                gameId,
+                gameTitle: gameObj.title,
+                engine: 'hilo',
+                stake: 0,
+                payout: safePayout,
+                multiplier: safeMult,
+                outcomeSummary: summary,
+                rngProofHash: step.rngProofHash,
+              });
+              if (!settled.ok) {
+                res.status(400).json({ ok: false, error: settled.error });
+                return;
+              }
+              res.json({ ...step, wallet: settled.wallet, historyItem: settled.historyItem });
+              return;
+            }
+            const historyItem = await recordCasinoHistoryEntry({
+              playerKey,
+              walletMode: 'real',
+              gameId,
+              gameTitle: gameObj.title,
+              engine: 'hilo',
+              stake: safeStake,
+              payout: safePayout,
+              multiplier: safeMult,
+              outcomeSummary: summary,
+              rngProofHash: step.rngProofHash,
+            });
+            res.json({ ...step, historyItem });
+            return;
+          }
+          res.json(step);
+          return;
+        }
+      }
+
+      // Single-step Authoritative Play
+      if (!Number.isFinite(stake) || stake < 1 || stake > 5_000_000) {
+        res.status(400).json({ ok: false, error: 'Invalid stake amount.' });
+        return;
+      }
+      if (gameObj.engine === 'keno') {
+        const spots = Array.isArray(betParams.spots) ? betParams.spots : [];
+        if (spots.length < 1 || spots.length > 10) {
+          res.status(400).json({ ok: false, error: 'Select between 1 and 10 Keno numbers.' });
+          return;
+        }
+      }
+
+      const evaluated = casinoEngine.evaluateAuthoritativeSingleRound(gameId, stake, betParams);
+      if (!evaluated.ok) {
+        res.status(evaluated.paused ? 423 : 400).json(evaluated);
+        return;
+      }
+
+      if (walletMode === 'demo') {
+        const settled = await applyDemoRoundSettlement({
+          playerKey,
+          displayName,
+          gameId,
+          gameTitle: gameObj.title,
+          engine: evaluated.engine,
+          stake,
+          payout: evaluated.payout,
+          multiplier: evaluated.multiplier,
+          outcomeSummary: evaluated.outcomeSummary,
+          rngProofHash: evaluated.rngProofHash,
+        });
+        if (!settled.ok) {
+          res.status(400).json({ ok: false, error: settled.error });
+          return;
+        }
+        res.json({
+          ...evaluated,
+          wallet: settled.wallet,
+          historyItem: settled.historyItem,
+        });
+        return;
+      }
+
+      const historyItem = await recordCasinoHistoryEntry({
+        playerKey,
+        walletMode: 'real',
+        gameId,
+        gameTitle: gameObj.title,
+        engine: evaluated.engine,
+        stake,
+        payout: evaluated.payout,
+        multiplier: evaluated.multiplier,
+        outcomeSummary: evaluated.outcomeSummary,
+        rngProofHash: evaluated.rngProofHash,
+      });
+      res.json({ ...evaluated, historyItem });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'Casino play failed.' });
+    }
+  });
+
   app.post('/api/casino/outcome', (req, res) => {
     const gameId = String(req.body?.gameId || '').trim().slice(0, 60);
     if (!gameId) {
@@ -12782,6 +13199,7 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
     const snapshot = casinoEngine.updateSettings(
       body as Parameters<ServerCasinoControlEngine['updateSettings']>[0]
     );
+    void syncCasinoGameSettingsToNeon(casinoEngine.exportGameSettingsForNeon()).catch(() => {});
     res.json({ ok: true, snapshot });
   });
 

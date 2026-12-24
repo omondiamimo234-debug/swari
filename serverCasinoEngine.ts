@@ -1175,6 +1175,12 @@ export class ServerCasinoControlEngine {
     }
     if (Array.isArray(body.pausedGames)) {
       this.state.pausedGames = body.pausedGames.map((s) => String(s).trim()).filter(Boolean).slice(0, 80);
+      if (!body.gamePatch) {
+        const pausedSet = new Set(this.state.pausedGames);
+        for (const [gid, r] of Object.entries(this.state.rulesByGame)) {
+          if (r) r.paused = pausedSet.has(gid);
+        }
+      }
     }
 
     if (body.gamePatch && body.gamePatch.gameId) {

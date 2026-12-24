@@ -336,7 +336,39 @@ export const AdminCasinoControlPanel: React.FC<AdminCasinoControlPanelProps> = (
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <button
+              type="button"
+              disabled={savingGlobal}
+              onClick={() => {
+                void (async () => {
+                  setSavingGlobal(true);
+                  onStatus(null);
+                  try {
+                    const token = await auth.currentUser?.getIdToken();
+                    if (!token) return;
+                    const res = await fetch('/api/admin/casino-control', {
+                      method: 'PUT',
+                      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ pausedGames: [] }),
+                    });
+                    const json = await safeParseJson<{ ok?: boolean; snapshot?: AdminCasinoSnapshot; error?: string }>(res);
+                    if (res.ok && json?.ok && json.snapshot) {
+                      setSnapshot(json.snapshot);
+                      onStatus({ ok: true, text: 'All casino & crash games enabled LIVE (0 disabled).' });
+                    } else {
+                      onStatus({ ok: false, text: json?.error || 'Could not enable all games.' });
+                    }
+                  } finally {
+                    setSavingGlobal(false);
+                  }
+                })();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#A3F500]/50 bg-[#A3F500]/15 hover:bg-[#A3F500]/25 text-xs font-extrabold text-[#A3F500] cursor-pointer transition-colors"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Enable All Live</span>
+            </button>
             <button
               type="button"
               onClick={() => setLivePoll((v) => !v)}

@@ -85,15 +85,6 @@ export const Footer: React.FC<FooterProps> = ({
             </a>
             <span aria-hidden="true" className="text-[#64748B]">·</span>
             <a
-              href="https://swari.shop/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[#00B8FF] hover:underline font-semibold"
-            >
-              swari.shop
-            </a>
-            <span aria-hidden="true" className="text-[#64748B]">·</span>
-            <a
               href="mailto:support@swaribet.shop"
               className="text-[#00B8FF] hover:underline font-semibold"
             >
@@ -113,26 +104,6 @@ export const Footer: React.FC<FooterProps> = ({
             <strong className="font-semibold text-slate-700 dark:text-white">
               SasaPay &amp; Amivon Enterprises
             </strong>
-          </span>
-          <span className="text-center">
-            Sports data &amp; standings via{' '}
-            <a
-              href="https://sportscore.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[#00B8FF] hover:underline font-semibold"
-            >
-              SportScore
-            </a>{' '}
-            &amp; seasonal datasets via{' '}
-            <a
-              href="https://github.com/openfootball/football.json"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[#00B8FF] hover:underline font-semibold"
-            >
-              OpenFootball
-            </a>
           </span>
         </div>
       </div>

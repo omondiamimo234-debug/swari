@@ -26,6 +26,7 @@ import { ScratchCardArena } from './games/ScratchCardArena';
 import { SlotMachineArena } from './games/SlotMachineArena';
 import { VideoPokerArena } from './games/VideoPokerArena';
 import { VirtualMatchArena } from './games/VirtualMatchArena';
+import type { SupportTopic } from './SupportModal';
 
 const WALLET_MODE_KEY = 'swaribet_casino_wallet_mode';
 
@@ -40,6 +41,7 @@ interface CasinoGamePlayViewProps {
   onBackToCasino: () => void;
   onOpenWallet?: () => void;
   onLogin?: () => void;
+  onOpenSupport?: (topic: SupportTopic) => void;
 }
 
 export const CasinoGamePlayView: React.FC<CasinoGamePlayViewProps> = ({
@@ -52,6 +54,7 @@ export const CasinoGamePlayView: React.FC<CasinoGamePlayViewProps> = ({
   onBackToCasino,
   onOpenWallet,
   onLogin,
+  onOpenSupport,
 }) => {
   const [copiedShare, setCopiedShare] = useState(false);
   const [inPlayStake, setInPlayStake] = useState(0);
@@ -178,9 +181,17 @@ export const CasinoGamePlayView: React.FC<CasinoGamePlayViewProps> = ({
             Casino
           </button>
           <div className="min-w-0">
-            <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight truncate">
-              {game.title}
-            </h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight truncate">
+                {game.title}
+              </h1>
+              {!isPausedByAdmin && (
+                <span className="px-1.5 py-0.5 rounded bg-[#22C55E]/15 border border-[#22C55E]/40 text-[#22C55E] text-[9px] font-black uppercase inline-flex items-center gap-1 shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] animate-pulse" />
+                  LIVE · BCLB 42098
+                </span>
+              )}
+            </div>
             {game.openSourceRepo && (
               <div className="text-[10px] font-mono text-slate-500 dark:text-[#AAB6C8] truncate">
                 {game.openSourceLicense || 'MIT License'} · {game.openSourceRepo}
@@ -416,6 +427,39 @@ export const CasinoGamePlayView: React.FC<CasinoGamePlayViewProps> = ({
           <span>Persisted in Neon PostgreSQL</span>
         </div>
       )}
+
+      <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] px-3.5 py-2.5 text-[11px] text-slate-500 dark:text-[#AAB6C8] flex flex-wrap items-center justify-between gap-2">
+        <span>
+          Registered on SwariBet · Licensed and regulated by the Betting Control and Licensing Board of Kenya (<strong className="font-mono text-slate-900 dark:text-white">BCLB 42098</strong>). Play responsibly.
+        </span>
+        {onOpenSupport && (
+          <div className="flex items-center gap-2 font-medium shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenSupport('responsible')}
+              className="text-[#00B8FF] hover:underline cursor-pointer"
+            >
+              Responsible gaming
+            </button>
+            <span aria-hidden="true" className="text-[#64748B]">·</span>
+            <button
+              type="button"
+              onClick={() => onOpenSupport('terms')}
+              className="text-[#00B8FF] hover:underline cursor-pointer"
+            >
+              Terms
+            </button>
+            <span aria-hidden="true" className="text-[#64748B]">·</span>
+            <button
+              type="button"
+              onClick={() => onOpenSupport('privacy')}
+              className="text-[#00B8FF] hover:underline cursor-pointer"
+            >
+              Privacy
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

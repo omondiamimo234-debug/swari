@@ -607,10 +607,12 @@ export const SportsView: React.FC<SportsViewProps> = ({
   }, [matches, liveOnly, todayEatKey, Math.floor(nowMs / 60_000)]);
 
   const carouselGames = useMemo(() => {
+    const sortLiveFirst = (arr: CasinoGame[]) =>
+      [...arr].sort((a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured)));
     if (gamesTab === 'crash') {
-      return CASINO_GAMES.filter((g) => g.category === 'crash').slice(0, 16);
+      return sortLiveFirst(CASINO_GAMES.filter((g) => g.category === 'crash'));
     }
-    return CASINO_GAMES.filter((g) => g.category !== 'crash').slice(0, 16);
+    return sortLiveFirst(CASINO_GAMES.filter((g) => g.category !== 'crash'));
   }, [gamesTab]);
 
   const filteredBoardMatches = useMemo(() => {
@@ -1535,11 +1537,10 @@ export const SportsView: React.FC<SportsViewProps> = ({
               >
                 <div className="relative w-full aspect-square rounded-xl overflow-hidden border border-slate-200 dark:border-[#30445F] group-hover:border-[#A3F500] transition-colors">
                   <CasinoGameArtwork game={g} customImageUrl={casinoGameImages?.[g.id]} />
-                  {g.featured && (
-                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#FFB020] text-[#071426] text-[9px] font-black uppercase">
-                      NEW
-                    </span>
-                  )}
+                  <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#071426]/85 border border-[#22C55E]/60 text-[#22C55E] text-[9px] font-black uppercase inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] animate-pulse" />
+                    LIVE
+                  </span>
                 </div>
                 <span className="text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 truncate w-full group-hover:text-[#A3F500]">
                   {g.title}

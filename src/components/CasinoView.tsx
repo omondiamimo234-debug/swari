@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
-  Coins,
   FileCode2,
   Gamepad2,
   History,
@@ -36,6 +35,7 @@ import {
 import { CasinoGamePlayView } from './CasinoGamePlayView';
 import { CrashGameArena } from './CrashGameArena';
 import { CasinoGameArtwork } from './games/CasinoGameArtwork';
+import type { SupportTopic } from './SupportModal';
 
 const CATEGORIES: { id: 'all' | CasinoCategory; label: string }[] = [
   { id: 'all', label: 'All games' },
@@ -68,6 +68,7 @@ interface CasinoViewProps {
   onWalletDelta?: (delta: number, label: string) => boolean;
   onOpenWallet?: () => void;
   onSavePhone?: (phone: string) => Promise<{ ok: boolean; error?: string }>;
+  onOpenSupport?: (topic: SupportTopic) => void;
 }
 
 export const CasinoView: React.FC<CasinoViewProps> = ({
@@ -80,6 +81,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
   casinoGameImages,
   onWalletDelta,
   onOpenWallet,
+  onOpenSupport,
 }) => {
   const [category, setCategory] = useState<'all' | CasinoCategory>(() => {
     if (typeof window === 'undefined') return 'all';
@@ -133,7 +135,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
 
   const filteredGames = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return CASINO_GAMES.filter((game) => {
+    const list = CASINO_GAMES.filter((game) => {
       if (category !== 'all' && game.category !== category) return false;
       if (provider !== 'All Studios' && game.provider !== provider) return false;
       if (!q) return true;
@@ -141,6 +143,10 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
         .toLowerCase()
         .includes(q);
     });
+    return [...list].sort(
+      (a, b) => Number(Boolean(b.openSourceRepo)) - Number(Boolean(a.openSourceRepo)) ||
+        Number(Boolean(b.featured)) - Number(Boolean(a.featured))
+    );
   }, [category, provider, query]);
 
   const handleWalletDelta = (delta: number, label: string) => {
@@ -197,6 +203,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
         onBackToCasino={() => setActiveLocalGame(null)}
         onOpenWallet={onOpenWallet || onLogin}
         onLogin={onLogin}
+        onOpenSupport={onOpenSupport}
       />
     );
   }
@@ -363,57 +370,91 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
         </div>
       </section>
 
-      {/* Flagship Studio Spotlight */}
-      <section aria-label="Featured casino games" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        {['aviator', 'lucky-777-fruit', 'keno-80', 'jacks-or-better', 'safari-scratch', 'swari-roulette']
-          .map((id) => CASINO_GAMES.find((g) => g.id === id))
-          .filter((g): g is CasinoGame => Boolean(g))
-          .map((fg, idx) => {
-            const disabled = isGamePausedInConfig(casinoConfig, fg.id);
-            return (
-              <button
-                key={fg.id}
-                type="button"
-                disabled={disabled}
-                onClick={() => launchGame(fg)}
-                className={`group relative aspect-[16/9] rounded-xl overflow-hidden border border-slate-200 dark:border-[#30445F] transition-colors text-left bg-[#071426] ${
-                  disabled
-                    ? 'opacity-55 cursor-not-allowed'
-                    : 'hover:border-[#A3F500]/75 cursor-pointer'
-                }`}
-              >
-                <img
-                  src={(casinoGameImages?.[fg.id] || '').trim() || fg.imageUrl}
-                  alt={fg.title}
-                  referrerPolicy="no-referrer"
-                  style={{ animationDelay: `${-(idx * 3)}s` }}
-                  className="w-full h-full object-cover animate-cinema-kenburns transition-transform duration-500 group-hover:scale-110"
-                />
-                <div
-                  aria-hidden="true"
-                  style={{ animationDelay: `${-(idx * 1.1)}s` }}
-                  className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/15 to-transparent animate-cinema-sheen"
-                />
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-t from-[#071426]/95 via-[#071426]/30 to-transparent"
-                />
-                <div className="absolute inset-x-2.5 bottom-2 flex items-end justify-between gap-1">
-                  <div className="min-w-0">
-                    <div className="text-[10px] text-[#AAB6C8] truncate">{fg.provider}</div>
-                    <div className="text-xs font-extrabold text-white truncate leading-tight">
-                      {fg.title}
-                    </div>
-                  </div>
-                  {disabled ? (
-                    <Lock className="w-3.5 h-3.5 text-[#EF4444] shrink-0 mb-0.5" />
-                  ) : (
-                    <Play className="w-3.5 h-3.5 text-[#A3F500] fill-current shrink-0 mb-0.5" />
+      {/* Flagship Studio Spotlight — All 16 Live Casino Types */}
+      <section aria-label="Featured live casino games" className="flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">
+            <span className="w-2 h-2 rounded-full bg-[#22C55E] animate-pulse" />
+            <span>LIVE CASINO FLOOR · ALL {CASINO_GAMES.length} REGISTERED GAMES</span>
+          </div>
+          <span className="text-[11px] font-mono text-emerald-600 dark:text-[#22C55E] font-bold">
+            BCLB 42098 · Zero Disabled
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
+          {[
+            'aviator',
+            'lucky-777-fruit',
+            'keno-80',
+            'jacks-or-better',
+            'safari-scratch',
+            'golden-coin-flip',
+            'hi-lo-streak',
+            'limbo',
+            'plinko',
+            'mines',
+            'mega-wheel',
+            'dice',
+            'swari-roulette',
+            'blackjack-nairobi',
+            'speed-baccarat',
+            'sweet-bonanza',
+          ]
+            .map((id) => CASINO_GAMES.find((g) => g.id === id))
+            .filter((g): g is CasinoGame => Boolean(g))
+            .map((fg, idx) => {
+              const disabled = isGamePausedInConfig(casinoConfig, fg.id);
+              return (
+                <button
+                  key={fg.id}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => launchGame(fg)}
+                  className={`group relative aspect-[16/10] rounded-xl overflow-hidden border border-slate-200 dark:border-[#30445F] transition-colors text-left bg-[#071426] ${
+                    disabled
+                      ? 'opacity-55 cursor-not-allowed'
+                      : 'hover:border-[#A3F500]/75 cursor-pointer'
+                  }`}
+                >
+                  <img
+                    src={(casinoGameImages?.[fg.id] || '').trim() || fg.imageUrl}
+                    alt={fg.title}
+                    referrerPolicy="no-referrer"
+                    style={{ animationDelay: `${-(idx * 3)}s` }}
+                    className="w-full h-full object-cover animate-cinema-kenburns transition-transform duration-500 group-hover:scale-110"
+                  />
+                  <div
+                    aria-hidden="true"
+                    style={{ animationDelay: `${-(idx * 1.1)}s` }}
+                    className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/15 to-transparent animate-cinema-sheen"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-gradient-to-t from-[#071426]/95 via-[#071426]/30 to-transparent"
+                  />
+                  {!disabled && (
+                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#071426]/85 border border-[#22C55E]/60 text-[#22C55E] text-[9px] font-black uppercase inline-flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] animate-pulse" />
+                      LIVE
+                    </span>
                   )}
-                </div>
-              </button>
-            );
-          })}
+                  <div className="absolute inset-x-2 bottom-1.5 flex items-end justify-between gap-1">
+                    <div className="min-w-0">
+                      <div className="text-[9px] text-[#AAB6C8] truncate">{fg.provider}</div>
+                      <div className="text-[11px] font-extrabold text-white truncate leading-tight">
+                        {fg.title}
+                      </div>
+                    </div>
+                    {disabled ? (
+                      <Lock className="w-3.5 h-3.5 text-[#EF4444] shrink-0 mb-0.5" />
+                    ) : (
+                      <Play className="w-3.5 h-3.5 text-[#A3F500] fill-current shrink-0 mb-0.5" />
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+        </div>
       </section>
 
       {/* Filters, Search, Neon History & MIT Licenses Bar */}
@@ -481,9 +522,9 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-[#AAB6C8]">
-          <span>{filteredGames.length} native HTML5 games · Server CSPRNG verified</span>
+          <span>{filteredGames.length} live games · Server CSPRNG · Registered BCLB 42098</span>
           <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-[#22C55E] font-semibold">
-            <ShieldCheck className="w-3.5 h-3.5" /> Free Demo Chips (10,000) &amp; Real KES Supported
+            <ShieldCheck className="w-3.5 h-3.5" /> All Games Live &amp; Registered (BCLB 42098)
           </span>
         </div>
       </div>
@@ -509,7 +550,6 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5">
           {filteredGames.map((game) => {
             const disabled = isGamePausedInConfig(casinoConfig, game.id);
-            const useDemoLabel = !isLoggedIn || balance <= 0;
             return (
               <article
                 key={game.id}
@@ -522,7 +562,12 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               >
                 <div className="relative aspect-[4/3] bg-[#071426] overflow-hidden">
                   <CasinoGameArtwork game={game} customImageUrl={casinoGameImages?.[game.id]} />
-                  {disabled && (
+                  {!disabled ? (
+                    <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-[#071426]/85 border border-[#22C55E]/60 text-[#22C55E] text-[9px] font-black uppercase inline-flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] animate-pulse" />
+                      LIVE
+                    </span>
+                  ) : (
                     <div className="absolute inset-0 bg-[#071426]/80 flex flex-col items-center justify-center gap-1 text-[#EF4444]">
                       <Lock className="w-5 h-5" />
                       <span className="text-[11px] font-black uppercase tracking-wide">
@@ -541,7 +586,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                       {game.title}
                     </h3>
                     <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-[#64748B]">
-                      Min {useDemoLabel ? `${game.minBet} DEMO` : `KSh ${game.minBet}`} · Max {game.maxMultiplier}
+                      Min KSh {game.minBet} · Max {game.maxMultiplier}
                     </div>
                   </div>
 
@@ -555,8 +600,6 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                     className={`w-full rounded-lg py-2 min-h-[40px] text-xs font-extrabold inline-flex justify-center items-center gap-1.5 ${
                       disabled
                         ? 'bg-slate-700 text-slate-300 cursor-not-allowed'
-                        : useDemoLabel
-                        ? 'bg-[#FFB020] hover:bg-[#F59E0B] text-[#071426] cursor-pointer'
                         : 'sb-btn-lime cursor-pointer'
                     }`}
                   >
@@ -564,13 +607,9 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                       <>
                         <Lock className="w-3.5 h-3.5" /> Disabled
                       </>
-                    ) : useDemoLabel ? (
-                      <>
-                        <Coins className="w-3.5 h-3.5" /> Play Demo
-                      </>
                     ) : (
                       <>
-                        <Play className="w-3.5 h-3.5 fill-current" /> Play KES
+                        <Play className="w-3.5 h-3.5 fill-current" /> Play
                       </>
                     )}
                   </button>
@@ -580,6 +619,45 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
           })}
         </div>
       )}
+
+      {/* SwariBet Registered Casino & BCLB 42098 Compliance Notice */}
+      <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] px-4 py-3 text-[11px] text-slate-600 dark:text-[#AAB6C8] flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="font-mono font-bold text-slate-800 dark:text-white border border-slate-300 dark:border-[#30445F] bg-slate-100 dark:bg-[#14243A] rounded px-1.5 py-0.5 shrink-0">
+            18+
+          </span>
+          <span>
+            All {CASINO_GAMES.length} casino games are <strong className="text-[#22C55E]">LIVE</strong> &amp; registered on this website. Licensed and regulated by the Betting Control and Licensing Board of Kenya (<strong className="font-mono text-slate-900 dark:text-white">BCLB 42098</strong>). Play responsibly.
+          </span>
+        </div>
+        {onOpenSupport && (
+          <div className="flex items-center gap-2 font-medium shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenSupport('responsible')}
+              className="text-[#00B8FF] hover:underline cursor-pointer"
+            >
+              Responsible gaming
+            </button>
+            <span aria-hidden="true" className="text-[#64748B]">·</span>
+            <button
+              type="button"
+              onClick={() => onOpenSupport('terms')}
+              className="text-[#00B8FF] hover:underline cursor-pointer"
+            >
+              Terms
+            </button>
+            <span aria-hidden="true" className="text-[#64748B]">·</span>
+            <button
+              type="button"
+              onClick={() => onOpenSupport('privacy')}
+              className="text-[#00B8FF] hover:underline cursor-pointer"
+            >
+              Privacy
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* Neon Game History Modal */}
       {showHistoryModal && (

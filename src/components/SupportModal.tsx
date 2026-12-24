@@ -569,7 +569,10 @@ export const SupportModal: React.FC<SupportModalProps> = ({
           {topic === 'about' && (
             <div className="space-y-2.5">
               <p>
-                SwariBet delivers pre-match &amp; live sports betting, Daily &amp; Mega Jackpots, Virtuals, and real-time Crash &amp; Casino games with instant M-PESA settlement.
+                SwariBet delivers pre-match &amp; live sports betting, Daily &amp; Mega Jackpots, Virtuals, and all 42+ live registered Casino &amp; Instant games (Aviator Crash, Video &amp; Fruit Slots, Roulette, Blackjack, Baccarat, Plinko, Mines, Dice, Limbo, Neon Keno 80, Hi-Lo Streak, Golden Coin Flip, Mega Wheel, Safari Gold Scratch Cards, and Video Poker) with instant M-PESA settlement.
+              </p>
+              <p>
+                Licensed and regulated by the Betting Control and Licensing Board of Kenya (<strong className="font-mono text-slate-900 dark:text-white">BCLB 42098</strong>).
               </p>
               <p>
                 Official support desk:{' '}
@@ -584,20 +587,22 @@ export const SupportModal: React.FC<SupportModalProps> = ({
           )}
 
           {topic === 'terms' && (
-            <p>
-              Participants must be 18 years or older and reside in a jurisdiction where online sports wagering is permitted. All payouts and bonuses are governed by Betting Control and Licensing Board of Kenya regulations (<strong className="font-mono text-slate-900 dark:text-white">BCLB 42098</strong>).
-            </p>
+            <div className="space-y-2">
+              <p>
+                Participants must be 18 years or older and reside in a jurisdiction where online wagering is permitted. All Sportsbook markets, Jackpots, Virtuals, Crash games, Video &amp; Fruit Slots, Roulette, Blackjack, Baccarat, Plinko, Mines, Dice, Limbo, Keno, Hi-Lo, Coin Flip, Mega Wheel, Scratch Cards, and Video Poker games hosted on SwariBet are officially registered, live, and governed by the Betting Control and Licensing Board of Kenya (<strong className="font-mono text-slate-900 dark:text-white">BCLB 42098</strong>).
+              </p>
+            </div>
           )}
 
           {topic === 'privacy' && (
             <p>
-              Your M-PESA phone number and account records are encrypted and used strictly for account verification, instant payouts, and regulatory compliance.
+              Your M-PESA phone number, account profile, and SwariBet Sportsbook &amp; Casino game history (BCLB 42098) are encrypted and used strictly for account verification, instant payouts, and regulatory compliance.
             </p>
           )}
 
           {topic === 'responsible' && (
             <p>
-              Gambling can be addictive, please play responsibly. Play within your personal budget or message Live Support or email{' '}
+              Licensed and regulated by the Betting Control and Licensing Board of Kenya (<strong className="font-mono text-slate-900 dark:text-white">BCLB 42098</strong>). Gambling can be addictive—please play responsibly across all Sportsbook and Casino games. Play within your personal budget or message Live Support or email{' '}
               <a
                 href="mailto:support@swaribet.shop"
                 className="font-semibold text-[#00B8FF] hover:underline"

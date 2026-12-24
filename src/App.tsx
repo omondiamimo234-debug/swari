@@ -8670,6 +8670,7 @@ export default function App() {
                   onBackToCasino={() => navigateTo('casino', null)}
                   onOpenWallet={() => (isLoggedIn ? openWalletModal('deposit') : navigateTo('login', null))}
                   onLogin={() => navigateTo('login', null)}
+                  onOpenSupport={(topic) => setSupportTopic(topic)}
                 />
               </Suspense>
             )
@@ -8693,6 +8694,7 @@ export default function App() {
                 onWalletDelta={applyWalletDelta}
                 onOpenWallet={() => (isLoggedIn ? openWalletModal('deposit') : navigateTo('login', null))}
                 onSavePhone={(nextPhone) => handleUpdateProfile(nextPhone, dailyLimit)}
+                onOpenSupport={(topic) => setSupportTopic(topic)}
               />
             </Suspense>
           )}

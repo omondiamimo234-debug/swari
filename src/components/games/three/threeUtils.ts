@@ -2,6 +2,32 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 let cachedSoftwareGl: boolean | null = null;
+let cachedConstrainedDevice: boolean | null = null;
+
+/**
+ * Detects mobile / low-core / low-memory devices once so pixel ratio, MSAA,
+ * particle count, and frame pacing stay silky smooth without overheating phones.
+ */
+export function detectConstrainedDevice(): boolean {
+  if (cachedConstrainedDevice !== null) return cachedConstrainedDevice;
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    cachedConstrainedDevice = false;
+    return false;
+  }
+  const uaMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+    navigator.userAgent || ''
+  );
+  const narrowTouch = (navigator.maxTouchPoints || 0) > 0 && window.innerWidth < 900;
+  const lowCores =
+    typeof navigator.hardwareConcurrency === 'number' &&
+    navigator.hardwareConcurrency > 0 &&
+    navigator.hardwareConcurrency <= 4;
+  const devMem = (navigator as { deviceMemory?: number }).deviceMemory;
+  const lowMem = typeof devMem === 'number' && devMem > 0 && devMem <= 3;
+
+  cachedConstrainedDevice = Boolean(uaMobile || narrowTouch || lowCores || lowMem);
+  return cachedConstrainedDevice;
+}
 
 /**
  * Detects software WebGL renderers (SwiftShader, llvmpipe, WARP) once from the GPU string.
@@ -35,6 +61,7 @@ export function detectSoftwareWebGL(): boolean {
 export interface StudioRendererHandle {
   renderer: THREE.WebGLRenderer;
   isSoftwareGl: boolean;
+  isConstrained: boolean;
   envTexture: THREE.Texture;
   dispose: () => void;
 }
@@ -49,12 +76,13 @@ export function createStudioWebGL(
   options?: { alpha?: boolean; exposure?: number; accentRimColor?: number }
 ): StudioRendererHandle | null {
   const isSoftwareGl = detectSoftwareWebGL();
+  const isConstrained = detectConstrainedDevice();
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
+      antialias: !isSoftwareGl && !isConstrained,
       alpha: options?.alpha ?? true,
-      powerPreference: 'high-performance',
+      powerPreference: isConstrained ? 'default' : 'high-performance',
     });
   } catch {
     return null;
@@ -63,7 +91,9 @@ export function createStudioWebGL(
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = options?.exposure ?? 1.15;
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setPixelRatio(
+    isSoftwareGl || isConstrained ? 1 : Math.min(window.devicePixelRatio || 1, 1.25)
+  );
   renderer.shadowMap.enabled = false;
   if (options?.alpha ?? true) {
     renderer.setClearColor(0x000000, 0);
@@ -77,6 +107,11 @@ export function createStudioWebGL(
   renderer.domElement.style.display = 'block';
   container.appendChild(renderer.domElement);
 
+  const onContextLost = (e: Event) => {
+    e.preventDefault();
+  };
+  renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+
   // Studio environment reflections (essential for realistic metals, glass & clearcoat paint)
   const pmrem = new THREE.PMREMGenerator(renderer);
   const roomEnv = new RoomEnvironment();
@@ -86,7 +121,7 @@ export function createStudioWebGL(
   pmrem.dispose();
 
   // Balanced 3-point studio lighting rig (warm key + cool hemisphere fill + crisp rim)
-  const hemi = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95);
+  const hemi = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, isConstrained ? 1.1 : 0.95);
   scene.add(hemi);
 
   const keyLight = new THREE.DirectionalLight(0xfff4e0, 2.35);
@@ -97,11 +132,14 @@ export function createStudioWebGL(
   rimLight.position.set(-6, 3, -5);
   scene.add(rimLight);
 
-  const fillLight = new THREE.PointLight(0xffffff, 0.8, 30);
-  fillLight.position.set(0, -4, 6);
-  scene.add(fillLight);
+  if (!isConstrained && !isSoftwareGl) {
+    const fillLight = new THREE.PointLight(0xffffff, 0.8, 30);
+    fillLight.position.set(0, -4, 6);
+    scene.add(fillLight);
+  }
 
   const dispose = () => {
+    renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
     scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
@@ -128,17 +166,22 @@ export function createStudioWebGL(
   return {
     renderer,
     isSoftwareGl,
+    isConstrained,
     envTexture: envTarget.texture,
     dispose,
   };
 }
 
 /**
- * Unified vsync rAF loop pacer (full 60fps on GPU, smooth 30fps cadence on software WebGL, skips work when hidden).
+ * Unified vsync rAF loop pacer:
+ * - Full 60fps on desktop GPUs
+ * - Adaptive ~40fps cadence on mobile phones so UI touches & thermal budget never stutter
+ * - Smooth 30fps cadence on software WebGL; skips work completely when tab is hidden
  */
 export function createLoopScheduler(
   _renderer: THREE.WebGLRenderer,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  isConstrained = false
 ): {
   schedule: (cb: () => void) => void;
   cancel: () => void;
@@ -146,7 +189,7 @@ export function createLoopScheduler(
   let rafId = 0;
   let cancelled = false;
   let lastRunMs = 0;
-  const minIntervalMs = isSoftwareGl ? 32 : 0;
+  const minIntervalMs = isSoftwareGl ? 33 : isConstrained ? 24 : 0;
 
   const cancel = () => {
     cancelled = true;

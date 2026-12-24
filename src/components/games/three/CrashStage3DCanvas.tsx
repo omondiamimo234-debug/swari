@@ -18,7 +18,7 @@ interface CrashStage3DCanvasProps {
   pitchDeg: number;
 }
 
-const PARTICLE_COUNT = 44;
+const PARTICLE_COUNT = 24;
 const _dummyObj = new THREE.Object3D();
 
 export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = React.memo(({
@@ -61,8 +61,8 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = React.memo(
     });
     if (!studio) return;
 
-    const { renderer, isSoftwareGl, dispose } = studio;
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const { renderer, isSoftwareGl, isConstrained, dispose } = studio;
+    const maxAniso = isConstrained ? 1 : Math.min(4, renderer.capabilities.getMaxAnisotropy());
 
     // Build dedicated 3D composite vehicle/character model
     const model = createCrashModel3D(gameId, accentColor, maxAniso);
@@ -71,7 +71,7 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = React.memo(
     scene.add(pivot);
 
     // Real-time 3D exhaust / magic trail sparks (InstancedMesh — single draw call!)
-    const particleGeo = new THREE.SphereGeometry(0.075, 8, 8);
+    const particleGeo = new THREE.SphereGeometry(0.075, 6, 6);
     const particleMat = new THREE.MeshBasicMaterial({
       color: gameId === 'aviator' ? 0xff3b47 : accentHex,
       transparent: true,
@@ -109,9 +109,15 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = React.memo(
     let prevPhase: CrashRoundPhase = fallbackRef.current.phase;
     let lastTime = performance.now();
     let elapsed = 0;
+    let frameCounter = 0;
+
+    // Cache visible frustum dimensions at z = 0 so (craftX%, craftY%) maps 1:1 with the 2D curve
+    const vFovTan = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    let visibleH = 2 * vFovTan * camera.position.z;
+    let visibleW = visibleH * camera.aspect;
 
     // Pre-warm shaders on GPU
-    if (!isSoftwareGl) {
+    if (!isSoftwareGl && !isConstrained) {
       renderer.compile(scene, camera);
     }
 
@@ -121,18 +127,21 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = React.memo(
       const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      visibleH = 2 * vFovTan * camera.position.z;
+      visibleW = visibleH * camera.aspect;
       renderer.setSize(w, h, false);
     };
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
 
-    const loop = createLoopScheduler(renderer, isSoftwareGl);
+    const loop = createLoopScheduler(renderer, isSoftwareGl, isConstrained);
 
     const tick = () => {
       const now = performance.now();
       const dt = Math.min(0.08, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
       elapsed += dt;
+      frameCounter += 1;
 
       const snap = getCrashRoundSnapshot(gameId);
       const kin = computeCrashStageKinematics(
@@ -143,11 +152,6 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = React.memo(
       );
       const curPhase = snap.phase;
       const curMult = Math.max(1.0, snap.multiplier);
-
-      // Compute visible frustum dimensions at z = 0 so (craftX%, craftY%) maps 1:1 with the 2D curve!
-      const vFovRad = THREE.MathUtils.degToRad(camera.fov);
-      const visibleH = 2 * Math.tan(vFovRad / 2) * camera.position.z;
-      const visibleW = visibleH * camera.aspect;
 
       const isBalloon = gameId === 'balloon';
       const targetWorldX = isBalloon ? 0 : ((kin.x / 100) - 0.5) * visibleW;
@@ -207,19 +211,17 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = React.memo(
 
       model.update(elapsed, dt, curPhase, curMult);
 
-      // Emit exhaust / slipstream sparks during flight
-      if (curPhase === 'flying' && !isBalloon) {
-        for (let k = 0; k < 2; k++) {
-          const idx = spawnCursor % PARTICLE_COUNT;
-          spawnCursor += 1;
-          pX[idx] = smoothX - 0.65 * baseScale + (Math.random() - 0.5) * 0.15;
-          pY[idx] = smoothY - 0.15 * baseScale + (Math.random() - 0.5) * 0.15;
-          pZ[idx] = (Math.random() - 0.5) * 0.22;
-          pVX[idx] = -2.4 - Math.random() * 1.8;
-          pVY[idx] = -0.55 + (Math.random() - 0.5) * 0.7;
-          pLife[idx] = 0.75 + Math.random() * 0.35;
-          pParked[idx] = 0;
-        }
+      // Emit exhaust / slipstream sparks during flight (lightweight on mobile)
+      if (curPhase === 'flying' && !isBalloon && (!isConstrained || frameCounter % 2 === 0)) {
+        const idx = spawnCursor % PARTICLE_COUNT;
+        spawnCursor += 1;
+        pX[idx] = smoothX - 0.65 * baseScale + (Math.random() - 0.5) * 0.14;
+        pY[idx] = smoothY - 0.15 * baseScale + (Math.random() - 0.5) * 0.14;
+        pZ[idx] = (Math.random() - 0.5) * 0.2;
+        pVX[idx] = -2.4 - Math.random() * 1.6;
+        pVY[idx] = -0.55 + (Math.random() - 0.5) * 0.65;
+        pLife[idx] = 0.72 + Math.random() * 0.3;
+        pParked[idx] = 0;
       }
 
       // Advance particle trail instances (skip matrix upload when all parked)
@@ -274,6 +276,6 @@ export const CrashStage3DCanvas: React.FC<CrashStage3DCanvasProps> = React.memo(
       className="absolute inset-0 z-20 pointer-events-none"
     />
   );
-});
+}, (prev, next) => prev.gameId === next.gameId && prev.accentColor === next.accentColor);
 
 CrashStage3DCanvas.displayName = 'CrashStage3DCanvas';

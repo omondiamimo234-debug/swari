@@ -8,6 +8,7 @@ import {
   getCrashRoundSnapshot,
 } from '../../utils/crashScheduleEngine';
 import { CrashStage3DCanvas } from './three/CrashStage3DCanvas';
+import { detectConstrainedDevice } from './three/threeUtils';
 
 interface CrashVisualStageProps {
   game: CasinoGame;
@@ -104,6 +105,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
   const multDisplayRef = useRef<HTMLDivElement | null>(null);
   const flightSecRef = useRef<HTMLSpanElement | null>(null);
   const waitBarRef = useRef<HTMLDivElement | null>(null);
+  const aviatorGlowRef = useRef<HTMLDivElement | null>(null);
   const yRailRef = useRef<HTMLDivElement | null>(null);
   const xRailRef = useRef<HTMLDivElement | null>(null);
   const avSailRef = useRef<SVGPathElement | null>(null);
@@ -117,28 +119,69 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
   useEffect(() => {
     let rafId = 0;
     let cancelled = false;
+    const isConstrained = detectConstrainedDevice();
+    const minIntervalMs = isConstrained ? 24 : 0;
+    let lastRunMs = 0;
+    let lastMultText = '';
+    let lastSecText = '';
+    let lastWaitPct = -1;
+    let lastGlowTier = -1;
+    let lastCurveKey = '';
 
-    const frame = () => {
+    const frame = (nowMs: number) => {
       if (cancelled) return;
       if (typeof document !== 'undefined' && document.hidden) {
         rafId = window.requestAnimationFrame(frame);
         return;
       }
+      if (minIntervalMs > 0 && nowMs - lastRunMs < minIntervalMs) {
+        rafId = window.requestAnimationFrame(frame);
+        return;
+      }
+      lastRunMs = nowMs;
 
       const snap = getCrashRoundSnapshot(id);
       const sMult = Math.max(1.0, snap.multiplier);
 
       if (snap.phase === 'flying' && multDisplayRef.current) {
-        multDisplayRef.current.textContent = `${sMult.toFixed(2)}×`;
+        const nextMultText = `${sMult.toFixed(2)}×`;
+        if (nextMultText !== lastMultText) {
+          lastMultText = nextMultText;
+          multDisplayRef.current.textContent = nextMultText;
+        }
+        if (isAviatorSpribe && aviatorGlowRef.current) {
+          const tier = sMult >= 10 ? 3 : sMult >= 2 ? 2 : 1;
+          if (tier !== lastGlowTier) {
+            lastGlowTier = tier;
+            aviatorGlowRef.current.style.background =
+              tier === 3
+                ? 'radial-gradient(ellipse 58% 64% at 50% 48%, rgba(192, 23, 180, 0.62) 0%, rgba(192, 23, 180, 0.24) 44%, transparent 74%)'
+                : tier === 2
+                ? 'radial-gradient(ellipse 58% 64% at 50% 48%, rgba(145, 62, 248, 0.58) 0%, rgba(124, 58, 237, 0.22) 44%, transparent 74%)'
+                : 'radial-gradient(ellipse 58% 64% at 50% 48%, rgba(29, 155, 240, 0.56) 0%, rgba(14, 116, 214, 0.22) 44%, transparent 74%)';
+          }
+        }
+      } else {
+        lastGlowTier = -1;
       }
+
       if (flightSecRef.current) {
-        flightSecRef.current.textContent =
+        const nextSecText =
           snap.phase === 'waiting' ? '0.0s' : `${Math.max(0, snap.elapsedFlightSec).toFixed(1)}s`;
+        if (nextSecText !== lastSecText) {
+          lastSecText = nextSecText;
+          flightSecRef.current.textContent = nextSecText;
+        }
       }
 
       if (snap.phase === 'waiting' && waitBarRef.current) {
         const pct = Math.max(0, Math.min(100, Math.round((1 - snap.waitProgress) * 100)));
-        waitBarRef.current.style.width = `${pct}%`;
+        if (pct !== lastWaitPct) {
+          lastWaitPct = pct;
+          waitBarRef.current.style.width = `${pct}%`;
+        }
+      } else {
+        lastWaitPct = -1;
       }
 
       if (animationEnabled && snap.phase === 'flying') {
@@ -147,39 +190,41 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
 
         if (yRailRef.current) {
           const yShift = (fT * 26) % 28;
-          yRailRef.current.style.transform = `translate3d(0, ${yShift - 28}px, 0)`;
+          yRailRef.current.style.transform = `translate3d(0, ${(yShift - 28).toFixed(1)}px, 0)`;
         }
         if (xRailRef.current) {
           const xShift = (fT * 34) % 36;
-          xRailRef.current.style.transform = `translate3d(${-xShift}px, 0, 0)`;
+          xRailRef.current.style.transform = `translate3d(${(-xShift).toFixed(1)}px, 0, 0)`;
         }
 
-        if (isAviatorSpribe) {
-          const oX = k.originX;
-          const oY = k.originY;
-          const eX = k.tailX;
-          const eY = k.tailY;
-          const cX = oX + (eX - oX) * 0.56;
-          const cY = oY - Math.max(0, (oY - eY) * 0.06);
-          const curveD = `M ${oX} ${oY} Q ${cX} ${cY}, ${eX} ${eY}`;
-          const sailD = `${curveD} L ${eX} ${oY} Z`;
-          avSailRef.current?.setAttribute('d', sailD);
-          if (avDropRef.current) {
-            avDropRef.current.setAttribute('x1', String(eX));
-            avDropRef.current.setAttribute('y1', String(eY));
-            avDropRef.current.setAttribute('x2', String(eX));
-            avDropRef.current.setAttribute('y2', String(oY));
+        const eX = Number(k.tailX.toFixed(2));
+        const eY = Number(k.tailY.toFixed(2));
+        const curveKey = `${eX}:${eY}`;
+        if (curveKey !== lastCurveKey) {
+          lastCurveKey = curveKey;
+          if (isAviatorSpribe) {
+            const oX = k.originX;
+            const oY = k.originY;
+            const cX = Number((oX + (eX - oX) * 0.56).toFixed(2));
+            const cY = Number((oY - Math.max(0, (oY - eY) * 0.06)).toFixed(2));
+            const curveD = `M ${oX} ${oY} Q ${cX} ${cY}, ${eX} ${eY}`;
+            const sailD = `${curveD} L ${eX} ${oY} Z`;
+            avSailRef.current?.setAttribute('d', sailD);
+            if (avDropRef.current) {
+              avDropRef.current.setAttribute('x1', String(eX));
+              avDropRef.current.setAttribute('y1', String(eY));
+              avDropRef.current.setAttribute('x2', String(eX));
+              avDropRef.current.setAttribute('y2', String(oY));
+            }
+            avGlowRef.current?.setAttribute('d', curveD);
+            avCoreRef.current?.setAttribute('d', curveD);
+          } else if (id !== 'balloon' && id !== 'jetx3') {
+            const cX = Number(((8 + eX) * 0.56).toFixed(2));
+            const curveD = `M 8 86 Q ${cX} 85, ${eX} ${eY}`;
+            othFillRef.current?.setAttribute('d', `${curveD} L ${eX} 86 Z`);
+            othMainRef.current?.setAttribute('d', curveD);
+            othGlowRef.current?.setAttribute('d', curveD);
           }
-          avGlowRef.current?.setAttribute('d', curveD);
-          avCoreRef.current?.setAttribute('d', curveD);
-        } else if (id !== 'balloon' && id !== 'jetx3') {
-          const eX = k.tailX;
-          const eY = k.tailY;
-          const cX = (8 + eX) * 0.56;
-          const curveD = `M 8 86 Q ${cX} 85, ${eX} ${eY}`;
-          othFillRef.current?.setAttribute('d', `${curveD} L ${eX} 86 Z`);
-          othMainRef.current?.setAttribute('d', curveD);
-          othGlowRef.current?.setAttribute('d', curveD);
         }
       }
 
@@ -215,27 +260,17 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
             <img
               src={bgImage}
               alt=""
+              decoding="async"
               referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover opacity-15 animate-cinema-kenburns pointer-events-none"
+              className="absolute inset-0 w-full h-full object-cover opacity-15 pointer-events-none"
             />
           )}
           <div
             aria-hidden="true"
-            className="absolute pointer-events-none"
+            className="absolute inset-0 pointer-events-none opacity-85"
             style={{
-              left: '-65%',
-              bottom: '-65%',
-              width: '230%',
-              height: '230%',
               background:
-                'repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0.048) 0deg 8.5deg, transparent 8.5deg 18deg)',
-              animation:
-                phase === 'flying'
-                  ? 'aviatorSunburstSpin 28s linear infinite'
-                  : 'aviatorSunburstSpin 72s linear infinite',
-              transformOrigin: '50% 50%',
-              willChange: 'transform',
-              transform: 'translateZ(0)',
+                'repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0.042) 0deg 8.5deg, transparent 8.5deg 18deg)',
             }}
           />
           <div
@@ -247,6 +282,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
             }}
           />
           <div
+            ref={aviatorGlowRef}
             aria-hidden="true"
             className="absolute inset-0 pointer-events-none transition-[background] duration-500"
             style={{ background: aviatorCenterGlow }}
@@ -311,14 +347,15 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
           style={{ background: skyGradientByFamily[family] }}
         />
 
-        {/* Living Cinema Video Layer from each game's cover image blended into the real atmosphere */}
+        {/* Ambient backdrop from each game's cover image blended into the real atmosphere */}
         <img
           src={bgImage}
           alt={game.title}
+          decoding="async"
           referrerPolicy="no-referrer"
           className={`absolute inset-0 w-full h-full object-cover pointer-events-none ${
             family === 'avionix-cockpit' || family === 'fighter-jet' ? 'opacity-28' : 'opacity-42'
-          } ${phase === 'flying' ? 'animate-cinema-flight' : 'animate-cinema-kenburns'}`}
+          }`}
         />
 
         <div
@@ -450,8 +487,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
                 className="absolute w-64 h-64 rounded-full"
                 style={{
                   background:
-                    'conic-gradient(from 0deg, rgba(20,184,166,0.42) 0deg 32deg, transparent 32deg 360deg)',
-                  animation: 'aviatorSunburstSpin 4.5s linear infinite',
+                    'conic-gradient(from 0deg, rgba(20,184,166,0.34) 0deg 32deg, transparent 32deg 360deg)',
                 }}
               />
             </div>
@@ -510,12 +546,11 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
           <>
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-8 left-[14%] w-32 h-56 bg-gradient-to-b from-white/25 via-emerald-300/5 to-transparent blur-md animate-floodlight-sweep"
+              className="pointer-events-none absolute -top-8 left-[14%] w-32 h-56 bg-gradient-to-b from-white/20 via-emerald-300/5 to-transparent"
             />
             <div
               aria-hidden="true"
-              style={{ animationDelay: '-3s' }}
-              className="pointer-events-none absolute -top-8 right-[14%] w-32 h-56 bg-gradient-to-b from-amber-100/25 via-emerald-200/5 to-transparent blur-md animate-floodlight-sweep"
+              className="pointer-events-none absolute -top-8 right-[14%] w-32 h-56 bg-gradient-to-b from-amber-100/20 via-emerald-200/5 to-transparent"
             />
             <div
               aria-hidden="true"
@@ -872,6 +907,24 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
       </div>
     </div>
   );
+}, (prev, next) => {
+  if (
+    prev.game.id !== next.game.id ||
+    prev.customImageUrl !== next.customImageUrl ||
+    prev.phase !== next.phase ||
+    prev.animationEnabled !== next.animationEnabled ||
+    prev.onlinePlayerCount !== next.onlinePlayerCount
+  ) {
+    return false;
+  }
+  if (prev.phase === 'crashed') {
+    return prev.multiplier === next.multiplier;
+  }
+  if (prev.phase === 'waiting') {
+    return prev.countdown === next.countdown;
+  }
+  // During active flight, DOM refs + Three.js animate directly at 60fps with zero React re-renders
+  return true;
 });
 
 CrashVisualStage.displayName = 'CrashVisualStage';

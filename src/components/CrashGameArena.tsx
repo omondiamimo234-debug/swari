@@ -93,6 +93,164 @@ function hashGameKey(id: string): number {
   return h;
 }
 
+interface RobotCrashBet {
+  id: string;
+  label: string;
+  avatarIdx: number;
+  stake: number;
+  enterAtWait: number;
+  willCashOut: boolean;
+  targetMult: number;
+  precomputedWinAmount: number;
+}
+
+interface IndexedCrowdRound {
+  onlineBase: number;
+  bets: RobotCrashBet[];
+  waitSorted: RobotCrashBet[];
+  byStakeDesc: RobotCrashBet[];
+  cashoutSorted: RobotCrashBet[];
+  prefixWinKes: number[];
+  cashoutByWinDesc: RobotCrashBet[];
+}
+
+interface CrowdTopWin {
+  id: string;
+  label: string;
+  avatarIdx: number;
+  stake: number;
+  mult: number;
+  winAmount: number;
+}
+
+const CROWD_HANDLE_LETTERS = [
+  'j', 'm', 'k', 'a', 'd', 's', 'b', 'n', 'w', 't', 'c', 'p', 'e', 'g', 'r', 'l', 'v', 'h',
+];
+const CROWD_STAKE_POOL = [50, 100, 150, 200, 250, 300, 500, 750, 1000, 1500, 2000, 3000, 5000];
+
+function createSeededRng(seedStr: string): () => number {
+  let h = 2166136261;
+  for (let i = 0; i < seedStr.length; i += 1) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  let state = h >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function upperBoundTargetMult(arr: RobotCrashBet[], mult: number): number {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (arr[mid].targetMult <= mult) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+function upperBoundEnterWait(arr: RobotCrashBet[], waitProgress: number): number {
+  let lo = 0;
+  let hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (arr[mid].enterAtWait <= waitProgress) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+function buildCrowdRound(roundKey: string): IndexedCrowdRound {
+  const rng = createSeededRng(`crowd:${roundKey}`);
+  const onlineBase = 415 + Math.floor(rng() * 72); // ~415..486 + real connected users
+  const count = 205 + Math.floor(rng() * 75); // ~205..279 active round bettors
+  const bets: RobotCrashBet[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const first = CROWD_HANDLE_LETTERS[Math.floor(rng() * CROWD_HANDLE_LETTERS.length)];
+    const tailDigit = Math.floor(rng() * 10);
+    const label = `${first}***${tailDigit}`;
+    const avatarIdx = Math.floor(rng() * 8);
+    const stake = CROWD_STAKE_POOL[Math.floor(rng() * CROWD_STAKE_POOL.length)];
+    const enterAtWait = rng() * 0.9;
+    const willCashOut = rng() < 0.78;
+    // Weighted multiplier targets so many cash out cleanly between 1.2x - 3.5x and a few chase 6x - 24x
+    const u = rng();
+    const targetMult =
+      u < 0.45
+        ? Number((1.12 + rng() * 0.95).toFixed(2))
+        : u < 0.82
+        ? Number((2.05 + rng() * 2.6).toFixed(2))
+        : Number((4.5 + rng() * 18.0).toFixed(2));
+    bets.push({
+      id: `bot-${roundKey}-${i}`,
+      label,
+      avatarIdx,
+      stake,
+      enterAtWait,
+      willCashOut,
+      targetMult,
+      precomputedWinAmount: willCashOut ? Math.round(stake * targetMult) : 0,
+    });
+  }
+
+  const waitSorted = [...bets].sort((a, b) => a.enterAtWait - b.enterAtWait);
+  const byStakeDesc = [...bets].sort((a, b) => b.stake - a.stake);
+  const cashoutSorted = bets
+    .filter((b) => b.willCashOut)
+    .sort((a, b) => a.targetMult - b.targetMult);
+  const prefixWinKes: number[] = new Array(cashoutSorted.length);
+  let accWin = 0;
+  for (let i = 0; i < cashoutSorted.length; i += 1) {
+    accWin += cashoutSorted[i].precomputedWinAmount;
+    prefixWinKes[i] = accWin;
+  }
+  const cashoutByWinDesc = [...cashoutSorted].sort(
+    (a, b) => b.precomputedWinAmount - a.precomputedWinAmount || b.stake - a.stake
+  );
+
+  return {
+    onlineBase,
+    bets,
+    waitSorted,
+    byStakeDesc,
+    cashoutSorted,
+    prefixWinKes,
+    cashoutByWinDesc,
+  };
+}
+
+function buildCrowdTopWins(gameId: string, roundIndex: number): CrowdTopWin[] {
+  const bucket = Math.floor(Math.max(0, roundIndex) / 4);
+  const rng = createSeededRng(`topwins:${gameId}:${bucket}`);
+  const items: CrowdTopWin[] = [];
+  for (let i = 0; i < 18; i += 1) {
+    const first = CROWD_HANDLE_LETTERS[Math.floor(rng() * CROWD_HANDLE_LETTERS.length)];
+    const tailDigit = Math.floor(rng() * 10);
+    const stake = CROWD_STAKE_POOL[4 + Math.floor(rng() * (CROWD_STAKE_POOL.length - 4))];
+    const mult = Number((12 + rng() * 115).toFixed(2));
+    items.push({
+      id: `top-bot-${bucket}-${i}`,
+      label: `${first}***${tailDigit}`,
+      avatarIdx: Math.floor(rng() * 8),
+      stake,
+      mult,
+      winAmount: Math.round(stake * mult),
+    });
+  }
+  return items.sort((a, b) => b.winAmount - a.winAmount);
+}
+
 const PlayerAvatar: React.FC<{
   imgUrl?: string;
   alt?: string;
@@ -101,20 +259,21 @@ const PlayerAvatar: React.FC<{
   shirt?: string;
   bg?: string;
   accessory?: 'none' | 'glasses' | 'headset' | 'cap';
-}> = ({ imgUrl, alt = '', sizeClass = 'w-7 h-7', bg = '#1E293B' }) => (
+}> = React.memo(({ imgUrl, alt = '', sizeClass = 'w-7 h-7', bg = '#1E293B' }) => (
   <img
     src={imgUrl || AVATAR_PALETTES[0].imgUrl}
     alt={alt}
     width={28}
     height={28}
     loading="lazy"
+    decoding="async"
     style={{ backgroundColor: bg }}
     className={`${sizeClass} rounded-full object-cover shrink-0 border border-white/15`}
     aria-hidden={alt === '' ? true : undefined}
   />
-);
+));
 
-export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
+export const CrashGameArena: React.FC<CrashGameArenaProps> = React.memo(({
   game,
   customImageUrl,
   balance,
@@ -190,6 +349,8 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
   const [activeMenuModal, setActiveMenuModal] = useState<CrashMenuModalType>(null);
   const [copiedShare, setCopiedShare] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const cashOutPayoutRef1 = useRef<HTMLSpanElement | null>(null);
+  const cashOutPayoutRef2 = useRef<HTMLSpanElement | null>(null);
   const [panelTab, setPanelTab] = useState<{ 1: 'bet' | 'auto'; 2: 'bet' | 'auto' }>({
     1: 'bet',
     2: 'bet',
@@ -435,11 +596,9 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     };
   }, [game.id, musicOn, muted]);
 
-  // Global deterministic timeline loop: audio & auto-settlement run at full frame cadence while heavy React list/panel re-renders stay throttled (60fps visual stage updates directly via refs & WebGL)
+  // Lean 85ms engine loop matching SSE cadence: updates audio, auto-settlement & Cash Out payout refs directly,
+  // while React state (live bets tally & list) updates calmly (~380ms during flight) so PC & phone UI stays 60fps.
   useEffect(() => {
-    let rafId = 0;
-
-    // Reset phase tracker cleanly when switching games so we don't fire stale transition SFX
     const initial = getCrashRoundSnapshot(game.id);
     setSnap(initial);
     prevRoundPhaseRef.current = {
@@ -454,7 +613,6 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
 
     const tick = () => {
       if (typeof document !== 'undefined' && document.hidden) {
-        rafId = window.requestAnimationFrame(tick);
         return;
       }
       const current = getCrashRoundSnapshot(game.id);
@@ -465,7 +623,37 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
         prevRoundPhaseRef.current.phase !== current.phase;
       const countdownChanged =
         current.phase === 'waiting' && Number(lastSnapKey.split(':')[3]) !== current.countdown;
-      const minIntervalMs = current.phase === 'flying' ? 120 : 220;
+
+      // Update active Cash Out button payouts at 85ms directly in the DOM without full React tree renders
+      if (current.phase === 'flying' && crashBets) {
+        const pairNow = crashBets.panelsByGame[game.id];
+        if (pairNow) {
+          if (
+            cashOutPayoutRef1.current &&
+            pairNow.panel1.placedRoundKey === current.roundKey &&
+            pairNow.panel1.cashedOutAt === null
+          ) {
+            const pVal1 = Math.round(pairNow.panel1.stake * current.multiplier);
+            cashOutPayoutRef1.current.textContent =
+              game.id === 'aviator'
+                ? `${pVal1.toLocaleString()}.00`
+                : pVal1.toLocaleString();
+          }
+          if (
+            cashOutPayoutRef2.current &&
+            pairNow.panel2.placedRoundKey === current.roundKey &&
+            pairNow.panel2.cashedOutAt === null
+          ) {
+            const pVal2 = Math.round(pairNow.panel2.stake * current.multiplier);
+            cashOutPayoutRef2.current.textContent =
+              game.id === 'aviator'
+                ? `${pVal2.toLocaleString()}.00`
+                : pVal2.toLocaleString();
+          }
+        }
+      }
+
+      const minIntervalMs = current.phase === 'flying' ? 380 : 240;
       if (
         phaseChanged ||
         countdownChanged ||
@@ -484,9 +672,8 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
           playCrashBoom(game.id);
         }
       }
-      // Smooth continuous in-flight SFX throttled cleanly (~15Hz audio param updates)
       if (!muted && current.phase === 'flying') {
-        if (nowMs - lastAudioMs >= 65) {
+        if (nowMs - lastAudioMs >= 80) {
           lastAudioMs = nowMs;
           updateCrashFlightLoop(game.id, current.multiplier, true);
         }
@@ -515,13 +702,11 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
         );
         if (msg) setStatusMessage(msg);
       }
-
-      rafId = window.requestAnimationFrame(tick);
     };
 
-    rafId = window.requestAnimationFrame(tick);
+    const intervalId = window.setInterval(tick, 85);
     return () => {
-      window.cancelAnimationFrame(rafId);
+      window.clearInterval(intervalId);
       stopCrashFlightLoop();
     };
   }, [game.id, game.title, crashBets, onWalletDelta, handleDemoWalletDelta, muted, effectiveMinStake]);
@@ -549,7 +734,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
   const panel1 = pair?.panel1 || fallbackPanel;
   const panel2 = pair?.panel2 || { ...fallbackPanel, stake: Math.max(game.minBet, 200) };
 
-  // 100% Real multi-user room metrics (0/0 Bets when empty, scaling directly to 1,000 - 50,000+ real live players)
+  // Real multi-user room metrics merged seamlessly with lively round crowd/robots
   const serverBets = liveRoom?.bets || [];
   const serverMineBets = useMemo(() => serverBets.filter((b) => b.isYou), [serverBets]);
   const serverOtherBets = useMemo(() => serverBets.filter((b) => !b.isYou), [serverBets]);
@@ -572,20 +757,141 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     0
   );
 
-  const displayTotalBets =
+  const realTotalBets =
     Math.max(0, (liveRoom?.totalBets ?? 0) - serverMineBets.length) + localMineCount;
-  const displayCashedOutCount =
+  const realCashedOutCount =
     Math.max(0, (liveRoom?.cashedOutCount ?? 0) - serverMineCashedCount) + localMineCashedCount;
-  const displayTotalWinKes =
+  const realTotalWinKes =
     Math.max(0, (liveRoom?.totalWinKes ?? 0) - serverMineWinKes) + localMineWinKes;
-  const displayOnlineCount = Math.max(liveRoom?.onlineCount ?? 0, 1);
+
+  const crowdRound = useMemo(() => buildCrowdRound(snap.roundKey), [snap.roundKey]);
+  const robotCrowdView = useMemo(() => {
+    const MAX_DISPLAY_ROWS = 45;
+    if (snap.phase === 'waiting') {
+      const waitGate = Math.max(0.18, snap.waitProgress);
+      const total = upperBoundEnterWait(crowdRound.waitSorted, waitGate);
+      const rows: Array<{
+        id: string;
+        label: string;
+        avatarIdx: number;
+        stake: number;
+        cashedOutAt: number | null;
+        winAmount: number;
+      }> = [];
+      for (let i = 0; i < crowdRound.byStakeDesc.length && rows.length < MAX_DISPLAY_ROWS; i += 1) {
+        const b = crowdRound.byStakeDesc[i];
+        if (b.enterAtWait <= waitGate) {
+          rows.push({
+            id: b.id,
+            label: b.label,
+            avatarIdx: b.avatarIdx,
+            stake: b.stake,
+            cashedOutAt: null,
+            winAmount: 0,
+          });
+        }
+      }
+      return { total, cashedCount: 0, totalWinKes: 0, rows };
+    }
+
+    const effectiveMult =
+      snap.phase === 'crashed' ? snap.crashPoint ?? snap.multiplier : snap.multiplier;
+    const hitCount = upperBoundTargetMult(crowdRound.cashoutSorted, effectiveMult);
+    const totalWinKes = hitCount > 0 ? crowdRound.prefixWinKes[hitCount - 1] : 0;
+
+    const rows: Array<{
+      id: string;
+      label: string;
+      avatarIdx: number;
+      stake: number;
+      cashedOutAt: number | null;
+      winAmount: number;
+    }> = [];
+    for (let i = 0; i < crowdRound.cashoutByWinDesc.length && rows.length < MAX_DISPLAY_ROWS; i += 1) {
+      const b = crowdRound.cashoutByWinDesc[i];
+      if (effectiveMult >= b.targetMult) {
+        rows.push({
+          id: b.id,
+          label: b.label,
+          avatarIdx: b.avatarIdx,
+          stake: b.stake,
+          cashedOutAt: b.targetMult,
+          winAmount: b.precomputedWinAmount,
+        });
+      }
+    }
+    if (rows.length < MAX_DISPLAY_ROWS) {
+      for (let i = 0; i < crowdRound.byStakeDesc.length && rows.length < MAX_DISPLAY_ROWS; i += 1) {
+        const b = crowdRound.byStakeDesc[i];
+        if (!(b.willCashOut && effectiveMult >= b.targetMult)) {
+          rows.push({
+            id: b.id,
+            label: b.label,
+            avatarIdx: b.avatarIdx,
+            stake: b.stake,
+            cashedOutAt: null,
+            winAmount: 0,
+          });
+        }
+      }
+    }
+    return {
+      total: crowdRound.bets.length,
+      cashedCount: hitCount,
+      totalWinKes,
+      rows,
+    };
+  }, [crowdRound, snap.phase, snap.waitProgress, snap.multiplier, snap.crashPoint]);
+
+  const displayTotalBets = robotCrowdView.total + realTotalBets;
+  const displayCashedOutCount = robotCrowdView.cashedCount + realCashedOutCount;
+  const displayTotalWinKes = robotCrowdView.totalWinKes + realTotalWinKes;
+  const displayOnlineCount = crowdRound.onlineBase + Math.max(liveRoom?.onlineCount ?? 0, 1);
 
   const prevRoundSummary = liveRoom?.previousRound ?? null;
-  const prevRoundTotalBets = prevRoundSummary?.totalBets ?? 0;
-  const prevRoundCashedCount = prevRoundSummary?.cashedOutCount ?? 0;
-  const prevRoundTotalWinKes = prevRoundSummary?.totalWinKes ?? 0;
-  const prevRoundRealBets = prevRoundSummary?.bets ?? [];
-  const realTopWins = useMemo(() => (liveRoom?.topWins ?? []).slice(0, 30), [liveRoom?.topWins]);
+  const prevRobotRound = useMemo(() => {
+    const prevIdx = Math.max(0, snap.roundIndex - 1);
+    const parts = snap.roundKey.split(':');
+    const prevKey =
+      parts.length === 3 ? `${parts[0]}:${parts[1]}:${prevIdx}` : `${game.id}:prev:${prevIdx}`;
+    const generated = buildCrowdRound(prevKey);
+    const prevCrash = Math.max(1.0, snap.history[0] ?? 1.85);
+    let cashedCount = 0;
+    let totalWinKes = 0;
+    const rows = generated.bets.map((b) => {
+      const hit = b.willCashOut && prevCrash >= b.targetMult;
+      const winAmt = hit ? Math.round(b.stake * b.targetMult) : 0;
+      if (hit) {
+        cashedCount += 1;
+        totalWinKes += winAmt;
+      }
+      return {
+        id: b.id,
+        label: b.label,
+        avatarIdx: b.avatarIdx,
+        stake: b.stake,
+        cashedOutAt: hit ? b.targetMult : null,
+        winAmount: winAmt,
+      };
+    });
+    rows.sort((a, b) => (b.winAmount || 0) - (a.winAmount || 0) || b.stake - a.stake);
+    return { total: rows.length, cashedCount, totalWinKes, rows };
+  }, [game.id, snap.roundKey, snap.roundIndex, snap.history]);
+
+  const prevRoundTotalBets = prevRobotRound.total + (prevRoundSummary?.totalBets ?? 0);
+  const prevRoundCashedCount = prevRobotRound.cashedCount + (prevRoundSummary?.cashedOutCount ?? 0);
+  const prevRoundTotalWinKes = prevRobotRound.totalWinKes + (prevRoundSummary?.totalWinKes ?? 0);
+  const prevRoundCombinedBets = useMemo(
+    () => [...(prevRoundSummary?.bets ?? []), ...prevRobotRound.rows.slice(0, 45)],
+    [prevRoundSummary?.bets, prevRobotRound.rows]
+  );
+
+  const mergedTopWins = useMemo(() => {
+    const botTops = buildCrowdTopWins(game.id, snap.roundIndex);
+    const combined = [...(liveRoom?.topWins ?? []), ...botTops];
+    combined.sort((a, b) => b.winAmount - a.winAmount);
+    return combined.slice(0, 30);
+  }, [game.id, snap.roundIndex, liveRoom?.topWins]);
 
   const stagePlayerCount = displayOnlineCount;
 
@@ -1131,7 +1437,10 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                     Cash Out
                   </span>
                   <span className="text-lg sm:text-xl font-black tabular-nums leading-tight mt-0.5">
-                    {potentialPayout.toLocaleString()}.00 <span className="text-xs font-bold">{panelCurrency}</span>
+                    <span ref={which === 1 ? cashOutPayoutRef1 : cashOutPayoutRef2}>
+                      {potentialPayout.toLocaleString()}.00
+                    </span>{' '}
+                    <span className="text-xs font-bold">{panelCurrency}</span>
                   </span>
                 </>
               ) : panel.queuedForNextRound ? (
@@ -1327,7 +1636,11 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
               <>
                 <span className="text-xs font-bold uppercase tracking-wider">Cash Out</span>
                 <span className="font-mono text-lg font-black tabular-nums mt-0.5">
-                  {panelPrefix}{potentialPayout.toLocaleString()}{panelSuffix}
+                  {panelPrefix}
+                  <span ref={which === 1 ? cashOutPayoutRef1 : cashOutPayoutRef2}>
+                    {potentialPayout.toLocaleString()}
+                  </span>
+                  {panelSuffix}
                 </span>
               </>
             ) : panel.queuedForNextRound ? (
@@ -1979,7 +2292,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                       {liveBetsTab === 'previous'
                         ? `${prevRoundCashedCount.toLocaleString('en-US')}/${prevRoundTotalBets.toLocaleString('en-US')}`
                         : liveBetsTab === 'top'
-                        ? `${realTopWins.length.toLocaleString('en-US')}`
+                        ? `${mergedTopWins.length.toLocaleString('en-US')}`
                         : `${displayCashedOutCount.toLocaleString('en-US')}/${displayTotalBets.toLocaleString('en-US')}`}
                     </span>{' '}
                     <span className="text-[#8C9099]">
@@ -2000,7 +2313,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                         maximumFractionDigits: 2,
                       })
                     : liveBetsTab === 'top'
-                    ? (realTopWins[0]?.winAmount ?? 0).toLocaleString('en-US', {
+                    ? (mergedTopWins[0]?.winAmount ?? 0).toLocaleString('en-US', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })
@@ -2027,7 +2340,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                         ? Math.min(100, Math.round((prevRoundCashedCount / prevRoundTotalBets) * 100))
                         : 0
                       : liveBetsTab === 'top'
-                      ? realTopWins.length > 0
+                      ? mergedTopWins.length > 0
                         ? 100
                         : 0
                       : displayTotalBets > 0
@@ -2142,15 +2455,44 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                     </div>
                   );
                 })}
-                {!hasLocalP1 && !panel1.queuedForNextRound && !hasLocalP2 && !panel2.queuedForNextRound && serverOtherBets.length === 0 && (
-                  <div className="px-3 py-8 text-center text-xs text-slate-400">
-                    No live bets placed in this round yet.
-                  </div>
-                )}
+                {robotCrowdView.rows.map((row) => {
+                  const pal = AVATAR_PALETTES[row.avatarIdx % AVATAR_PALETTES.length];
+                  const hit = row.cashedOutAt !== null;
+                  return (
+                    <div
+                      key={row.id}
+                      className={`grid grid-cols-12 items-center px-2 py-1.5 rounded-md ${
+                        hit ? 'bg-[#132613] text-white' : 'text-slate-300'
+                      }`}
+                    >
+                      <div className="col-span-5 flex items-center gap-2 min-w-0">
+                        <PlayerAvatar imgUrl={pal.imgUrl} sizeClass="w-7 h-7" bg={pal.bg} />
+                        <span className="font-mono text-[11px] truncate text-slate-200">
+                          {row.label}
+                        </span>
+                      </div>
+                      <span className="col-span-3 text-right font-mono tabular-nums text-[11px]">
+                        {row.stake.toFixed(2)}
+                      </span>
+                      <span className="col-span-2 text-center font-mono tabular-nums text-[10px]">
+                        {hit && row.cashedOutAt !== null ? (
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#28A909]/25 text-[#4ADE80] font-bold">
+                            {row.cashedOutAt.toFixed(2)}x
+                          </span>
+                        ) : (
+                          ''
+                        )}
+                      </span>
+                      <span className="col-span-2 text-right font-mono tabular-nums text-[11px] font-bold text-[#4ADE80]">
+                        {hit ? row.winAmount.toLocaleString() : ''}
+                      </span>
+                    </div>
+                  );
+                })}
               </>
             ) : liveBetsTab === 'previous' ? (
               <>
-                {prevRoundRealBets.map((row) => {
+                {prevRoundCombinedBets.map((row) => {
                   const pal = AVATAR_PALETTES[row.avatarIdx % AVATAR_PALETTES.length];
                   const wonPrev = row.cashedOutAt !== null;
                   const winAmt = Math.round(
@@ -2185,18 +2527,9 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                     </div>
                   );
                 })}
-                {prevRoundRealBets.length === 0 && (
-                  <div className="px-3 py-8 text-center text-xs text-slate-400">
-                    No bets recorded in the previous round.
-                  </div>
-                )}
               </>
-            ) : realTopWins.length === 0 ? (
-              <div className="px-3 py-8 text-center text-xs text-slate-400">
-                No cashout wins recorded yet.
-              </div>
             ) : (
-              realTopWins.map((row) => {
+              mergedTopWins.map((row) => {
                 const pal = AVATAR_PALETTES[row.avatarIdx % AVATAR_PALETTES.length];
                 const winAmt = Math.round(row.winAmount);
                 return (
@@ -2281,4 +2614,13 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
       )}
     </div>
   );
-};
+}, (prev, next) =>
+  prev.game.id === next.game.id &&
+  prev.customImageUrl === next.customImageUrl &&
+  prev.balance === next.balance &&
+  prev.isLoggedIn === next.isLoggedIn &&
+  prev.walletLedger === next.walletLedger &&
+  prev.onWalletDelta === next.onWalletDelta
+);
+
+CrashGameArena.displayName = 'CrashGameArena';

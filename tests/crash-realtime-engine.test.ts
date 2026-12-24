@@ -304,13 +304,13 @@ async function testClientMonotonicInterpolationAndDefaults() {
   assert.ok(ctxSource.includes("swaribet_crash_panels_v2_"), 'Storage key bumped to reset legacy latched panel2 cache');
   assert.ok(ctxSource.includes('autoPlay: false'), 'Auto Play defaults off');
 
-  // Zero simulated bots / crowd generators in CrashGameArena
-  assert.ok(!arenaSource.includes('buildSimulatedRoundCrowd'), 'Removed simulated crowd builder');
-  assert.ok(!arenaSource.includes('buildSimulatedTopWins'), 'Removed simulated top wins builder');
-  assert.ok(!arenaSource.includes('activeSimBets'), 'Removed fake activeSimBets');
+  // Robot crowd generators merged cleanly with real server liveRoom & online count
+  assert.ok(arenaSource.includes('buildCrowdRound'), 'Robot crowd builder present in CrashGameArena');
+  assert.ok(arenaSource.includes('buildCrowdTopWins'), 'Robot top wins builder present in CrashGameArena');
+  assert.ok(arenaSource.includes('crowdRound.onlineBase + Math.max(liveRoom?.onlineCount ?? 0, 1)'), 'Online count merges crowd + real live users');
   assert.ok(arenaSource.includes('Start Auto Play'), 'Auto Play start control present in CrashGameArena');
   assert.ok(arenaSource.includes('Stop Auto'), 'Auto Play stop control present in CrashGameArena');
-  console.log('✓ Verified unlatched Auto Cash Out defaults, Auto Play controls, and zero simulated crowd code');
+  console.log('✓ Verified unlatched Auto Cash Out defaults, Auto Play controls, and merged robot crowd + real users');
 }
 
 async function run() {

@@ -47,7 +47,7 @@ function formatMsgTime(ms: number): string {
   }
 }
 
-export const CrashChatPanel: React.FC<CrashChatPanelProps> = ({
+export const CrashChatPanel: React.FC<CrashChatPanelProps> = React.memo(({
   isLoggedIn,
   avatarIdx,
   avatarUrls,
@@ -424,4 +424,6 @@ export const CrashChatPanel: React.FC<CrashChatPanelProps> = ({
       </form>
     </div>
   );
-};
+});
+
+CrashChatPanel.displayName = 'CrashChatPanel';

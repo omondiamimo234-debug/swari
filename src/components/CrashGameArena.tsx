@@ -304,22 +304,30 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
   }, [menuOpen]);
 
   const toggleSound = () => {
-    unlockCrashAudio();
     const next = !muted;
     setCasinoMuted(next);
     setMuted(next);
     if (next) {
       stopCrashMusic();
-    } else if (musicOn) {
-      startCrashMusic(game.id);
+    } else {
+      unlockCrashAudio();
+      if (musicOn) {
+        startCrashMusic(game.id);
+      }
     }
   };
 
   const toggleMusic = () => {
-    unlockCrashAudio();
     const next = !musicOn;
+    if (next && muted) {
+      setCasinoMuted(false);
+      setMuted(false);
+    }
     setCrashMusicEnabled(next, game.id);
     setMusicOn(next);
+    if (next) {
+      unlockCrashAudio();
+    }
   };
 
   const toggleAnimation = () => {
@@ -1514,6 +1522,34 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
               <span className="ml-1 text-[11px] font-semibold text-[#AAB6C8]">
                 {walletMode === 'demo' ? 'DEMO' : 'KES'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleSound}
+              aria-label={muted ? 'Unmute game sound effects' : 'Mute game sound effects'}
+              title={muted ? 'Sound Off — tap to enable' : 'Sound On'}
+              className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                muted
+                  ? 'border-[#30445F] bg-[#071426] text-slate-400 hover:text-white'
+                  : 'border-[#28A909]/45 bg-[#28A909]/15 text-[#4ADE80] hover:bg-[#28A909]/25'
+              }`}
+            >
+              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleMusic}
+              aria-label={musicOn && !muted ? 'Turn off music' : 'Turn on music'}
+              title={musicOn && !muted ? 'Music On' : 'Music Off — tap to enable'}
+              className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                musicOn && !muted
+                  ? 'border-[#28A909]/45 bg-[#28A909]/15 text-[#4ADE80] hover:bg-[#28A909]/25'
+                  : 'border-[#30445F] bg-[#071426] text-slate-400 hover:text-white'
+              }`}
+            >
+              <Music className="w-4 h-4" />
             </button>
 
             <button

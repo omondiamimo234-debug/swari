@@ -70,6 +70,7 @@ import {
   subscribeForegroundMessages,
 } from './utils/fcmPush';
 import { buildApiUrl } from './utils/apiConfig';
+import { unlockCrashAudio } from './utils/crashAudio';
 import { AuthView } from './components/AuthView';
 import { BetSlipPanel } from './components/BetSlipPanel';
 import { FlashAdvertOverlay } from './components/FlashAdvertOverlay';
@@ -1234,6 +1235,9 @@ export default function App() {
       sportOverride?: SportId,
       matchIdOverride: string | null = null
     ) => {
+      if (game?.engine === 'crash') {
+        unlockCrashAudio();
+      }
       setActiveSection(section);
       setActiveCasinoGame(game);
       setActiveMatchId(section === 'match' ? matchIdOverride : null);

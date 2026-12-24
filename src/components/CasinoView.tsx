@@ -29,6 +29,7 @@ import {
 import { CasinoGamePlayView } from './CasinoGamePlayView';
 import { CrashGameArena } from './CrashGameArena';
 import { CasinoGameArtwork } from './games/CasinoGameArtwork';
+import { unlockCrashAudio } from '../utils/crashAudio';
 import type { SupportTopic } from './SupportModal';
 
 const CATEGORIES: { id: 'all' | CasinoCategory; label: string }[] = [
@@ -211,6 +212,9 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
   const launchGame = (game: CasinoGame) => {
     if (isGamePausedInConfig(casinoConfig, game.id)) {
       return;
+    }
+    if (game.engine === 'crash') {
+      unlockCrashAudio();
     }
     if (onSelectGame) {
       onSelectGame(game);

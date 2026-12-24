@@ -1,10 +1,10 @@
 // server.ts
 import "dotenv/config";
-import crypto8 from "crypto";
+import crypto9 from "crypto";
 import express from "express";
-import fs9 from "fs";
+import fs10 from "fs";
 import http from "http";
-import path9 from "path";
+import path10 from "path";
 import sharp from "sharp";
 import { fileURLToPath as fileURLToPath3 } from "url";
 
@@ -277,6 +277,7 @@ function resolveAiImage(pathOrFilename) {
   const entry = CDN_MAP[filename];
   if (entry?.url) return entry.url;
   if (entry?.localUrl) return entry.localUrl;
+  if (raw.startsWith("/src/assets/") || raw.startsWith("/images/")) return raw;
   return filename ? `/images/ai/${filename}` : raw;
 }
 
@@ -319,7 +320,13 @@ var ASSETS = {
   coverVirtualLeague: resolveAiImage("casino_virtual_league_1797534848166.jpg"),
   coverVirtualWorldCup: resolveAiImage("casino_virtual_worldcup_1797534848771.jpg"),
   coverTurboLeague: resolveAiImage("casino_turbo_league_1797534850523.jpg"),
-  coverPickABox: resolveAiImage("casino_pick_a_box_1797534849252.jpg")
+  coverPickABox: resolveAiImage("casino_pick_a_box_1797534849252.jpg"),
+  coverCherry777: resolveAiImage("/src/assets/images/cherry_777_slot_1798107276987.jpg"),
+  coverVideoPoker: resolveAiImage("/src/assets/images/video_poker_cabinet_1798107274763.jpg"),
+  coverRoyalScratch: resolveAiImage("/src/assets/images/royal_scratch_card_1798107276984.jpg"),
+  coverFrenchRoulette: resolveAiImage("/src/assets/images/french_emerald_roulette_1798107277887.jpg"),
+  coverSingleDeckBj: resolveAiImage("/src/assets/images/single_deck_blackjack_table_1798107278135.jpg"),
+  coverKenoBalls: resolveAiImage("/src/assets/images/keno_lottery_balls_1798107277869.jpg")
 };
 var SPORTS_CATEGORIES = [
   { id: "all", label: "All Sports", count: 0 },
@@ -723,6 +730,58 @@ var CASINO_GAMES = [
     imageUrl: ASSETS.coverAero,
     themeKey: "plane"
   },
+  {
+    id: "crash-rocket-x",
+    slug: "rocket-x",
+    title: "Rocket X",
+    provider: "Turbo Games",
+    providerSlug: "turbo",
+    playPath: "/casino/play/turbo/rocket-x",
+    category: "crash",
+    engine: "crash",
+    rtp: "97.0%",
+    minBet: 10,
+    maxMultiplier: "10,000x",
+    accentColor: "#FB923C",
+    tagline: "Orbital thruster launch with dual bet decks & auto cashout",
+    imageUrl: ASSETS.coverPepeta,
+    featured: true,
+    themeKey: "rocket"
+  },
+  {
+    id: "sky-king-aviator",
+    slug: "sky-king-crash",
+    title: "Sky King Crash",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/sky-king-crash",
+    category: "crash",
+    engine: "crash",
+    rtp: "97.2%",
+    minBet: 10,
+    maxMultiplier: "10,000x",
+    accentColor: "#38BDF8",
+    tagline: "High-altitude prop plane ascent with live player room & Demo/Real switching",
+    imageUrl: ASSETS.coverAviatrix,
+    themeKey: "plane"
+  },
+  {
+    id: "space-xyz",
+    slug: "orbit-crash-xyz",
+    title: "Orbit Crash XYZ",
+    provider: "SmartSoft",
+    providerSlug: "smartsoft",
+    playPath: "/casino/play/smartsoft/orbit-crash-xyz",
+    category: "crash",
+    engine: "crash",
+    rtp: "96.8%",
+    minBet: 10,
+    maxMultiplier: "25,000x",
+    accentColor: "#A855F7",
+    tagline: "Deep-space starship multiplier climb with provably fair seeds",
+    imageUrl: ASSETS.coverJetxSpace,
+    themeKey: "space"
+  },
   // ========================
   // INSTANT ARCADE GAMES
   // ========================
@@ -805,12 +864,190 @@ var CASINO_GAMES = [
     providerSlug: "turbo",
     playPath: "/casino/play/turbo/limbo",
     category: "instant",
-    engine: "dice",
+    engine: "limbo",
     rtp: "96.8%",
     minBet: 10,
     maxMultiplier: "1,000x",
     accentColor: "#A855F7",
     tagline: "Choose a target multiplier and strike instant wins in one tap",
+    imageUrl: ASSETS.coverLimbo,
+    themeKey: "limbo",
+    openSourceRepo: "gamblingbitcoin/provably-fair-verifier + Casifox/neon-jackpot",
+    openSourceLicense: "MIT"
+  },
+  {
+    id: "keno-80",
+    slug: "neon-keno-80",
+    title: "Neon Keno 80",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/neon-keno-80",
+    category: "instant",
+    engine: "keno",
+    rtp: "96.5%",
+    minBet: 10,
+    maxMultiplier: "1,000x",
+    accentColor: "#00B8FF",
+    tagline: "Pick up to 10 lucky numbers from 1-80 as 20 CSPRNG balls drop live",
+    imageUrl: ASSETS.coverKenoBalls,
+    featured: true,
+    themeKey: "keno-neon"
+  },
+  {
+    id: "golden-coin-flip",
+    slug: "golden-coin-flip",
+    title: "Golden Coin Flip",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/golden-coin-flip",
+    category: "instant",
+    engine: "coinflip",
+    rtp: "97.0%",
+    minBet: 10,
+    maxMultiplier: "1.94x",
+    accentColor: "#FFB020",
+    tagline: "Fast 50/50 Heads or Tails spin with 3D metallic coin flip physics",
+    imageUrl: ASSETS.coverMegaWheel,
+    featured: true,
+    themeKey: "coinflip-gold"
+  },
+  {
+    id: "safari-scratch",
+    slug: "safari-gold-scratch",
+    title: "Safari Gold Scratch",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/safari-gold-scratch",
+    category: "instant",
+    engine: "scratch",
+    rtp: "96.2%",
+    minBet: 20,
+    maxMultiplier: "100x",
+    accentColor: "#A3F500",
+    tagline: "Interactive touch & mouse HTML5 foil scratch card \u2014 match 3 symbols",
+    imageUrl: ASSETS.coverPickABox,
+    featured: true,
+    themeKey: "scratch-safari"
+  },
+  {
+    id: "royal-crown-scratch",
+    slug: "royal-crown-scratch",
+    title: "Royal Crown Scratch",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/royal-crown-scratch",
+    category: "instant",
+    engine: "scratch",
+    rtp: "96.4%",
+    minBet: 10,
+    maxMultiplier: "100x",
+    accentColor: "#FACC15",
+    tagline: "Golden foil instant-reveal scratch card with 3-match multipliers",
+    imageUrl: ASSETS.coverRoyalScratch,
+    featured: true,
+    themeKey: "scratch-gold"
+  },
+  {
+    id: "club-keno-vip",
+    slug: "club-keno-vip",
+    title: "Club Keno VIP",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/club-keno-vip",
+    category: "instant",
+    engine: "keno",
+    rtp: "96.8%",
+    minBet: 10,
+    maxMultiplier: "1,000x",
+    accentColor: "#22C55E",
+    tagline: "Classic 80-number draw board with quick-pick & instant multi-spot hits",
+    imageUrl: ASSETS.coverKenoBalls,
+    featured: true,
+    themeKey: "keno-vip"
+  },
+  {
+    id: "double-crown-flip",
+    slug: "double-crown-flip",
+    title: "Double Crown Flip",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/double-crown-flip",
+    category: "instant",
+    engine: "coinflip",
+    rtp: "97.0%",
+    minBet: 10,
+    maxMultiplier: "1.94x",
+    accentColor: "#F59E0B",
+    tagline: "Instant Heads or Tails 3D gold coin duel with streak counter",
+    imageUrl: ASSETS.coverPickABox,
+    themeKey: "coinflip-platinum"
+  },
+  {
+    id: "golden-plinko-turbo",
+    slug: "golden-plinko-turbo",
+    title: "Golden Plinko Turbo",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/golden-plinko-turbo",
+    category: "instant",
+    engine: "plinko",
+    rtp: "97.2%",
+    minBet: 10,
+    maxMultiplier: "555x",
+    accentColor: "#F472B6",
+    tagline: "Adjustable Low/Med/High risk peg pyramid with animated multi-ball drops",
+    imageUrl: ASSETS.coverPlinko,
+    featured: true,
+    themeKey: "plinko"
+  },
+  {
+    id: "turbo-mines-25",
+    slug: "turbo-mines-25",
+    title: "Turbo Mines 25",
+    provider: "Turbo Games",
+    providerSlug: "turbo",
+    playPath: "/casino/play/turbo/turbo-mines-25",
+    category: "instant",
+    engine: "mines",
+    rtp: "97.0%",
+    minBet: 10,
+    maxMultiplier: "5,000x",
+    accentColor: "#10B981",
+    tagline: "Choose 1 to 20 mines across 25 tiles and cash out after any diamond",
+    imageUrl: ASSETS.realisticMinesPlinko,
+    themeKey: "mines"
+  },
+  {
+    id: "wheel-of-wealth",
+    slug: "wheel-of-wealth",
+    title: "Wheel of Wealth",
+    provider: "Pragmatic Play",
+    providerSlug: "pragmatic",
+    playPath: "/casino/play/pragmatic/wheel-of-wealth",
+    category: "instant",
+    engine: "wheel",
+    rtp: "96.6%",
+    minBet: 10,
+    maxMultiplier: "40x",
+    accentColor: "#EAB308",
+    tagline: "Canvas prize wheel with smooth physics spin & high-value fortune wedges",
+    imageUrl: ASSETS.coverMegaWheel,
+    themeKey: "wheel"
+  },
+  {
+    id: "high-roller-limbo",
+    slug: "high-roller-limbo",
+    title: "High Roller Limbo",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/high-roller-limbo",
+    category: "instant",
+    engine: "limbo",
+    rtp: "97.0%",
+    minBet: 10,
+    maxMultiplier: "1,000x",
+    accentColor: "#8B5CF6",
+    tagline: "Pick any target multiplier from 1.05x to 1,000x with instant strike rolls",
     imageUrl: ASSETS.coverLimbo,
     themeKey: "limbo"
   },
@@ -923,6 +1160,26 @@ var CASINO_GAMES = [
     themeKey: "fire"
   },
   {
+    id: "lucky-777-fruit",
+    slug: "lucky-777-fruit",
+    title: "Lucky 777 Classic Fruit",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/lucky-777-fruit",
+    category: "slots",
+    engine: "slot",
+    rtp: "96.9%",
+    minBet: 10,
+    maxMultiplier: "1,000x",
+    accentColor: "#A3F500",
+    tagline: "Classic staggered-reel arcade fruit & blazing 777 HTML5 slot machine",
+    imageUrl: ASSETS.realisticFruits,
+    featured: true,
+    themeKey: "fruit",
+    openSourceRepo: "johakr/html5-slot-machine + Danziger/slotjs",
+    openSourceLicense: "MIT"
+  },
+  {
     id: "wolf-gold",
     slug: "wolf-gold",
     title: "Wolf Gold",
@@ -989,6 +1246,93 @@ var CASINO_GAMES = [
     tagline: "Stampeding golden buffaloes, eagles & sunset canyon multipliers",
     imageUrl: ASSETS.coverBuffaloKing,
     themeKey: "buffalo"
+  },
+  {
+    id: "cherry-3reel-classic",
+    slug: "cherry-777-slot",
+    title: "Cherry 777 Slot",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/cherry-777-slot",
+    category: "slots",
+    engine: "slot",
+    rtp: "96.9%",
+    minBet: 10,
+    maxMultiplier: "1,500x",
+    accentColor: "#EF4444",
+    tagline: "Classic cherries, lemons, BARs & blazing 777 arcade slot reels",
+    imageUrl: ASSETS.coverCherry777,
+    featured: true,
+    themeKey: "cherry3"
+  },
+  {
+    id: "neon-diamond-slots",
+    slug: "neon-diamond-7s",
+    title: "Neon Diamond 7s",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/neon-diamond-7s",
+    category: "slots",
+    engine: "slot",
+    rtp: "96.7%",
+    minBet: 10,
+    maxMultiplier: "2,000x",
+    accentColor: "#38BDF8",
+    tagline: "Glowing diamond wilds & triple cosmos paylines",
+    imageUrl: ASSETS.coverStarburst,
+    featured: true,
+    themeKey: "diamond"
+  },
+  {
+    id: "fruit-cocktail-deluxe",
+    slug: "fruit-cocktail-deluxe",
+    title: "Fruit Cocktail Deluxe",
+    provider: "Habanero",
+    providerSlug: "habanero",
+    playPath: "/casino/play/habanero/fruit-cocktail-deluxe",
+    category: "slots",
+    engine: "slot",
+    rtp: "96.8%",
+    minBet: 20,
+    maxMultiplier: "2,500x",
+    accentColor: "#F59E0B",
+    tagline: "Juicy watermelon, grapes & liberty bell 5-payline fruit cabinet",
+    imageUrl: ASSETS.realisticFruits,
+    themeKey: "cocktail"
+  },
+  {
+    id: "pharaohs-fortune",
+    slug: "pharaohs-fortune",
+    title: "Pharaoh's Fortune",
+    provider: "Play'n GO",
+    providerSlug: "playngo",
+    playPath: "/casino/play/playngo/pharaohs-fortune",
+    category: "slots",
+    engine: "slot",
+    rtp: "96.4%",
+    minBet: 20,
+    maxMultiplier: "5,000x",
+    accentColor: "#FACC15",
+    tagline: "Golden scarab gems, sun bolts & Book Wild pyramid reels",
+    imageUrl: ASSETS.coverBookOfDead,
+    themeKey: "pharaoh"
+  },
+  {
+    id: "crown-fruity-spins",
+    slug: "crown-fruity-spins",
+    title: "Crown Fruity Spins",
+    provider: "Amusnet",
+    providerSlug: "amusnet",
+    playPath: "/casino/play/amusnet/crown-fruity-spins",
+    category: "slots",
+    engine: "slot",
+    rtp: "96.3%",
+    minBet: 10,
+    maxMultiplier: "1,200x",
+    accentColor: "#EC4899",
+    tagline: "Royal crown wilds paired with sizzling classic fruit stacks",
+    imageUrl: ASSETS.coverCherry777,
+    themeKey: "crownfire"
   },
   // ========================
   // TABLE & LIVE-STYLE CASINO
@@ -1080,6 +1424,183 @@ var CASINO_GAMES = [
     tagline: "Rapid two-card high-card duel: back Dragon, Tiger, or Tie",
     imageUrl: ASSETS.coverDragonTiger,
     themeKey: "dragontiger"
+  },
+  {
+    id: "hi-lo-streak",
+    slug: "hi-lo-streak",
+    title: "Hi-Lo Streak",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/hi-lo-streak",
+    category: "table",
+    engine: "hilo",
+    rtp: "97.2%",
+    minBet: 10,
+    maxMultiplier: "500x",
+    accentColor: "#00B8FF",
+    tagline: "Predict Higher or Lower on a CSPRNG 52-card shoe and stack streak multipliers",
+    imageUrl: ASSETS.coverVipBlackjack,
+    featured: true,
+    themeKey: "hilo",
+    openSourceRepo: "MomchilGorchev/high-low",
+    openSourceLicense: "MIT"
+  },
+  {
+    id: "jacks-or-better",
+    slug: "jacks-or-better-poker",
+    title: "Jacks or Better Poker",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/jacks-or-better-poker",
+    category: "table",
+    engine: "videopoker",
+    rtp: "98.5%",
+    minBet: 20,
+    maxMultiplier: "250x",
+    accentColor: "#A3F500",
+    tagline: "Classic 5-card Draw Video Poker with Hold toggles & Royal Flush jackpots",
+    imageUrl: ASSETS.coverVideoPoker,
+    featured: true,
+    themeKey: "poker-jacks"
+  },
+  {
+    id: "french-vip-roulette",
+    slug: "french-vip-roulette",
+    title: "French VIP Roulette",
+    provider: "Evolution",
+    providerSlug: "evolution",
+    playPath: "/casino/play/evolution/french-vip-roulette",
+    category: "table",
+    engine: "roulette",
+    rtp: "97.3%",
+    minBet: 20,
+    maxMultiplier: "35x",
+    accentColor: "#22C55E",
+    tagline: "Single-zero French roulette wheel with Dozens, Red/Black & Straight-Up chips",
+    imageUrl: ASSETS.coverFrenchRoulette,
+    featured: true,
+    themeKey: "french"
+  },
+  {
+    id: "auto-turbo-roulette",
+    slug: "auto-turbo-roulette",
+    title: "Auto Turbo Roulette",
+    provider: "Pragmatic Play",
+    providerSlug: "pragmatic",
+    playPath: "/casino/play/pragmatic/auto-turbo-roulette",
+    category: "table",
+    engine: "roulette",
+    rtp: "97.3%",
+    minBet: 10,
+    maxMultiplier: "500x",
+    accentColor: "#F59E0B",
+    tagline: "High-speed electrified roulette spins with Rebet & 500x lucky numbers",
+    imageUrl: ASSETS.coverFrenchRoulette,
+    themeKey: "turbo-roulette"
+  },
+  {
+    id: "single-deck-blackjack",
+    slug: "single-deck-blackjack",
+    title: "Single Deck Blackjack",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/single-deck-blackjack",
+    category: "table",
+    engine: "blackjack",
+    rtp: "99.6%",
+    minBet: 20,
+    maxMultiplier: "2.5x",
+    accentColor: "#38BDF8",
+    tagline: "Classic 21 card table with Hit, Stand & Double Down on single deck rules",
+    imageUrl: ASSETS.coverSingleDeckBj,
+    featured: true,
+    themeKey: "single-deck"
+  },
+  {
+    id: "european-21-blackjack",
+    slug: "european-21-blackjack",
+    title: "European 21 Blackjack",
+    provider: "NetEnt",
+    providerSlug: "netent",
+    playPath: "/casino/play/netent/european-21-blackjack",
+    category: "table",
+    engine: "blackjack",
+    rtp: "99.4%",
+    minBet: 50,
+    maxMultiplier: "2.5x",
+    accentColor: "#10B981",
+    tagline: "Precision European Blackjack felt with instant CSPRNG shoe deals",
+    imageUrl: ASSETS.coverSingleDeckBj,
+    themeKey: "european-21"
+  },
+  {
+    id: "mini-punto-banco",
+    slug: "mini-punto-banco",
+    title: "Mini Punto Banco",
+    provider: "Pragmatic Play",
+    providerSlug: "pragmatic",
+    playPath: "/casino/play/pragmatic/mini-punto-banco",
+    category: "table",
+    engine: "baccarat",
+    rtp: "98.9%",
+    minBet: 20,
+    maxMultiplier: "8x",
+    accentColor: "#F43F5E",
+    tagline: "Fast Punto/Banco/Tie Baccarat deal paying 8:1 on Tie",
+    imageUrl: ASSETS.coverSpeedBaccarat,
+    themeKey: "punto-banco"
+  },
+  {
+    id: "deuces-wild-poker",
+    slug: "deuces-wild-poker",
+    title: "Deuces Wild Poker",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/deuces-wild-poker",
+    category: "table",
+    engine: "videopoker",
+    rtp: "98.6%",
+    minBet: 10,
+    maxMultiplier: "250x",
+    accentColor: "#A855F7",
+    tagline: "5-card Video Poker draw cabinet with interactive Hold & multi-hand payouts",
+    imageUrl: ASSETS.coverVideoPoker,
+    featured: true,
+    themeKey: "poker-deuces"
+  },
+  {
+    id: "aces-and-faces-poker",
+    slug: "aces-and-faces-poker",
+    title: "Aces & Faces Poker",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/aces-and-faces-poker",
+    category: "table",
+    engine: "videopoker",
+    rtp: "98.4%",
+    minBet: 20,
+    maxMultiplier: "250x",
+    accentColor: "#EAB308",
+    tagline: "High-card 5-card Draw Video Poker targeting Royal Flush & Four of a Kind",
+    imageUrl: ASSETS.coverVideoPoker,
+    themeKey: "poker-aces"
+  },
+  {
+    id: "royal-hilo-pro",
+    slug: "royal-hilo-pro",
+    title: "Royal Hi-Lo Pro",
+    provider: "SwariBet Originals",
+    providerSlug: "swaribet",
+    playPath: "/casino/play/swaribet/royal-hilo-pro",
+    category: "table",
+    engine: "hilo",
+    rtp: "97.3%",
+    minBet: 10,
+    maxMultiplier: "500x",
+    accentColor: "#0EA5E9",
+    tagline: "Call Higher or Lower on each revealed card & lock streak multipliers",
+    imageUrl: ASSETS.coverSingleDeckBj,
+    themeKey: "hilo-royal"
   },
   // ========================
   // VIRTUAL SPORTS & MYSTERY
@@ -1203,7 +1724,10 @@ var GAME_PHASE_SHIFTS = {
   helicopterx: 24300,
   cricketx: 26850,
   aviarush: 29100,
-  aero: 31600
+  aero: 31600,
+  "crash-rocket-x": 33950,
+  "sky-king-aviator": 36300,
+  "space-xyz": 38750
 };
 var RED_NUMBERS = /* @__PURE__ */ new Set([
   1,
@@ -1256,6 +1780,129 @@ var PLINKO_BUCKETS = {
   medium: [14, 4, 1.7, 1.1, 0.8, 0.2, 0.8, 1.1, 1.7, 4, 14],
   high: [48, 7.5, 2.2, 1.1, 0.4, 0.1, 0.4, 1.1, 2.2, 7.5, 48]
 };
+var KENO_PAYTABLE = {
+  1: [0, 3.6],
+  2: [0, 1.2, 5.5],
+  3: [0, 0, 2.6, 22],
+  4: [0, 0, 1.6, 6, 45],
+  5: [0, 0, 1, 2, 15, 75],
+  6: [0, 0, 0, 2, 6, 77, 150],
+  7: [0, 0, 0, 1, 3, 14, 300, 1e3],
+  8: [0, 0, 0, 1, 2, 5, 77, 200, 1e3],
+  9: [0, 0, 0, 0, 1, 6, 50, 166, 500, 1e3],
+  10: [0, 0, 0, 0, 1, 5, 10, 90, 275, 500, 1e3]
+};
+var SUITS = ["S", "H", "D", "C"];
+var RANK_LABELS = {
+  2: "2",
+  3: "3",
+  4: "4",
+  5: "5",
+  6: "6",
+  7: "7",
+  8: "8",
+  9: "9",
+  10: "10",
+  11: "J",
+  12: "Q",
+  13: "K",
+  14: "A"
+};
+function createShuffledDeck() {
+  const deck = [];
+  for (const suit of SUITS) {
+    for (let rank = 2; rank <= 14; rank += 1) {
+      deck.push({ rank, suit, label: `${RANK_LABELS[rank]}${suit}` });
+    }
+  }
+  for (let i = deck.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(0, i + 1);
+    const tmp = deck[i];
+    deck[i] = deck[j];
+    deck[j] = tmp;
+  }
+  return deck;
+}
+function evaluateJacksOrBetterHand(hand) {
+  if (hand.length !== 5) return { handName: "No Win", multiplier: 0 };
+  const suitCounts = /* @__PURE__ */ new Map();
+  const rankCounts = /* @__PURE__ */ new Map();
+  const ranksSorted = hand.map((c) => c.rank).sort((a, b) => a - b);
+  for (const c of hand) {
+    suitCounts.set(c.suit, (suitCounts.get(c.suit) || 0) + 1);
+    rankCounts.set(c.rank, (rankCounts.get(c.rank) || 0) + 1);
+  }
+  const isFlush = suitCounts.size === 1;
+  const uniqueRanks = Array.from(new Set(ranksSorted));
+  let isStraight = false;
+  if (uniqueRanks.length === 5) {
+    if (uniqueRanks[4] - uniqueRanks[0] === 4) {
+      isStraight = true;
+    } else if (uniqueRanks[0] === 2 && uniqueRanks[1] === 3 && uniqueRanks[2] === 4 && uniqueRanks[3] === 5 && uniqueRanks[4] === 14) {
+      isStraight = true;
+    }
+  }
+  const isRoyal = isFlush && uniqueRanks.length === 5 && uniqueRanks[0] === 10 && uniqueRanks[4] === 14;
+  if (isRoyal) return { handName: "Royal Flush", multiplier: 250 };
+  if (isFlush && isStraight) return { handName: "Straight Flush", multiplier: 50 };
+  const counts = Array.from(rankCounts.values()).sort((a, b) => b - a);
+  if (counts[0] === 4) return { handName: "Four of a Kind", multiplier: 25 };
+  if (counts[0] === 3 && counts[1] === 2) return { handName: "Full House", multiplier: 9 };
+  if (isFlush) return { handName: "Flush", multiplier: 6 };
+  if (isStraight) return { handName: "Straight", multiplier: 4 };
+  if (counts[0] === 3) return { handName: "Three of a Kind", multiplier: 3 };
+  if (counts[0] === 2 && counts[1] === 2) return { handName: "Two Pair", multiplier: 2 };
+  if (counts[0] === 2) {
+    for (const [rank, cnt] of rankCounts.entries()) {
+      if (cnt === 2 && rank >= 11) {
+        return { handName: "Jacks or Better", multiplier: 1 };
+      }
+    }
+  }
+  return { handName: "No Qualifying Hand", multiplier: 0 };
+}
+var SCRATCH_SYMBOLS = [
+  { id: "crown", label: "Royal Crown", mult: 100 },
+  { id: "diamond", label: "Safari Diamond", mult: 25 },
+  { id: "seven", label: "Golden 777", mult: 10 },
+  { id: "coin", label: "Gold Coin", mult: 5 },
+  { id: "cherry", label: "Lucky Cherry", mult: 2 },
+  { id: "star", label: "Emerald Star", mult: 1.5 }
+];
+function generateScratchGrid(shouldWin, maxCap) {
+  if (shouldWin) {
+    const r = crypto.randomInt(0, 100);
+    const chosen = r >= 97 ? SCRATCH_SYMBOLS[0] : r >= 90 ? SCRATCH_SYMBOLS[1] : r >= 75 ? SCRATCH_SYMBOLS[2] : r >= 50 ? SCRATCH_SYMBOLS[3] : r >= 22 ? SCRATCH_SYMBOLS[4] : SCRATCH_SYMBOLS[5];
+    const cappedMult = Math.min(maxCap, chosen.mult);
+    const winning = { ...chosen, mult: cappedMult };
+    const positions = /* @__PURE__ */ new Set();
+    while (positions.size < 3) {
+      positions.add(crypto.randomInt(0, 9));
+    }
+    const others = SCRATCH_SYMBOLS.filter((s) => s.id !== chosen.id);
+    const otherCounts = /* @__PURE__ */ new Map();
+    const cells2 = Array.from({ length: 9 }, (_, idx) => {
+      if (positions.has(idx)) return winning;
+      const available = others.filter((o) => (otherCounts.get(o.id) || 0) < 2);
+      const pick = available[crypto.randomInt(0, available.length)] || others[0];
+      otherCounts.set(pick.id, (otherCounts.get(pick.id) || 0) + 1);
+      return pick;
+    });
+    return { cells: cells2, winningSymbol: winning };
+  }
+  const counts = /* @__PURE__ */ new Map();
+  const cells = Array.from({ length: 9 }, () => {
+    const available = SCRATCH_SYMBOLS.filter((s) => (counts.get(s.id) || 0) < 2);
+    const pick = available[crypto.randomInt(0, available.length)] || SCRATCH_SYMBOLS[0];
+    counts.set(pick.id, (counts.get(pick.id) || 0) + 1);
+    return pick;
+  });
+  return { cells, winningSymbol: null };
+}
+function generateRngProofHash(gameId, payload) {
+  const nonce = crypto.randomBytes(8).toString("hex");
+  return crypto.createHash("sha256").update(`${gameId}:${Date.now()}:${nonce}:${JSON.stringify(payload)}`).digest("hex").slice(0, 24);
+}
 function defaultWinRateForMode(mode) {
   if (mode === "house_favor") return 22;
   if (mode === "player_boost") return 72;
@@ -1316,11 +1963,43 @@ var ServerCasinoControlEngine = class {
   constructor(dataDir, onControlChanged) {
     this.crashQueues = /* @__PURE__ */ new Map();
     this.resolvedCrashRounds = /* @__PURE__ */ new Map();
+    this.activeVideoPokerRounds = /* @__PURE__ */ new Map();
+    this.activeHiLoRounds = /* @__PURE__ */ new Map();
     this.filePath = path.join(dataDir, "casino_control.json");
     this.onControlChanged = onControlChanged;
     this.state = this.loadOrInitState();
     this.bootstrapCrashQueues();
     this.ensureAllPrecomputedPredictions();
+  }
+  hydrateGameSettingsFromNeon(rows) {
+    if (!rows.length) return;
+    const pausedSet = new Set(this.state.pausedGames);
+    for (const r of rows) {
+      const existing = this.getEffectiveRule(r.gameId);
+      if (!r.enabled) pausedSet.add(r.gameId);
+      else pausedSet.delete(r.gameId);
+      this.state.rulesByGame[r.gameId] = {
+        mode: r.mode,
+        winRatePct: Math.max(5, Math.min(95, Number(r.winRatePct) || 44)),
+        maxMultiplierCap: Math.max(1.05, Math.min(MAX_CRASH_MULTIPLIER, Number(r.maxMultiplierCap) || MAX_CRASH_MULTIPLIER)),
+        paused: !r.enabled,
+        forcedQueue: existing.forcedQueue
+      };
+    }
+    this.state.pausedGames = Array.from(pausedSet).slice(0, 120);
+    this.persistState(true);
+  }
+  exportGameSettingsForNeon() {
+    return CASINO_GAMES.map((g) => {
+      const rule = this.getEffectiveRule(g.id);
+      return {
+        gameId: g.id,
+        enabled: !rule.paused,
+        mode: rule.mode,
+        winRatePct: rule.winRatePct,
+        maxMultiplierCap: rule.maxMultiplierCap
+      };
+    });
   }
   loadOrInitState() {
     const fallback = {
@@ -1716,20 +2395,6 @@ var ServerCasinoControlEngine = class {
       };
     }
     if (engine === "dice") {
-      const isLimbo = gameId.toLowerCase().includes("limbo");
-      if (isLimbo) {
-        const limboCrash = rollWin ? Number(Math.min(rule.maxMultiplierCap, 2 + crypto.randomInt(50, 900) / 100).toFixed(2)) : Number((1 + crypto.randomInt(0, 75) / 100).toFixed(2));
-        return {
-          predictionId,
-          gameId,
-          engine,
-          source: "rng",
-          summary: `Limbo Rocket Target ${limboCrash}x`,
-          winProbabilityPct: rule.winRatePct,
-          payload: { limboCrash, outcome: rollWin ? "win" : "loss" },
-          generatedAtIso
-        };
-      }
       const diceRoll = Number((crypto.randomInt(100, 9999) / 100).toFixed(2));
       return {
         predictionId,
@@ -1739,6 +2404,95 @@ var ServerCasinoControlEngine = class {
         summary: `Dice ${rollWin ? "Favors Player" : "Favors House"} (Est. ${diceRoll})`,
         winProbabilityPct: rule.winRatePct,
         payload: { outcome: rollWin ? "win" : "loss", suggestedRoll: diceRoll },
+        generatedAtIso
+      };
+    }
+    if (engine === "limbo") {
+      const limboCrash = rollWin ? Number(Math.min(rule.maxMultiplierCap, 2 + crypto.randomInt(20, 800) / 100).toFixed(2)) : Number((1 + crypto.randomInt(0, 75) / 100).toFixed(2));
+      return {
+        predictionId,
+        gameId,
+        engine,
+        source: "rng",
+        summary: `Limbo Multiplier ${limboCrash}x`,
+        winProbabilityPct: rule.winRatePct,
+        payload: { limboCrash, outcome: rollWin ? "win" : "loss" },
+        generatedAtIso
+      };
+    }
+    if (engine === "coinflip") {
+      const side = crypto.randomInt(0, 2) === 0 ? "heads" : "tails";
+      return {
+        predictionId,
+        gameId,
+        engine,
+        source: "rng",
+        summary: `Coin Flip \xB7 ${side.toUpperCase()}`,
+        winProbabilityPct: rule.winRatePct,
+        payload: { side, outcome: rollWin ? "win" : "loss" },
+        generatedAtIso
+      };
+    }
+    if (engine === "keno") {
+      const drawn = [];
+      while (drawn.length < 20) {
+        const n = crypto.randomInt(1, 81);
+        if (!drawn.includes(n)) drawn.push(n);
+      }
+      drawn.sort((a, b) => a - b);
+      return {
+        predictionId,
+        gameId,
+        engine,
+        source: "rng",
+        summary: `Keno 20-Ball Draw Ready`,
+        winProbabilityPct: rule.winRatePct,
+        payload: { drawn },
+        generatedAtIso
+      };
+    }
+    if (engine === "scratch") {
+      const grid = generateScratchGrid(rollWin, rule.maxMultiplierCap);
+      return {
+        predictionId,
+        gameId,
+        engine,
+        source: "rng",
+        summary: grid.winningSymbol ? `Scratch Win \xB7 ${grid.winningSymbol.mult}x (${grid.winningSymbol.label})` : "Scratch Non-Match",
+        winProbabilityPct: rule.winRatePct,
+        payload: {
+          cells: grid.cells,
+          winningSymbol: grid.winningSymbol,
+          outcome: grid.winningSymbol ? "win" : "loss"
+        },
+        generatedAtIso
+      };
+    }
+    if (engine === "hilo") {
+      const deck = createShuffledDeck();
+      return {
+        predictionId,
+        gameId,
+        engine,
+        source: "rng",
+        summary: `Hi-Lo Card Draw \xB7 ${deck[0].label}`,
+        winProbabilityPct: rule.winRatePct,
+        payload: { nextCard: deck[0], outcome: rollWin ? "win" : "loss" },
+        generatedAtIso
+      };
+    }
+    if (engine === "videopoker") {
+      const deck = createShuffledDeck();
+      const hand = deck.slice(0, 5);
+      const evalRes = evaluateJacksOrBetterHand(hand);
+      return {
+        predictionId,
+        gameId,
+        engine,
+        source: "rng",
+        summary: `Video Poker Deal (${evalRes.handName})`,
+        winProbabilityPct: rule.winRatePct,
+        payload: { previewHand: hand },
         generatedAtIso
       };
     }
@@ -1875,6 +2629,12 @@ var ServerCasinoControlEngine = class {
     }
     if (Array.isArray(body.pausedGames)) {
       this.state.pausedGames = body.pausedGames.map((s) => String(s).trim()).filter(Boolean).slice(0, 80);
+      if (!body.gamePatch) {
+        const pausedSet = new Set(this.state.pausedGames);
+        for (const [gid, r] of Object.entries(this.state.rulesByGame)) {
+          if (r) r.paused = pausedSet.has(gid);
+        }
+      }
     }
     if (body.gamePatch && body.gamePatch.gameId) {
       const gid = String(body.gamePatch.gameId).trim();
@@ -1963,7 +2723,7 @@ var ServerCasinoControlEngine = class {
       chosenSummary = pre.summary;
       source = "rng";
     }
-    const finalOutcome = this.materializeOutcome(gameId, engine, chosenPayload, betParams, rule);
+    const finalOutcome = this.materializeOutcome(gameId, engine, chosenPayload, betParams, rule, source);
     this.state.recentOutcomes = [
       {
         id: `out_${Date.now().toString(36)}_${crypto.randomBytes(2).toString("hex")}`,
@@ -1985,22 +2745,291 @@ var ServerCasinoControlEngine = class {
       gameId,
       engine,
       maxMultiplierCap: rule.maxMultiplierCap,
+      rngProofHash: generateRngProofHash(gameId, finalOutcome),
       outcome: finalOutcome
     };
   }
-  materializeOutcome(gameId, engine, payload, betParams, rule) {
-    if (engine === "dice") {
-      const isLimbo = Boolean(betParams.isLimbo) || gameId.toLowerCase().includes("limbo");
-      if (isLimbo) {
-        const crash = Math.max(
-          1,
-          Math.min(
-            rule.maxMultiplierCap,
-            Number(payload.limboCrash ?? (payload.outcome === "win" ? 3.5 : 1.05))
-          )
-        );
-        return { crashMultiplier: Number(crash.toFixed(2)) };
+  startVideoPokerRound(playerKey, gameId, stake) {
+    const rule = this.getEffectiveRule(gameId);
+    if (rule.paused) {
+      return { ok: false, paused: true, error: "Video Poker is temporarily disabled by Admin." };
+    }
+    const deck = createShuffledDeck();
+    const hand = deck.slice(0, 5);
+    const remainingDeck = deck.slice(5);
+    const roundId = `vp_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`;
+    this.activeVideoPokerRounds.set(roundId, {
+      playerKey,
+      gameId,
+      stake,
+      deck: remainingDeck,
+      hand,
+      createdAtMs: Date.now()
+    });
+    if (this.activeVideoPokerRounds.size > 400) {
+      const first = this.activeVideoPokerRounds.keys().next().value;
+      if (first) this.activeVideoPokerRounds.delete(first);
+    }
+    return {
+      ok: true,
+      roundId,
+      hand,
+      evaluation: evaluateJacksOrBetterHand(hand),
+      rngProofHash: generateRngProofHash(gameId, hand)
+    };
+  }
+  drawVideoPokerRound(playerKey, roundId, heldIndices) {
+    const round = this.activeVideoPokerRounds.get(roundId);
+    if (!round || round.playerKey !== playerKey) {
+      return { ok: false, error: "Video Poker round expired or not found." };
+    }
+    this.activeVideoPokerRounds.delete(roundId);
+    const holdSet = new Set(heldIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < 5));
+    let deckCursor = 0;
+    const finalHand = round.hand.map((card, idx) => {
+      if (holdSet.has(idx)) return card;
+      const drawn = round.deck[deckCursor] || card;
+      deckCursor += 1;
+      return drawn;
+    });
+    const rule = this.getEffectiveRule(round.gameId);
+    const evalRes = evaluateJacksOrBetterHand(finalHand);
+    const multiplier = Math.min(rule.maxMultiplierCap, evalRes.multiplier);
+    const payout = Math.round(round.stake * multiplier * 100) / 100;
+    const rngProofHash = generateRngProofHash(round.gameId, { finalHand, evalRes });
+    return {
+      ok: true,
+      gameId: round.gameId,
+      stake: round.stake,
+      finalHand,
+      handName: evalRes.handName,
+      multiplier,
+      payout,
+      rngProofHash
+    };
+  }
+  startHiLoRound(playerKey, gameId, stake) {
+    const rule = this.getEffectiveRule(gameId);
+    if (rule.paused) {
+      return { ok: false, paused: true, error: "Hi-Lo Streak is temporarily disabled by Admin." };
+    }
+    const deck = createShuffledDeck();
+    const firstCard = deck[0];
+    const remainingDeck = deck.slice(1);
+    const roundId = `hl_${Date.now().toString(36)}_${crypto.randomBytes(4).toString("hex")}`;
+    this.activeHiLoRounds.set(roundId, {
+      playerKey,
+      gameId,
+      stake,
+      deck: remainingDeck,
+      currentCard: firstCard,
+      streak: 0,
+      multiplier: 1,
+      history: [firstCard],
+      createdAtMs: Date.now()
+    });
+    if (this.activeHiLoRounds.size > 400) {
+      const first = this.activeHiLoRounds.keys().next().value;
+      if (first) this.activeHiLoRounds.delete(first);
+    }
+    return {
+      ok: true,
+      roundId,
+      currentCard: firstCard,
+      streak: 0,
+      multiplier: 1,
+      history: [firstCard],
+      rngProofHash: generateRngProofHash(gameId, firstCard)
+    };
+  }
+  stepHiLoRound(playerKey, roundId, action, choice) {
+    const round = this.activeHiLoRounds.get(roundId);
+    if (!round || round.playerKey !== playerKey) {
+      return { ok: false, error: "Hi-Lo round expired or not found." };
+    }
+    if (action === "cashout") {
+      if (round.streak < 1) {
+        return { ok: false, error: "Make at least 1 winning prediction before cashing out." };
       }
+      this.activeHiLoRounds.delete(roundId);
+      const payout = Math.round(round.stake * round.multiplier * 100) / 100;
+      return {
+        ok: true,
+        finished: true,
+        won: true,
+        gameId: round.gameId,
+        stake: round.stake,
+        streak: round.streak,
+        multiplier: round.multiplier,
+        payout,
+        currentCard: round.currentCard,
+        history: round.history,
+        rngProofHash: generateRngProofHash(round.gameId, { cashout: true, streak: round.streak })
+      };
+    }
+    const nextCard = round.deck.shift();
+    if (!nextCard) {
+      this.activeHiLoRounds.delete(roundId);
+      const payout = Math.round(round.stake * round.multiplier * 100) / 100;
+      return {
+        ok: true,
+        finished: true,
+        won: true,
+        gameId: round.gameId,
+        stake: round.stake,
+        streak: round.streak,
+        multiplier: round.multiplier,
+        payout,
+        currentCard: round.currentCard,
+        history: round.history,
+        rngProofHash: generateRngProofHash(round.gameId, { deckExhausted: true })
+      };
+    }
+    const curRank = round.currentCard.rank;
+    const picked = choice === "lower" ? "lower" : choice === "equal" ? "equal" : "higher";
+    const higherRanks = Math.max(1, 14 - curRank);
+    const lowerRanks = Math.max(1, curRank - 2);
+    const stepMult = picked === "equal" ? 11.5 : picked === "higher" ? Math.max(1.08, Number((12.4 / higherRanks).toFixed(2))) : Math.max(1.08, Number((12.4 / lowerRanks).toFixed(2)));
+    const isCorrect = picked === "higher" ? nextCard.rank > curRank : picked === "lower" ? nextCard.rank < curRank : nextCard.rank === curRank;
+    round.history.push(nextCard);
+    const rule = this.getEffectiveRule(round.gameId);
+    if (!isCorrect) {
+      this.activeHiLoRounds.delete(roundId);
+      return {
+        ok: true,
+        finished: true,
+        won: false,
+        gameId: round.gameId,
+        stake: round.stake,
+        streak: round.streak,
+        multiplier: 0,
+        payout: 0,
+        previousCard: round.currentCard,
+        currentCard: nextCard,
+        history: round.history,
+        rngProofHash: generateRngProofHash(round.gameId, nextCard)
+      };
+    }
+    round.currentCard = nextCard;
+    round.streak += 1;
+    round.multiplier = Math.min(
+      rule.maxMultiplierCap,
+      Number((round.multiplier * stepMult).toFixed(2))
+    );
+    return {
+      ok: true,
+      finished: false,
+      won: true,
+      gameId: round.gameId,
+      stake: round.stake,
+      streak: round.streak,
+      multiplier: round.multiplier,
+      stepMult,
+      currentCard: nextCard,
+      history: round.history,
+      rngProofHash: generateRngProofHash(round.gameId, nextCard)
+    };
+  }
+  evaluateAuthoritativeSingleRound(gameId, stake, betParams = {}) {
+    const res = this.resolveRoundOutcome(gameId, betParams);
+    if (!res.ok) return res;
+    const { engine, outcome, maxMultiplierCap, rngProofHash } = res;
+    let multiplier = 0;
+    let outcomeSummary = `${engine} round`;
+    if (engine === "coinflip") {
+      const choice = betParams.choice === "tails" ? "tails" : "heads";
+      const landed = outcome.side === "tails" ? "tails" : "heads";
+      const won = choice === landed;
+      multiplier = won ? Math.min(maxMultiplierCap, 1.94) : 0;
+      outcomeSummary = `Landed ${landed.toUpperCase()} (picked ${choice.toUpperCase()})`;
+    } else if (engine === "keno") {
+      const rawSpots = Array.isArray(betParams.spots) ? betParams.spots : [];
+      const spots = Array.from(
+        new Set(rawSpots.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 1 && n <= 80))
+      ).slice(0, 10);
+      const drawn = Array.isArray(outcome.drawn) ? outcome.drawn : [];
+      const matched = spots.filter((s) => drawn.includes(s));
+      const payRow = KENO_PAYTABLE[spots.length] || [];
+      multiplier = Math.min(maxMultiplierCap, Number(payRow[matched.length] || 0));
+      outcomeSummary = `Matched ${matched.length}/${spots.length} Keno numbers (${multiplier}x)`;
+    } else if (engine === "scratch") {
+      const winSym = outcome.winningSymbol;
+      multiplier = winSym && typeof winSym.mult === "number" ? Math.min(maxMultiplierCap, winSym.mult) : 0;
+      outcomeSummary = winSym ? `Matched 3\xD7 ${winSym.label} (${multiplier}x)` : "No 3-of-a-kind match";
+    } else if (engine === "limbo") {
+      const target = Math.max(1.05, Math.min(1e3, Number(betParams.limboTarget) || 2));
+      const crashMult = Number(outcome.crashMultiplier || 1);
+      const won = crashMult >= target;
+      multiplier = won ? Math.min(maxMultiplierCap, target) : 0;
+      outcomeSummary = won ? `Rocket struck ${crashMult.toFixed(2)}x (>= ${target.toFixed(2)}x)` : `Rocket crashed at ${crashMult.toFixed(2)}x (target ${target.toFixed(2)}x)`;
+    } else if (engine === "dice") {
+      const mode = betParams.diceMode === "under" ? "under" : "over";
+      const target = Math.max(5, Math.min(95, Number(betParams.diceTarget) || 50));
+      const roll = Number(outcome.roll || 50);
+      const winChance = mode === "over" ? 99 - target : target;
+      const calcMult = Number((91 / Math.max(2, winChance)).toFixed(2));
+      const won = mode === "over" ? roll > target : roll < target;
+      multiplier = won ? Math.min(maxMultiplierCap, calcMult) : 0;
+      outcomeSummary = won ? `Dice rolled ${roll.toFixed(2)} (${mode} ${target})` : `Dice rolled ${roll.toFixed(2)} (needed ${mode} ${target})`;
+    } else if (engine === "plinko") {
+      const risk = betParams.risk === "low" || betParams.risk === "high" ? betParams.risk : "medium";
+      const b = Number(outcome.bucketIndex ?? 5);
+      const buckets = PLINKO_BUCKETS[risk];
+      multiplier = Math.min(maxMultiplierCap, Number(buckets[b] ?? 0.2));
+      outcomeSummary = `Plinko ${risk} bucket #${b + 1} (${multiplier}x)`;
+    } else if (engine === "slot") {
+      const tm = Number(outcome.targetMultiplier || 0);
+      multiplier = tm > 0 ? Math.min(maxMultiplierCap, tm) : 0;
+      outcomeSummary = multiplier > 0 ? `Slot Spin Win (${multiplier}x)` : "Slot Spin \xB7 No Match";
+    } else if (engine === "wheel") {
+      const wheelMult = Number(outcome.multiplier || 1.1);
+      const betsMap = betParams.bets && typeof betParams.bets === "object" ? betParams.bets : {};
+      const betOnHit = Number(betsMap[String(wheelMult)] || 0);
+      if (betOnHit > 0 && stake > 0) {
+        const wonAmount = betOnHit * (wheelMult + 1);
+        multiplier = Number((wonAmount / stake).toFixed(4));
+      }
+      outcomeSummary = `Wheel landed ${wheelMult}x`;
+    } else if (engine === "roulette") {
+      const num = Number(outcome.number ?? 0);
+      const betType = String(betParams.betType || "red");
+      let mult = 0;
+      if (betType === "number" && Number(betParams.pickNumber) === num) mult = 36;
+      else if (betType === "red" && RED_NUMBERS.has(num)) mult = 2;
+      else if (betType === "black" && num !== 0 && !RED_NUMBERS.has(num)) mult = 2;
+      else if (betType === "even" && num !== 0 && num % 2 === 0) mult = 2;
+      else if (betType === "odd" && num % 2 === 1) mult = 2;
+      else if (betType === "zero" && num === 0) mult = 36;
+      multiplier = Math.min(maxMultiplierCap, mult);
+      outcomeSummary = pickRouletteSummary(num);
+    } else if (engine === "baccarat") {
+      const pick = betParams.pick === "banker" || betParams.pick === "tie" ? betParams.pick : "player";
+      const winner = outcome.winner === "tie" ? "tie" : outcome.winner === "dealer" ? "banker" : "player";
+      if (winner === pick) {
+        multiplier = pick === "tie" ? 9 : pick === "banker" ? 1.95 : 2;
+      }
+      outcomeSummary = `Baccarat Result: ${winner.toUpperCase()}`;
+    } else if (engine === "virtual") {
+      const boxMult = typeof outcome.boxMult === "number" ? outcome.boxMult : 0;
+      multiplier = boxMult > 0 ? Math.min(maxMultiplierCap, boxMult) : 0;
+      outcomeSummary = typeof outcome.homeGoals === "number" ? `Score ${outcome.homeGoals}-${outcome.awayGoals}` : boxMult > 0 ? `Vault Prize ${boxMult}x` : "Empty Vault (0x)";
+    }
+    const payout = Math.round(stake * multiplier * 100) / 100;
+    return {
+      ok: true,
+      gameId,
+      engine,
+      stake,
+      multiplier,
+      payout,
+      outcomeSummary,
+      rngProofHash,
+      outcome,
+      maxMultiplierCap
+    };
+  }
+  materializeOutcome(gameId, engine, payload, betParams, rule, source = "rng") {
+    if (engine === "dice") {
       const mode = betParams.diceMode === "under" ? "under" : "over";
       const target = Math.max(5, Math.min(95, Number(betParams.diceTarget) || 50));
       if (typeof payload.exactRoll === "number") {
@@ -2024,6 +3053,55 @@ var ServerCasinoControlEngine = class {
         }
       }
       return { roll: Number(roll.toFixed(2)) };
+    }
+    if (engine === "limbo") {
+      if (source === "forced" && typeof payload.limboCrash === "number") {
+        return {
+          crashMultiplier: Number(
+            Math.min(rule.maxMultiplierCap, Math.max(1, payload.limboCrash)).toFixed(2)
+          )
+        };
+      }
+      const target = Math.max(1.05, Math.min(rule.maxMultiplierCap, Number(betParams.limboTarget) || 2));
+      const pWin = Math.min(0.94, Math.max(0.01, rule.winRatePct / 100 * (2 / Math.max(1.5, target))));
+      const forceWin = payload.outcome === "win" && crypto.randomInt(0, 1e3) / 1e3 < Math.min(0.92, pWin * 1.4);
+      const crash = forceWin ? Math.min(rule.maxMultiplierCap, target + 0.05 + crypto.randomInt(0, 350) / 100) : Number(
+        Math.max(
+          1,
+          Math.min(target - 0.02, 1 + crypto.randomInt(0, 1e3) / 1e3 * Math.max(0.2, target - 1.02))
+        ).toFixed(2)
+      );
+      return { crashMultiplier: Number(crash.toFixed(2)) };
+    }
+    if (engine === "coinflip") {
+      const picked = betParams.choice === "tails" ? "tails" : "heads";
+      const rollWin = crypto.randomInt(0, 1e3) / 1e3 < rule.winRatePct / 100;
+      const side = betParams.choice ? rollWin ? picked : picked === "heads" ? "tails" : "heads" : payload.side === "tails" ? "tails" : "heads";
+      return { side };
+    }
+    if (engine === "keno") {
+      const drawn = Array.isArray(payload.drawn) && payload.drawn.length === 20 ? payload.drawn : (() => {
+        const nums = [];
+        while (nums.length < 20) {
+          const n = crypto.randomInt(1, 81);
+          if (!nums.includes(n)) nums.push(n);
+        }
+        return nums.sort((a, b) => a - b);
+      })();
+      return { drawn };
+    }
+    if (engine === "scratch") {
+      const rollWin = payload.outcome === "win" || crypto.randomInt(0, 1e3) / 1e3 < rule.winRatePct / 100;
+      const grid = generateScratchGrid(rollWin, rule.maxMultiplierCap);
+      return { cells: grid.cells, winningSymbol: grid.winningSymbol };
+    }
+    if (engine === "hilo") {
+      const deck = createShuffledDeck();
+      return { card: deck[0], nextCard: deck[1] };
+    }
+    if (engine === "videopoker") {
+      const deck = createShuffledDeck();
+      return { hand: deck.slice(0, 5), spare: deck.slice(5, 10) };
     }
     if (engine === "roulette") {
       const n = Number(payload.number);
@@ -2068,10 +3146,1024 @@ var ServerCasinoControlEngine = class {
   }
 };
 
+// serverCasinoNeon.ts
+import crypto2 from "node:crypto";
+import fs3 from "node:fs";
+import path3 from "node:path";
+import { Pool } from "pg";
+
+// serverFreeExternalDb.ts
+import fs2 from "node:fs";
+import path2 from "node:path";
+import { MongoClient } from "mongodb";
+var PRIVATE_DIR = path2.resolve(process.cwd(), "private");
+var CONFIG_FILE = path2.join(PRIVATE_DIR, "free-db-config.json");
+var REQUEST_TIMEOUT_MS = 1e4;
+var cachedConfig = null;
+var tursoSchemaReadyFor = "";
+var neonSchemaReadyFor = "";
+var cachedMongoClient = null;
+var cachedMongoUriKey = "";
+function ensurePrivateDir() {
+  if (!fs2.existsSync(PRIVATE_DIR)) {
+    fs2.mkdirSync(PRIVATE_DIR, { recursive: true, mode: 448 });
+  }
+}
+function readStoredConfig() {
+  if (cachedConfig) return cachedConfig;
+  try {
+    if (fs2.existsSync(CONFIG_FILE)) {
+      const raw = fs2.readFileSync(CONFIG_FILE, "utf8");
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        cachedConfig = {
+          tursoUrl: typeof parsed.tursoUrl === "string" ? parsed.tursoUrl : void 0,
+          tursoAuthToken: typeof parsed.tursoAuthToken === "string" ? parsed.tursoAuthToken : void 0,
+          neonDatabaseUrl: typeof parsed.neonDatabaseUrl === "string" ? parsed.neonDatabaseUrl : void 0,
+          mongoUri: typeof parsed.mongoUri === "string" ? parsed.mongoUri : void 0,
+          updatedAtIso: typeof parsed.updatedAtIso === "string" ? parsed.updatedAtIso : void 0
+        };
+        return cachedConfig;
+      }
+    }
+  } catch {
+  }
+  cachedConfig = {};
+  return cachedConfig;
+}
+function isDisallowedHost(hostname) {
+  const lower = hostname.trim().toLowerCase();
+  return !lower || lower === "localhost" || lower === "127.0.0.1" || lower === "::1" || lower === "0.0.0.0" || lower.endsWith(".local") || lower.startsWith("10.") || lower.startsWith("192.168.") || /^172\.(1[6-9]|2\d|3[0-1])\./.test(lower) || lower.startsWith("169.254.");
+}
+function normalizeTursoHttpBase(rawUrl) {
+  const clean = rawUrl.trim().replace(/\/+$/, "");
+  if (!clean) return "";
+  const asHttps = clean.startsWith("libsql://") ? `https://${clean.slice("libsql://".length)}` : clean;
+  try {
+    const u = new URL(asHttps);
+    if (u.protocol !== "https:" || isDisallowedHost(u.hostname)) return "";
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return "";
+  }
+}
+function parseNeonEndpoint(rawConn) {
+  const clean = rawConn.trim();
+  if (!clean) return null;
+  try {
+    const normalized = clean.startsWith("postgres://") ? `postgresql://${clean.slice("postgres://".length)}` : clean;
+    const u = new URL(normalized);
+    if (u.protocol !== "postgresql:" && u.protocol !== "https:" || isDisallowedHost(u.hostname)) {
+      return null;
+    }
+    const httpSqlUrl = `https://${u.hostname}/sql`;
+    return {
+      httpSqlUrl,
+      connString: normalized.startsWith("https://") ? "" : normalized,
+      host: u.hostname
+    };
+  } catch {
+    return null;
+  }
+}
+function parseMongoEndpoint(rawUri) {
+  const clean = rawUri.trim();
+  if (!clean) return null;
+  if (/<username>|<password>/i.test(clean)) return null;
+  if (!clean.startsWith("mongodb://") && !clean.startsWith("mongodb+srv://")) return null;
+  try {
+    const u = new URL(clean);
+    if (!u.hostname || isDisallowedHost(u.hostname)) return null;
+    const rawPath = (u.pathname || "").replace(/^\/+/, "").trim();
+    const dbName = rawPath || (u.hostname.endsWith(".firestore.goog") ? "ai-studio-8ca8d73f-d019-4a23-bafc-1364be878146" : "swaribet");
+    return {
+      uri: clean,
+      host: u.hostname,
+      dbName
+    };
+  } catch {
+    return null;
+  }
+}
+async function resetCachedMongoClient() {
+  const old = cachedMongoClient;
+  cachedMongoClient = null;
+  cachedMongoUriKey = "";
+  if (old) {
+    await old.close().catch(() => {
+    });
+  }
+}
+async function getMongoClientAndDb(uri, dbName) {
+  if (cachedMongoClient && cachedMongoUriKey === uri) {
+    return cachedMongoClient.db(dbName);
+  }
+  await resetCachedMongoClient();
+  const client = new MongoClient(uri, {
+    serverSelectionTimeoutMS: 8e3,
+    connectTimeoutMS: 8e3,
+    socketTimeoutMS: REQUEST_TIMEOUT_MS,
+    maxPoolSize: 5
+  });
+  await client.connect();
+  cachedMongoClient = client;
+  cachedMongoUriKey = uri;
+  return client.db(dbName);
+}
+function resolveEffective() {
+  const s = readStoredConfig();
+  const tursoUrlRaw = (s.tursoUrl || process.env.TURSO_DATABASE_URL || "").trim();
+  const tursoToken = (s.tursoAuthToken || process.env.TURSO_AUTH_TOKEN || "").trim();
+  const neonRaw = (s.neonDatabaseUrl || process.env.NEON_DATABASE_URL || "").trim();
+  const mongoRaw = (s.mongoUri || process.env.MONGODB_URI || process.env.MONGO_URI || process.env.FIRESTORE_MONGODB_URI || "").trim();
+  const tursoBase = normalizeTursoHttpBase(tursoUrlRaw);
+  const neon = parseNeonEndpoint(neonRaw);
+  const mongo = parseMongoEndpoint(mongoRaw);
+  return {
+    turso: {
+      baseUrl: tursoBase,
+      token: tursoToken,
+      configured: Boolean(tursoBase && tursoToken)
+    },
+    neon: {
+      httpSqlUrl: neon?.httpSqlUrl || "",
+      connString: neon?.connString || "",
+      host: neon?.host || "",
+      configured: Boolean(neon?.httpSqlUrl && neon?.connString)
+    },
+    mongodb: {
+      uri: mongo?.uri || "",
+      host: mongo?.host || "",
+      dbName: mongo?.dbName || "",
+      configured: Boolean(mongo?.uri && mongo?.dbName)
+    },
+    updatedAtIso: s.updatedAtIso || ""
+  };
+}
+function getEffectiveNeonConfig() {
+  const eff = resolveEffective();
+  return eff.neon;
+}
+function safeHostOf(urlStr) {
+  if (!urlStr) return "";
+  try {
+    return new URL(urlStr).hostname;
+  } catch {
+    return "";
+  }
+}
+function getFreeDbPublicStatus() {
+  const eff = resolveEffective();
+  const activeCount = [eff.turso.configured, eff.neon.configured, eff.mongodb.configured].filter(Boolean).length;
+  return {
+    turso: {
+      configured: eff.turso.configured,
+      host: safeHostOf(eff.turso.baseUrl),
+      tokenSet: Boolean(eff.turso.token)
+    },
+    neon: {
+      configured: eff.neon.configured,
+      host: eff.neon.host
+    },
+    mongodb: {
+      configured: eff.mongodb.configured,
+      host: eff.mongodb.host,
+      dbName: eff.mongodb.dbName,
+      uriSet: Boolean(eff.mongodb.uri)
+    },
+    activeCount,
+    updatedAtIso: eff.updatedAtIso
+  };
+}
+function saveFreeDbConfig(input) {
+  const current = readStoredConfig();
+  const next = { ...current };
+  if (typeof input.tursoUrl === "string") {
+    const t = input.tursoUrl.trim();
+    if (!t) {
+      delete next.tursoUrl;
+    } else {
+      if (!normalizeTursoHttpBase(t)) {
+        return { ok: false, error: "Turso URL must start with libsql:// or https:// and use a public host." };
+      }
+      next.tursoUrl = t;
+    }
+  }
+  if (typeof input.tursoAuthToken === "string" && input.tursoAuthToken.trim()) {
+    next.tursoAuthToken = input.tursoAuthToken.trim();
+  }
+  if (typeof input.neonDatabaseUrl === "string") {
+    const n = input.neonDatabaseUrl.trim();
+    if (!n) {
+      delete next.neonDatabaseUrl;
+    } else {
+      if (!parseNeonEndpoint(n)) {
+        return { ok: false, error: "Neon URL must be a valid postgres:// / postgresql:// connection string." };
+      }
+      next.neonDatabaseUrl = n;
+    }
+  }
+  if (typeof input.mongoUri === "string") {
+    const m = input.mongoUri.trim();
+    if (!m) {
+      delete next.mongoUri;
+      void resetCachedMongoClient();
+    } else {
+      if (/<username>|<password>/i.test(m)) {
+        return { ok: false, error: "Replace <username> and <password> with your real MongoDB database credentials." };
+      }
+      if (!parseMongoEndpoint(m)) {
+        return { ok: false, error: "MongoDB URI must start with mongodb:// or mongodb+srv:// and use a valid public host." };
+      }
+      next.mongoUri = m;
+      void resetCachedMongoClient();
+    }
+  }
+  next.updatedAtIso = (/* @__PURE__ */ new Date()).toISOString();
+  try {
+    ensurePrivateDir();
+    fs2.writeFileSync(CONFIG_FILE, JSON.stringify(next, null, 2), { encoding: "utf8", mode: 384 });
+    try {
+      fs2.chmodSync(CONFIG_FILE, 384);
+    } catch {
+    }
+    cachedConfig = next;
+    tursoSchemaReadyFor = "";
+    neonSchemaReadyFor = "";
+    return { ok: true, status: getFreeDbPublicStatus() };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Could not persist free DB config."
+    };
+  }
+}
+function clearFreeDbProvider(provider) {
+  const current = { ...readStoredConfig() };
+  if (provider === "turso") {
+    delete current.tursoUrl;
+    delete current.tursoAuthToken;
+    tursoSchemaReadyFor = "";
+  } else if (provider === "neon") {
+    delete current.neonDatabaseUrl;
+    neonSchemaReadyFor = "";
+  } else if (provider === "mongodb") {
+    delete current.mongoUri;
+    void resetCachedMongoClient();
+  }
+  current.updatedAtIso = (/* @__PURE__ */ new Date()).toISOString();
+  try {
+    ensurePrivateDir();
+    fs2.writeFileSync(CONFIG_FILE, JSON.stringify(current, null, 2), { encoding: "utf8", mode: 384 });
+    cachedConfig = current;
+  } catch {
+  }
+  return getFreeDbPublicStatus();
+}
+async function execTursoPipeline(baseUrl, token, statements) {
+  try {
+    const requests = [
+      ...statements.map((stmt) => ({
+        type: "execute",
+        stmt: {
+          sql: stmt.sql,
+          ...stmt.args ? { args: stmt.args } : {}
+        }
+      })),
+      { type: "close" }
+    ];
+    const resp = await fetch(`${baseUrl}/v2/pipeline`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({ requests }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      return { ok: false, error: json.error || json.message || `Turso HTTP ${resp.status}` };
+    }
+    const firstErr = json.results?.find((r) => r.type === "error" || r.error);
+    if (firstErr) {
+      return { ok: false, error: firstErr.error?.message || "Turso SQL error" };
+    }
+    const firstRows = json.results?.[0]?.response?.result?.rows;
+    return { ok: true, rows: firstRows };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Turso request failed." };
+  }
+}
+async function ensureTursoSchema(baseUrl, token) {
+  if (tursoSchemaReadyFor === baseUrl) return true;
+  const res = await execTursoPipeline(baseUrl, token, [
+    {
+      sql: "CREATE TABLE IF NOT EXISTS swaribet_records (doc_key TEXT PRIMARY KEY, collection TEXT NOT NULL, doc_id TEXT NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL)"
+    }
+  ]);
+  if (res.ok) {
+    tursoSchemaReadyFor = baseUrl;
+    return true;
+  }
+  return false;
+}
+async function execNeonSql(httpSqlUrl, connString, query, params = []) {
+  try {
+    const resp = await fetch(httpSqlUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Neon-Connection-String": connString
+      },
+      body: JSON.stringify({ query, params }),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      return { ok: false, error: json.message || json.error || `Neon HTTP ${resp.status}` };
+    }
+    return { ok: true, rows: Array.isArray(json.rows) ? json.rows : [] };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Neon HTTP SQL failed." };
+  }
+}
+async function ensureNeonSchema(httpSqlUrl, connString) {
+  if (neonSchemaReadyFor === httpSqlUrl) return true;
+  const res = await execNeonSql(
+    httpSqlUrl,
+    connString,
+    `CREATE TABLE IF NOT EXISTS swaribet_records (
+      doc_key TEXT PRIMARY KEY,
+      collection TEXT NOT NULL,
+      doc_id TEXT NOT NULL,
+      payload JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`
+  );
+  if (res.ok) {
+    neonSchemaReadyFor = httpSqlUrl;
+    return true;
+  }
+  return false;
+}
+async function testFreeDbProvider(provider) {
+  const eff = resolveEffective();
+  if (provider === "turso") {
+    if (!eff.turso.configured) {
+      return { ok: false, error: "Enter Turso Database URL and Auth Token first." };
+    }
+    const okSchema = await ensureTursoSchema(eff.turso.baseUrl, eff.turso.token);
+    if (!okSchema) {
+      return { ok: false, error: "Turso rejected credentials or schema creation." };
+    }
+    const probe = await execTursoPipeline(eff.turso.baseUrl, eff.turso.token, [
+      { sql: "SELECT 1 AS ok" }
+    ]);
+    return probe.ok ? { ok: true, message: `Turso (5 GB Free libSQL) connected cleanly at ${safeHostOf(eff.turso.baseUrl)}.` } : { ok: false, error: probe.error || "Turso probe failed." };
+  }
+  if (provider === "neon") {
+    if (!eff.neon.configured) {
+      return { ok: false, error: "Enter Neon Postgres connection string first." };
+    }
+    const okSchema = await ensureNeonSchema(eff.neon.httpSqlUrl, eff.neon.connString);
+    if (!okSchema) {
+      return { ok: false, error: "Neon Serverless HTTP connection or schema setup failed." };
+    }
+    const probe = await execNeonSql(eff.neon.httpSqlUrl, eff.neon.connString, "SELECT 1 AS ok");
+    return probe.ok ? { ok: true, message: `Neon Postgres (1\u201320 GB Free) connected cleanly via HTTPS (${eff.neon.host}).` } : { ok: false, error: probe.error || "Neon probe failed." };
+  }
+  if (!eff.mongodb.configured) {
+    return { ok: false, error: "Enter your MongoDB / Firestore Mongo API connection URI first." };
+  }
+  try {
+    const db = await getMongoClientAndDb(eff.mongodb.uri, eff.mongodb.dbName);
+    await db.command({ ping: 1 });
+    await db.collection("swaribet_records").findOne({ doc_key: "__health_probe__" });
+    return {
+      ok: true,
+      message: `MongoDB connected cleanly (${eff.mongodb.host} / ${eff.mongodb.dbName}).`
+    };
+  } catch (err) {
+    await resetCachedMongoClient();
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "MongoDB connection probe failed."
+    };
+  }
+}
+async function mirrorRecordToFreeDbs(collection, docId, payload) {
+  const eff = resolveEffective();
+  const synced = [];
+  const failed = [];
+  if (!eff.turso.configured && !eff.neon.configured && !eff.mongodb.configured) {
+    return { synced, failed };
+  }
+  const cleanCol = String(collection || "default").slice(0, 64);
+  const cleanId = String(docId || "default").slice(0, 140);
+  const docKey = `${cleanCol}:${cleanId}`;
+  const updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const serialized = JSON.stringify(payload ?? {});
+  const tasks = [];
+  if (eff.turso.configured) {
+    tasks.push(
+      (async () => {
+        const schemaOk = await ensureTursoSchema(eff.turso.baseUrl, eff.turso.token);
+        if (!schemaOk) {
+          failed.push("turso");
+          return;
+        }
+        const res = await execTursoPipeline(eff.turso.baseUrl, eff.turso.token, [
+          {
+            sql: `INSERT INTO swaribet_records (doc_key, collection, doc_id, payload, updated_at)
+                  VALUES (?, ?, ?, ?, ?)
+                  ON CONFLICT(doc_key) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at`,
+            args: [
+              { type: "text", value: docKey },
+              { type: "text", value: cleanCol },
+              { type: "text", value: cleanId },
+              { type: "text", value: serialized },
+              { type: "text", value: updatedAt }
+            ]
+          }
+        ]);
+        if (res.ok) synced.push("turso");
+        else failed.push("turso");
+      })()
+    );
+  }
+  if (eff.neon.configured) {
+    tasks.push(
+      (async () => {
+        const schemaOk = await ensureNeonSchema(eff.neon.httpSqlUrl, eff.neon.connString);
+        if (!schemaOk) {
+          failed.push("neon");
+          return;
+        }
+        const res = await execNeonSql(
+          eff.neon.httpSqlUrl,
+          eff.neon.connString,
+          `INSERT INTO swaribet_records (doc_key, collection, doc_id, payload, updated_at)
+           VALUES ($1, $2, $3, $4::jsonb, $5::timestamptz)
+           ON CONFLICT (doc_key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at`,
+          [docKey, cleanCol, cleanId, serialized, updatedAt]
+        );
+        if (res.ok) synced.push("neon");
+        else failed.push("neon");
+      })()
+    );
+  }
+  if (eff.mongodb.configured) {
+    tasks.push(
+      (async () => {
+        try {
+          const db = await getMongoClientAndDb(eff.mongodb.uri, eff.mongodb.dbName);
+          await db.collection("swaribet_records").updateOne(
+            { doc_key: docKey },
+            {
+              $set: {
+                doc_key: docKey,
+                collection: cleanCol,
+                doc_id: cleanId,
+                payload: payload ?? {},
+                updated_at: updatedAt
+              }
+            },
+            { upsert: true }
+          );
+          synced.push("mongodb");
+        } catch {
+          await resetCachedMongoClient();
+          failed.push("mongodb");
+        }
+      })()
+    );
+  }
+  await Promise.allSettled(tasks);
+  return { synced, failed };
+}
+
+// serverCasinoNeon.ts
+var DEMO_STARTING_BALANCE = 1e4;
+var DATA_DIR = path3.resolve(process.cwd(), "private");
+var LOCAL_STORE_FILE = path3.join(DATA_DIR, "casino_demo_store.json");
+var pool = null;
+var poolConnString = "";
+var schemaInitializedFor = "";
+var localStoreCache = null;
+function resolveNeonConnString() {
+  const eff = getEffectiveNeonConfig();
+  if (eff.configured && eff.connString) {
+    return eff.connString;
+  }
+  const envUrl = (process.env.NEON_DATABASE_URL || process.env.DATABASE_URL || "").trim();
+  if (envUrl.startsWith("postgres://") || envUrl.startsWith("postgresql://")) {
+    return envUrl.startsWith("postgres://") ? `postgresql://${envUrl.slice("postgres://".length)}` : envUrl;
+  }
+  return "";
+}
+function getNeonPool() {
+  const conn = resolveNeonConnString();
+  if (!conn) return null;
+  if (pool && poolConnString === conn) return pool;
+  if (pool) {
+    void pool.end().catch(() => {
+    });
+  }
+  pool = new Pool({
+    connectionString: conn,
+    ssl: { rejectUnauthorized: false },
+    max: 6,
+    idleTimeoutMillis: 2e4,
+    connectionTimeoutMillis: 6e3
+  });
+  poolConnString = conn;
+  schemaInitializedFor = "";
+  return pool;
+}
+async function ensureNeonSchema2() {
+  const activePool = getNeonPool();
+  if (!activePool) return null;
+  if (schemaInitializedFor === poolConnString) return activePool;
+  try {
+    await activePool.query(`
+      CREATE TABLE IF NOT EXISTS casino_demo_wallets (
+        player_key TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL DEFAULT 'Casino Guest',
+        balance NUMERIC(14, 2) NOT NULL DEFAULT 10000.00,
+        total_wagered NUMERIC(16, 2) NOT NULL DEFAULT 0.00,
+        total_won NUMERIC(16, 2) NOT NULL DEFAULT 0.00,
+        rounds_played INTEGER NOT NULL DEFAULT 0,
+        refill_count INTEGER NOT NULL DEFAULT 0,
+        last_refill_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS casino_game_history (
+        id TEXT PRIMARY KEY,
+        player_key TEXT NOT NULL,
+        wallet_mode TEXT NOT NULL DEFAULT 'demo',
+        game_id TEXT NOT NULL,
+        game_title TEXT NOT NULL,
+        engine TEXT NOT NULL,
+        stake NUMERIC(14, 2) NOT NULL,
+        multiplier NUMERIC(12, 4) NOT NULL DEFAULT 0,
+        payout NUMERIC(14, 2) NOT NULL DEFAULT 0,
+        net_profit NUMERIC(14, 2) NOT NULL DEFAULT 0,
+        outcome_summary TEXT NOT NULL,
+        rng_proof_hash TEXT NOT NULL,
+        balance_after NUMERIC(14, 2),
+        metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_casino_game_history_player_created
+        ON casino_game_history (player_key, created_at DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_casino_game_history_game_created
+        ON casino_game_history (game_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS casino_game_settings (
+        game_id TEXT PRIMARY KEY,
+        enabled BOOLEAN NOT NULL DEFAULT TRUE,
+        mode TEXT NOT NULL DEFAULT 'balanced',
+        win_rate_pct INTEGER NOT NULL DEFAULT 44,
+        max_multiplier_cap NUMERIC(14, 2) NOT NULL DEFAULT 30000.00,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    schemaInitializedFor = poolConnString;
+    return activePool;
+  } catch (err) {
+    console.warn(
+      "[CasinoNeon] Neon schema initialization failed, using local durable fallback:",
+      err instanceof Error ? err.message : String(err)
+    );
+    return null;
+  }
+}
+function loadLocalStore() {
+  if (localStoreCache) return localStoreCache;
+  try {
+    if (fs3.existsSync(LOCAL_STORE_FILE)) {
+      const parsed = JSON.parse(fs3.readFileSync(LOCAL_STORE_FILE, "utf8"));
+      localStoreCache = {
+        wallets: parsed.wallets && typeof parsed.wallets === "object" ? parsed.wallets : {},
+        history: Array.isArray(parsed.history) ? parsed.history.slice(0, 600) : [],
+        gameSettings: parsed.gameSettings && typeof parsed.gameSettings === "object" ? parsed.gameSettings : {}
+      };
+      return localStoreCache;
+    }
+  } catch {
+  }
+  localStoreCache = { wallets: {}, history: [], gameSettings: {} };
+  return localStoreCache;
+}
+function saveLocalStore() {
+  if (!localStoreCache) return;
+  try {
+    if (!fs3.existsSync(DATA_DIR)) {
+      fs3.mkdirSync(DATA_DIR, { recursive: true, mode: 448 });
+    }
+    fs3.writeFileSync(LOCAL_STORE_FILE, JSON.stringify(localStoreCache, null, 2), "utf8");
+  } catch {
+  }
+}
+function normalizeDemoPlayerKey(raw) {
+  const clean = String(raw || "").trim();
+  if (/^(uid|demo)_[a-zA-Z0-9_-]{6,72}$/.test(clean)) {
+    return clean;
+  }
+  if (/^uid:[a-zA-Z0-9_-]{6,72}$/.test(clean)) {
+    return clean;
+  }
+  return `demo_${crypto2.createHash("sha256").update(clean || "guest").digest("hex").slice(0, 20)}`;
+}
+function mapWalletRow(row, storageBackend) {
+  return {
+    playerKey: String(row.player_key),
+    displayName: String(row.display_name || "Casino Guest"),
+    balance: Number(Number(row.balance || 0).toFixed(2)),
+    totalWagered: Number(Number(row.total_wagered || 0).toFixed(2)),
+    totalWon: Number(Number(row.total_won || 0).toFixed(2)),
+    roundsPlayed: Number(row.rounds_played || 0),
+    refillCount: Number(row.refill_count || 0),
+    storageBackend,
+    updatedAtIso: row.updated_at ? new Date(String(row.updated_at)).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+function mapHistoryRow(row) {
+  return {
+    id: String(row.id),
+    playerKey: String(row.player_key),
+    walletMode: row.wallet_mode === "real" ? "real" : "demo",
+    gameId: String(row.game_id),
+    gameTitle: String(row.game_title),
+    engine: String(row.engine),
+    stake: Number(Number(row.stake || 0).toFixed(2)),
+    multiplier: Number(Number(row.multiplier || 0).toFixed(4)),
+    payout: Number(Number(row.payout || 0).toFixed(2)),
+    netProfit: Number(Number(row.net_profit || 0).toFixed(2)),
+    outcomeSummary: String(row.outcome_summary || ""),
+    rngProofHash: String(row.rng_proof_hash || ""),
+    balanceAfter: row.balance_after === null || row.balance_after === void 0 ? null : Number(Number(row.balance_after).toFixed(2)),
+    createdAtIso: row.created_at ? new Date(String(row.created_at)).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+async function getOrCreateDemoWallet(rawPlayerKey, displayName = "Casino Guest") {
+  const playerKey = normalizeDemoPlayerKey(rawPlayerKey);
+  const safeName = String(displayName || "Casino Guest").trim().slice(0, 60) || "Casino Guest";
+  const db = await ensureNeonSchema2();
+  if (db) {
+    try {
+      await db.query(
+        `INSERT INTO casino_demo_wallets (player_key, display_name, balance)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (player_key) DO UPDATE SET display_name = EXCLUDED.display_name`,
+        [playerKey, safeName, DEMO_STARTING_BALANCE]
+      );
+      const res = await db.query(
+        `SELECT * FROM casino_demo_wallets WHERE player_key = $1 LIMIT 1`,
+        [playerKey]
+      );
+      if (res.rows[0]) {
+        return mapWalletRow(res.rows[0], "neon");
+      }
+    } catch (err) {
+      console.warn("[CasinoNeon] getOrCreateDemoWallet Neon error:", err);
+    }
+  }
+  const store = loadLocalStore();
+  if (!store.wallets[playerKey]) {
+    store.wallets[playerKey] = {
+      playerKey,
+      displayName: safeName,
+      balance: DEMO_STARTING_BALANCE,
+      totalWagered: 0,
+      totalWon: 0,
+      roundsPlayed: 0,
+      refillCount: 0,
+      storageBackend: "local",
+      updatedAtIso: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    saveLocalStore();
+  }
+  return { ...store.wallets[playerKey], storageBackend: "local" };
+}
+async function refillDemoWallet(rawPlayerKey, displayName = "Casino Guest") {
+  const playerKey = normalizeDemoPlayerKey(rawPlayerKey);
+  const safeName = String(displayName || "Casino Guest").trim().slice(0, 60) || "Casino Guest";
+  const db = await ensureNeonSchema2();
+  if (db) {
+    try {
+      const res = await db.query(
+        `INSERT INTO casino_demo_wallets (player_key, display_name, balance, refill_count, last_refill_at, updated_at)
+         VALUES ($1, $2, $3, 1, NOW(), NOW())
+         ON CONFLICT (player_key) DO UPDATE SET
+           balance = GREATEST(casino_demo_wallets.balance, $3),
+           refill_count = casino_demo_wallets.refill_count + 1,
+           last_refill_at = NOW(),
+           updated_at = NOW()
+         RETURNING *`,
+        [playerKey, safeName, DEMO_STARTING_BALANCE]
+      );
+      if (res.rows[0]) {
+        return mapWalletRow(res.rows[0], "neon");
+      }
+    } catch (err) {
+      console.warn("[CasinoNeon] refillDemoWallet Neon error:", err);
+    }
+  }
+  const store = loadLocalStore();
+  const current = await getOrCreateDemoWallet(playerKey, safeName);
+  const nextBalance = Math.max(current.balance, DEMO_STARTING_BALANCE);
+  store.wallets[playerKey] = {
+    ...current,
+    balance: nextBalance,
+    refillCount: current.refillCount + 1,
+    storageBackend: "local",
+    updatedAtIso: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  saveLocalStore();
+  return store.wallets[playerKey];
+}
+async function applyDemoRoundSettlement(params) {
+  const playerKey = normalizeDemoPlayerKey(params.playerKey);
+  const safeName = String(params.displayName || "Casino Guest").trim().slice(0, 60) || "Casino Guest";
+  const stake = Math.max(0, Math.round(Number(params.stake) * 100) / 100);
+  const payout = Math.max(0, Math.round(Number(params.payout) * 100) / 100);
+  const multiplier = Math.max(0, Math.round(Number(params.multiplier) * 1e4) / 1e4);
+  const netProfit = Math.round((payout - stake) * 100) / 100;
+  const histId = `ch_${Date.now().toString(36)}_${crypto2.randomBytes(4).toString("hex")}`;
+  const db = await ensureNeonSchema2();
+  if (db) {
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO casino_demo_wallets (player_key, display_name, balance)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (player_key) DO NOTHING`,
+        [playerKey, safeName, DEMO_STARTING_BALANCE]
+      );
+      const locked = await client.query(
+        `SELECT * FROM casino_demo_wallets WHERE player_key = $1 FOR UPDATE`,
+        [playerKey]
+      );
+      const row = locked.rows[0];
+      const currentBal = Number(row?.balance ?? DEMO_STARTING_BALANCE);
+      if (stake > currentBal + 1e-3) {
+        await client.query("ROLLBACK");
+        return {
+          ok: false,
+          error: `Insufficient demo balance (${currentBal.toFixed(2)} DEMO). Tap Refill Demo Chips.`
+        };
+      }
+      const nextBal2 = Math.max(0, Math.round((currentBal - stake + payout) * 100) / 100);
+      const updated = await client.query(
+        `UPDATE casino_demo_wallets
+         SET balance = $2,
+             total_wagered = total_wagered + $3,
+             total_won = total_won + $4,
+             rounds_played = rounds_played + $5,
+             updated_at = NOW()
+         WHERE player_key = $1
+         RETURNING *`,
+        [playerKey, nextBal2, stake, payout, params.skipHistory ? 0 : 1]
+      );
+      let historyItem2;
+      if (!params.skipHistory) {
+        const ins = await client.query(
+          `INSERT INTO casino_game_history (
+             id, player_key, wallet_mode, game_id, game_title, engine,
+             stake, multiplier, payout, net_profit, outcome_summary,
+             rng_proof_hash, balance_after, metadata_json
+           )
+           VALUES ($1, $2, 'demo', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb)
+           RETURNING *`,
+          [
+            histId,
+            playerKey,
+            params.gameId,
+            params.gameTitle,
+            params.engine,
+            stake,
+            multiplier,
+            payout,
+            netProfit,
+            params.outcomeSummary.slice(0, 220),
+            params.rngProofHash,
+            nextBal2,
+            JSON.stringify(params.metadata || {})
+          ]
+        );
+        if (ins.rows[0]) historyItem2 = mapHistoryRow(ins.rows[0]);
+      }
+      await client.query("COMMIT");
+      return {
+        ok: true,
+        wallet: mapWalletRow(updated.rows[0], "neon"),
+        historyItem: historyItem2
+      };
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {
+      });
+      console.warn("[CasinoNeon] applyDemoRoundSettlement Neon error:", err);
+    } finally {
+      client.release();
+    }
+  }
+  const store = loadLocalStore();
+  const wallet = await getOrCreateDemoWallet(playerKey, safeName);
+  if (stake > wallet.balance + 1e-3) {
+    return {
+      ok: false,
+      error: `Insufficient demo balance (${wallet.balance.toFixed(2)} DEMO). Tap Refill Demo Chips.`
+    };
+  }
+  const nextBal = Math.max(0, Math.round((wallet.balance - stake + payout) * 100) / 100);
+  const updatedWallet = {
+    ...wallet,
+    balance: nextBal,
+    totalWagered: Math.round((wallet.totalWagered + stake) * 100) / 100,
+    totalWon: Math.round((wallet.totalWon + payout) * 100) / 100,
+    roundsPlayed: wallet.roundsPlayed + (params.skipHistory ? 0 : 1),
+    storageBackend: "local",
+    updatedAtIso: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  store.wallets[playerKey] = updatedWallet;
+  let historyItem;
+  if (!params.skipHistory) {
+    historyItem = {
+      id: histId,
+      playerKey,
+      walletMode: "demo",
+      gameId: params.gameId,
+      gameTitle: params.gameTitle,
+      engine: params.engine,
+      stake,
+      multiplier,
+      payout,
+      netProfit,
+      outcomeSummary: params.outcomeSummary.slice(0, 220),
+      rngProofHash: params.rngProofHash,
+      balanceAfter: nextBal,
+      createdAtIso: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    store.history = [historyItem, ...store.history].slice(0, 600);
+  }
+  saveLocalStore();
+  return { ok: true, wallet: updatedWallet, historyItem };
+}
+async function recordCasinoHistoryEntry(params) {
+  const playerKey = normalizeDemoPlayerKey(params.playerKey);
+  const stake = Math.max(0, Math.round(Number(params.stake) * 100) / 100);
+  const payout = Math.max(0, Math.round(Number(params.payout) * 100) / 100);
+  const multiplier = Math.max(0, Math.round(Number(params.multiplier) * 1e4) / 1e4);
+  const netProfit = Math.round((payout - stake) * 100) / 100;
+  const histId = `ch_${Date.now().toString(36)}_${crypto2.randomBytes(4).toString("hex")}`;
+  const db = await ensureNeonSchema2();
+  if (db) {
+    try {
+      const ins = await db.query(
+        `INSERT INTO casino_game_history (
+           id, player_key, wallet_mode, game_id, game_title, engine,
+           stake, multiplier, payout, net_profit, outcome_summary,
+           rng_proof_hash, balance_after, metadata_json
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb)
+         RETURNING *`,
+        [
+          histId,
+          playerKey,
+          params.walletMode,
+          params.gameId,
+          params.gameTitle,
+          params.engine,
+          stake,
+          multiplier,
+          payout,
+          netProfit,
+          params.outcomeSummary.slice(0, 220),
+          params.rngProofHash,
+          typeof params.balanceAfter === "number" ? params.balanceAfter : null,
+          JSON.stringify(params.metadata || {})
+        ]
+      );
+      if (ins.rows[0]) {
+        return mapHistoryRow(ins.rows[0]);
+      }
+    } catch (err) {
+      console.warn("[CasinoNeon] recordCasinoHistoryEntry Neon error:", err);
+    }
+  }
+  const store = loadLocalStore();
+  const item = {
+    id: histId,
+    playerKey,
+    walletMode: params.walletMode,
+    gameId: params.gameId,
+    gameTitle: params.gameTitle,
+    engine: params.engine,
+    stake,
+    multiplier,
+    payout,
+    netProfit,
+    outcomeSummary: params.outcomeSummary.slice(0, 220),
+    rngProofHash: params.rngProofHash,
+    balanceAfter: typeof params.balanceAfter === "number" ? params.balanceAfter : null,
+    createdAtIso: (/* @__PURE__ */ new Date()).toISOString()
+  };
+  store.history = [item, ...store.history].slice(0, 600);
+  saveLocalStore();
+  return item;
+}
+async function getPlayerCasinoHistory(rawPlayerKey, limit = 25) {
+  const playerKey = normalizeDemoPlayerKey(rawPlayerKey);
+  const safeLimit = Math.max(1, Math.min(100, Math.round(limit)));
+  const db = await ensureNeonSchema2();
+  if (db) {
+    try {
+      const res = await db.query(
+        `SELECT * FROM casino_game_history
+         WHERE player_key = $1
+         ORDER BY created_at DESC
+         LIMIT $2`,
+        [playerKey, safeLimit]
+      );
+      return res.rows.map(mapHistoryRow);
+    } catch (err) {
+      console.warn("[CasinoNeon] getPlayerCasinoHistory Neon error:", err);
+    }
+  }
+  const store = loadLocalStore();
+  return store.history.filter((h) => h.playerKey === playerKey).slice(0, safeLimit);
+}
+async function syncCasinoGameSettingsToNeon(entries) {
+  if (!entries.length) return;
+  const store = loadLocalStore();
+  const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+  for (const e of entries) {
+    store.gameSettings[e.gameId] = {
+      enabled: e.enabled,
+      mode: e.mode,
+      winRatePct: e.winRatePct,
+      maxMultiplierCap: e.maxMultiplierCap,
+      updatedAtIso: nowIso
+    };
+  }
+  saveLocalStore();
+  const db = await ensureNeonSchema2();
+  if (!db) return;
+  try {
+    for (const e of entries) {
+      await db.query(
+        `INSERT INTO casino_game_settings (game_id, enabled, mode, win_rate_pct, max_multiplier_cap, updated_at)
+         VALUES ($1, $2, $3, $4, $5, NOW())
+         ON CONFLICT (game_id) DO UPDATE SET
+           enabled = EXCLUDED.enabled,
+           mode = EXCLUDED.mode,
+           win_rate_pct = EXCLUDED.win_rate_pct,
+           max_multiplier_cap = EXCLUDED.max_multiplier_cap,
+           updated_at = NOW()`,
+        [e.gameId, e.enabled, e.mode, e.winRatePct, e.maxMultiplierCap]
+      );
+    }
+  } catch (err) {
+    console.warn("[CasinoNeon] syncCasinoGameSettingsToNeon error:", err);
+  }
+}
+async function loadCasinoGameSettingsFromNeon() {
+  const db = await ensureNeonSchema2();
+  if (db) {
+    try {
+      const res = await db.query(`SELECT * FROM casino_game_settings`);
+      return res.rows.map((r) => ({
+        gameId: String(r.game_id),
+        enabled: Boolean(r.enabled),
+        mode: r.mode === "house_favor" || r.mode === "player_boost" ? r.mode : "balanced",
+        winRatePct: Number(r.win_rate_pct || 44),
+        maxMultiplierCap: Number(r.max_multiplier_cap || 3e4)
+      }));
+    } catch (err) {
+      console.warn("[CasinoNeon] loadCasinoGameSettingsFromNeon error:", err);
+    }
+  }
+  const store = loadLocalStore();
+  return Object.entries(store.gameSettings).map(([gameId, s]) => ({
+    gameId,
+    enabled: s.enabled,
+    mode: s.mode,
+    winRatePct: s.winRatePct,
+    maxMultiplierCap: s.maxMultiplierCap
+  }));
+}
+
 // serverSasaPay.ts
-import crypto2 from "crypto";
-import fs2 from "fs";
-import path2 from "path";
+import crypto3 from "crypto";
+import fs4 from "fs";
+import path4 from "path";
 var SASAPAY_NETWORK_CODES = {
   mpesa: "63902",
   airtel: "63903",
@@ -2270,21 +4362,21 @@ function sanitizeSasaPaySettings(input, fallback = defaultSasaPaySettings()) {
   };
 }
 function createSasaPaySettingsStore(dataDir) {
-  const settingsFile = path2.join(dataDir, "sasapay_config.json");
-  const auditFile = path2.join(dataDir, "financial_audit_log.json");
+  const settingsFile = path4.join(dataDir, "sasapay_config.json");
+  const auditFile = path4.join(dataDir, "financial_audit_log.json");
   let settings = defaultSasaPaySettings();
   let auditLogs = [];
   try {
-    if (fs2.existsSync(settingsFile)) {
-      const parsed = JSON.parse(fs2.readFileSync(settingsFile, "utf8"));
+    if (fs4.existsSync(settingsFile)) {
+      const parsed = JSON.parse(fs4.readFileSync(settingsFile, "utf8"));
       settings = sanitizeSasaPaySettings(parsed, settings);
     }
   } catch {
     settings = defaultSasaPaySettings();
   }
   try {
-    if (fs2.existsSync(auditFile)) {
-      const parsed = JSON.parse(fs2.readFileSync(auditFile, "utf8"));
+    if (fs4.existsSync(auditFile)) {
+      const parsed = JSON.parse(fs4.readFileSync(auditFile, "utf8"));
       if (Array.isArray(parsed)) auditLogs = parsed.slice(0, 500);
     }
   } catch {
@@ -2292,19 +4384,19 @@ function createSasaPaySettingsStore(dataDir) {
   }
   const persistSettings = () => {
     try {
-      if (!fs2.existsSync(dataDir)) fs2.mkdirSync(dataDir, { recursive: true });
+      if (!fs4.existsSync(dataDir)) fs4.mkdirSync(dataDir, { recursive: true });
       const tmp = `${settingsFile}.${process.pid}.tmp`;
-      fs2.writeFileSync(tmp, JSON.stringify(settings, null, 2));
-      fs2.renameSync(tmp, settingsFile);
+      fs4.writeFileSync(tmp, JSON.stringify(settings, null, 2));
+      fs4.renameSync(tmp, settingsFile);
     } catch {
     }
   };
   const persistAudit = () => {
     try {
-      if (!fs2.existsSync(dataDir)) fs2.mkdirSync(dataDir, { recursive: true });
+      if (!fs4.existsSync(dataDir)) fs4.mkdirSync(dataDir, { recursive: true });
       const tmp = `${auditFile}.${process.pid}.tmp`;
-      fs2.writeFileSync(tmp, JSON.stringify(auditLogs.slice(0, 500), null, 2));
-      fs2.renameSync(tmp, auditFile);
+      fs4.writeFileSync(tmp, JSON.stringify(auditLogs.slice(0, 500), null, 2));
+      fs4.renameSync(tmp, auditFile);
     } catch {
     }
   };
@@ -2319,7 +4411,7 @@ function createSasaPaySettingsStore(dataDir) {
     appendAuditLog: (entry) => {
       const row = {
         ...entry,
-        id: `aud_${Date.now().toString(36)}_${crypto2.randomBytes(3).toString("hex")}`,
+        id: `aud_${Date.now().toString(36)}_${crypto3.randomBytes(3).toString("hex")}`,
         createdAtIso: (/* @__PURE__ */ new Date()).toISOString()
       };
       auditLogs = [row, ...auditLogs].slice(0, 500);
@@ -2651,7 +4743,7 @@ function constantTimeHexEqual(a, b) {
   const cleanB = String(b || "").trim().toLowerCase();
   if (!cleanA || !cleanB || cleanA.length !== cleanB.length) return false;
   if (!/^[0-9a-f]+$/.test(cleanA) || !/^[0-9a-f]+$/.test(cleanB)) return false;
-  return crypto2.timingSafeEqual(Buffer.from(cleanA, "hex"), Buffer.from(cleanB, "hex"));
+  return crypto3.timingSafeEqual(Buffer.from(cleanA, "hex"), Buffer.from(cleanB, "hex"));
 }
 function verifySasaPayWebhookSignature(params) {
   const secret = String(params.dedicatedWebhookSecret || "").trim();
@@ -2675,8 +4767,8 @@ function verifySasaPayWebhookSignature(params) {
     };
   }
   const buf = Buffer.isBuffer(params.rawPayload) ? params.rawPayload : Buffer.from(params.rawPayload || "", "utf8");
-  const sha512 = crypto2.createHmac("sha512", secret).update(buf).digest("hex");
-  const sha256 = crypto2.createHmac("sha256", secret).update(buf).digest("hex");
+  const sha512 = crypto3.createHmac("sha512", secret).update(buf).digest("hex");
+  const sha256 = crypto3.createHmac("sha256", secret).update(buf).digest("hex");
   const valid = constantTimeHexEqual(header, sha512) || constantTimeHexEqual(header, sha256);
   if (!valid) {
     return {
@@ -2798,501 +4890,8 @@ function evaluateSasaPayPayoutFloat(params) {
 }
 
 // serverSasaPayAuth.ts
-import crypto3 from "node:crypto";
-import { Pool } from "pg";
-
-// serverFreeExternalDb.ts
-import fs3 from "node:fs";
-import path3 from "node:path";
-import { MongoClient } from "mongodb";
-var PRIVATE_DIR = path3.resolve(process.cwd(), "private");
-var CONFIG_FILE = path3.join(PRIVATE_DIR, "free-db-config.json");
-var REQUEST_TIMEOUT_MS = 1e4;
-var cachedConfig = null;
-var tursoSchemaReadyFor = "";
-var neonSchemaReadyFor = "";
-var cachedMongoClient = null;
-var cachedMongoUriKey = "";
-function ensurePrivateDir() {
-  if (!fs3.existsSync(PRIVATE_DIR)) {
-    fs3.mkdirSync(PRIVATE_DIR, { recursive: true, mode: 448 });
-  }
-}
-function readStoredConfig() {
-  if (cachedConfig) return cachedConfig;
-  try {
-    if (fs3.existsSync(CONFIG_FILE)) {
-      const raw = fs3.readFileSync(CONFIG_FILE, "utf8");
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        cachedConfig = {
-          tursoUrl: typeof parsed.tursoUrl === "string" ? parsed.tursoUrl : void 0,
-          tursoAuthToken: typeof parsed.tursoAuthToken === "string" ? parsed.tursoAuthToken : void 0,
-          neonDatabaseUrl: typeof parsed.neonDatabaseUrl === "string" ? parsed.neonDatabaseUrl : void 0,
-          mongoUri: typeof parsed.mongoUri === "string" ? parsed.mongoUri : void 0,
-          updatedAtIso: typeof parsed.updatedAtIso === "string" ? parsed.updatedAtIso : void 0
-        };
-        return cachedConfig;
-      }
-    }
-  } catch {
-  }
-  cachedConfig = {};
-  return cachedConfig;
-}
-function isDisallowedHost(hostname) {
-  const lower = hostname.trim().toLowerCase();
-  return !lower || lower === "localhost" || lower === "127.0.0.1" || lower === "::1" || lower === "0.0.0.0" || lower.endsWith(".local") || lower.startsWith("10.") || lower.startsWith("192.168.") || /^172\.(1[6-9]|2\d|3[0-1])\./.test(lower) || lower.startsWith("169.254.");
-}
-function normalizeTursoHttpBase(rawUrl) {
-  const clean = rawUrl.trim().replace(/\/+$/, "");
-  if (!clean) return "";
-  const asHttps = clean.startsWith("libsql://") ? `https://${clean.slice("libsql://".length)}` : clean;
-  try {
-    const u = new URL(asHttps);
-    if (u.protocol !== "https:" || isDisallowedHost(u.hostname)) return "";
-    return `${u.protocol}//${u.host}`;
-  } catch {
-    return "";
-  }
-}
-function parseNeonEndpoint(rawConn) {
-  const clean = rawConn.trim();
-  if (!clean) return null;
-  try {
-    const normalized = clean.startsWith("postgres://") ? `postgresql://${clean.slice("postgres://".length)}` : clean;
-    const u = new URL(normalized);
-    if (u.protocol !== "postgresql:" && u.protocol !== "https:" || isDisallowedHost(u.hostname)) {
-      return null;
-    }
-    const httpSqlUrl = `https://${u.hostname}/sql`;
-    return {
-      httpSqlUrl,
-      connString: normalized.startsWith("https://") ? "" : normalized,
-      host: u.hostname
-    };
-  } catch {
-    return null;
-  }
-}
-function parseMongoEndpoint(rawUri) {
-  const clean = rawUri.trim();
-  if (!clean) return null;
-  if (/<username>|<password>/i.test(clean)) return null;
-  if (!clean.startsWith("mongodb://") && !clean.startsWith("mongodb+srv://")) return null;
-  try {
-    const u = new URL(clean);
-    if (!u.hostname || isDisallowedHost(u.hostname)) return null;
-    const rawPath = (u.pathname || "").replace(/^\/+/, "").trim();
-    const dbName = rawPath || (u.hostname.endsWith(".firestore.goog") ? "ai-studio-8ca8d73f-d019-4a23-bafc-1364be878146" : "swaribet");
-    return {
-      uri: clean,
-      host: u.hostname,
-      dbName
-    };
-  } catch {
-    return null;
-  }
-}
-async function resetCachedMongoClient() {
-  const old = cachedMongoClient;
-  cachedMongoClient = null;
-  cachedMongoUriKey = "";
-  if (old) {
-    await old.close().catch(() => {
-    });
-  }
-}
-async function getMongoClientAndDb(uri, dbName) {
-  if (cachedMongoClient && cachedMongoUriKey === uri) {
-    return cachedMongoClient.db(dbName);
-  }
-  await resetCachedMongoClient();
-  const client = new MongoClient(uri, {
-    serverSelectionTimeoutMS: 8e3,
-    connectTimeoutMS: 8e3,
-    socketTimeoutMS: REQUEST_TIMEOUT_MS,
-    maxPoolSize: 5
-  });
-  await client.connect();
-  cachedMongoClient = client;
-  cachedMongoUriKey = uri;
-  return client.db(dbName);
-}
-function resolveEffective() {
-  const s = readStoredConfig();
-  const tursoUrlRaw = (s.tursoUrl || process.env.TURSO_DATABASE_URL || "").trim();
-  const tursoToken = (s.tursoAuthToken || process.env.TURSO_AUTH_TOKEN || "").trim();
-  const neonRaw = (s.neonDatabaseUrl || process.env.NEON_DATABASE_URL || "").trim();
-  const mongoRaw = (s.mongoUri || process.env.MONGODB_URI || process.env.MONGO_URI || process.env.FIRESTORE_MONGODB_URI || "").trim();
-  const tursoBase = normalizeTursoHttpBase(tursoUrlRaw);
-  const neon = parseNeonEndpoint(neonRaw);
-  const mongo = parseMongoEndpoint(mongoRaw);
-  return {
-    turso: {
-      baseUrl: tursoBase,
-      token: tursoToken,
-      configured: Boolean(tursoBase && tursoToken)
-    },
-    neon: {
-      httpSqlUrl: neon?.httpSqlUrl || "",
-      connString: neon?.connString || "",
-      host: neon?.host || "",
-      configured: Boolean(neon?.httpSqlUrl && neon?.connString)
-    },
-    mongodb: {
-      uri: mongo?.uri || "",
-      host: mongo?.host || "",
-      dbName: mongo?.dbName || "",
-      configured: Boolean(mongo?.uri && mongo?.dbName)
-    },
-    updatedAtIso: s.updatedAtIso || ""
-  };
-}
-function getEffectiveNeonConfig() {
-  const eff = resolveEffective();
-  return eff.neon;
-}
-function safeHostOf(urlStr) {
-  if (!urlStr) return "";
-  try {
-    return new URL(urlStr).hostname;
-  } catch {
-    return "";
-  }
-}
-function getFreeDbPublicStatus() {
-  const eff = resolveEffective();
-  const activeCount = [eff.turso.configured, eff.neon.configured, eff.mongodb.configured].filter(Boolean).length;
-  return {
-    turso: {
-      configured: eff.turso.configured,
-      host: safeHostOf(eff.turso.baseUrl),
-      tokenSet: Boolean(eff.turso.token)
-    },
-    neon: {
-      configured: eff.neon.configured,
-      host: eff.neon.host
-    },
-    mongodb: {
-      configured: eff.mongodb.configured,
-      host: eff.mongodb.host,
-      dbName: eff.mongodb.dbName,
-      uriSet: Boolean(eff.mongodb.uri)
-    },
-    activeCount,
-    updatedAtIso: eff.updatedAtIso
-  };
-}
-function saveFreeDbConfig(input) {
-  const current = readStoredConfig();
-  const next = { ...current };
-  if (typeof input.tursoUrl === "string") {
-    const t = input.tursoUrl.trim();
-    if (!t) {
-      delete next.tursoUrl;
-    } else {
-      if (!normalizeTursoHttpBase(t)) {
-        return { ok: false, error: "Turso URL must start with libsql:// or https:// and use a public host." };
-      }
-      next.tursoUrl = t;
-    }
-  }
-  if (typeof input.tursoAuthToken === "string" && input.tursoAuthToken.trim()) {
-    next.tursoAuthToken = input.tursoAuthToken.trim();
-  }
-  if (typeof input.neonDatabaseUrl === "string") {
-    const n = input.neonDatabaseUrl.trim();
-    if (!n) {
-      delete next.neonDatabaseUrl;
-    } else {
-      if (!parseNeonEndpoint(n)) {
-        return { ok: false, error: "Neon URL must be a valid postgres:// / postgresql:// connection string." };
-      }
-      next.neonDatabaseUrl = n;
-    }
-  }
-  if (typeof input.mongoUri === "string") {
-    const m = input.mongoUri.trim();
-    if (!m) {
-      delete next.mongoUri;
-      void resetCachedMongoClient();
-    } else {
-      if (/<username>|<password>/i.test(m)) {
-        return { ok: false, error: "Replace <username> and <password> with your real MongoDB database credentials." };
-      }
-      if (!parseMongoEndpoint(m)) {
-        return { ok: false, error: "MongoDB URI must start with mongodb:// or mongodb+srv:// and use a valid public host." };
-      }
-      next.mongoUri = m;
-      void resetCachedMongoClient();
-    }
-  }
-  next.updatedAtIso = (/* @__PURE__ */ new Date()).toISOString();
-  try {
-    ensurePrivateDir();
-    fs3.writeFileSync(CONFIG_FILE, JSON.stringify(next, null, 2), { encoding: "utf8", mode: 384 });
-    try {
-      fs3.chmodSync(CONFIG_FILE, 384);
-    } catch {
-    }
-    cachedConfig = next;
-    tursoSchemaReadyFor = "";
-    neonSchemaReadyFor = "";
-    return { ok: true, status: getFreeDbPublicStatus() };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Could not persist free DB config."
-    };
-  }
-}
-function clearFreeDbProvider(provider) {
-  const current = { ...readStoredConfig() };
-  if (provider === "turso") {
-    delete current.tursoUrl;
-    delete current.tursoAuthToken;
-    tursoSchemaReadyFor = "";
-  } else if (provider === "neon") {
-    delete current.neonDatabaseUrl;
-    neonSchemaReadyFor = "";
-  } else if (provider === "mongodb") {
-    delete current.mongoUri;
-    void resetCachedMongoClient();
-  }
-  current.updatedAtIso = (/* @__PURE__ */ new Date()).toISOString();
-  try {
-    ensurePrivateDir();
-    fs3.writeFileSync(CONFIG_FILE, JSON.stringify(current, null, 2), { encoding: "utf8", mode: 384 });
-    cachedConfig = current;
-  } catch {
-  }
-  return getFreeDbPublicStatus();
-}
-async function execTursoPipeline(baseUrl, token, statements) {
-  try {
-    const requests = [
-      ...statements.map((stmt) => ({
-        type: "execute",
-        stmt: {
-          sql: stmt.sql,
-          ...stmt.args ? { args: stmt.args } : {}
-        }
-      })),
-      { type: "close" }
-    ];
-    const resp = await fetch(`${baseUrl}/v2/pipeline`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({ requests }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-    });
-    const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      return { ok: false, error: json.error || json.message || `Turso HTTP ${resp.status}` };
-    }
-    const firstErr = json.results?.find((r) => r.type === "error" || r.error);
-    if (firstErr) {
-      return { ok: false, error: firstErr.error?.message || "Turso SQL error" };
-    }
-    const firstRows = json.results?.[0]?.response?.result?.rows;
-    return { ok: true, rows: firstRows };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Turso request failed." };
-  }
-}
-async function ensureTursoSchema(baseUrl, token) {
-  if (tursoSchemaReadyFor === baseUrl) return true;
-  const res = await execTursoPipeline(baseUrl, token, [
-    {
-      sql: "CREATE TABLE IF NOT EXISTS swaribet_records (doc_key TEXT PRIMARY KEY, collection TEXT NOT NULL, doc_id TEXT NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL)"
-    }
-  ]);
-  if (res.ok) {
-    tursoSchemaReadyFor = baseUrl;
-    return true;
-  }
-  return false;
-}
-async function execNeonSql(httpSqlUrl, connString, query, params = []) {
-  try {
-    const resp = await fetch(httpSqlUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Neon-Connection-String": connString
-      },
-      body: JSON.stringify({ query, params }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-    });
-    const json = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      return { ok: false, error: json.message || json.error || `Neon HTTP ${resp.status}` };
-    }
-    return { ok: true, rows: Array.isArray(json.rows) ? json.rows : [] };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Neon HTTP SQL failed." };
-  }
-}
-async function ensureNeonSchema(httpSqlUrl, connString) {
-  if (neonSchemaReadyFor === httpSqlUrl) return true;
-  const res = await execNeonSql(
-    httpSqlUrl,
-    connString,
-    `CREATE TABLE IF NOT EXISTS swaribet_records (
-      doc_key TEXT PRIMARY KEY,
-      collection TEXT NOT NULL,
-      doc_id TEXT NOT NULL,
-      payload JSONB NOT NULL,
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )`
-  );
-  if (res.ok) {
-    neonSchemaReadyFor = httpSqlUrl;
-    return true;
-  }
-  return false;
-}
-async function testFreeDbProvider(provider) {
-  const eff = resolveEffective();
-  if (provider === "turso") {
-    if (!eff.turso.configured) {
-      return { ok: false, error: "Enter Turso Database URL and Auth Token first." };
-    }
-    const okSchema = await ensureTursoSchema(eff.turso.baseUrl, eff.turso.token);
-    if (!okSchema) {
-      return { ok: false, error: "Turso rejected credentials or schema creation." };
-    }
-    const probe = await execTursoPipeline(eff.turso.baseUrl, eff.turso.token, [
-      { sql: "SELECT 1 AS ok" }
-    ]);
-    return probe.ok ? { ok: true, message: `Turso (5 GB Free libSQL) connected cleanly at ${safeHostOf(eff.turso.baseUrl)}.` } : { ok: false, error: probe.error || "Turso probe failed." };
-  }
-  if (provider === "neon") {
-    if (!eff.neon.configured) {
-      return { ok: false, error: "Enter Neon Postgres connection string first." };
-    }
-    const okSchema = await ensureNeonSchema(eff.neon.httpSqlUrl, eff.neon.connString);
-    if (!okSchema) {
-      return { ok: false, error: "Neon Serverless HTTP connection or schema setup failed." };
-    }
-    const probe = await execNeonSql(eff.neon.httpSqlUrl, eff.neon.connString, "SELECT 1 AS ok");
-    return probe.ok ? { ok: true, message: `Neon Postgres (1\u201320 GB Free) connected cleanly via HTTPS (${eff.neon.host}).` } : { ok: false, error: probe.error || "Neon probe failed." };
-  }
-  if (!eff.mongodb.configured) {
-    return { ok: false, error: "Enter your MongoDB / Firestore Mongo API connection URI first." };
-  }
-  try {
-    const db = await getMongoClientAndDb(eff.mongodb.uri, eff.mongodb.dbName);
-    await db.command({ ping: 1 });
-    await db.collection("swaribet_records").findOne({ doc_key: "__health_probe__" });
-    return {
-      ok: true,
-      message: `MongoDB connected cleanly (${eff.mongodb.host} / ${eff.mongodb.dbName}).`
-    };
-  } catch (err) {
-    await resetCachedMongoClient();
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "MongoDB connection probe failed."
-    };
-  }
-}
-async function mirrorRecordToFreeDbs(collection, docId, payload) {
-  const eff = resolveEffective();
-  const synced = [];
-  const failed = [];
-  if (!eff.turso.configured && !eff.neon.configured && !eff.mongodb.configured) {
-    return { synced, failed };
-  }
-  const cleanCol = String(collection || "default").slice(0, 64);
-  const cleanId = String(docId || "default").slice(0, 140);
-  const docKey = `${cleanCol}:${cleanId}`;
-  const updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-  const serialized = JSON.stringify(payload ?? {});
-  const tasks = [];
-  if (eff.turso.configured) {
-    tasks.push(
-      (async () => {
-        const schemaOk = await ensureTursoSchema(eff.turso.baseUrl, eff.turso.token);
-        if (!schemaOk) {
-          failed.push("turso");
-          return;
-        }
-        const res = await execTursoPipeline(eff.turso.baseUrl, eff.turso.token, [
-          {
-            sql: `INSERT INTO swaribet_records (doc_key, collection, doc_id, payload, updated_at)
-                  VALUES (?, ?, ?, ?, ?)
-                  ON CONFLICT(doc_key) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at`,
-            args: [
-              { type: "text", value: docKey },
-              { type: "text", value: cleanCol },
-              { type: "text", value: cleanId },
-              { type: "text", value: serialized },
-              { type: "text", value: updatedAt }
-            ]
-          }
-        ]);
-        if (res.ok) synced.push("turso");
-        else failed.push("turso");
-      })()
-    );
-  }
-  if (eff.neon.configured) {
-    tasks.push(
-      (async () => {
-        const schemaOk = await ensureNeonSchema(eff.neon.httpSqlUrl, eff.neon.connString);
-        if (!schemaOk) {
-          failed.push("neon");
-          return;
-        }
-        const res = await execNeonSql(
-          eff.neon.httpSqlUrl,
-          eff.neon.connString,
-          `INSERT INTO swaribet_records (doc_key, collection, doc_id, payload, updated_at)
-           VALUES ($1, $2, $3, $4::jsonb, $5::timestamptz)
-           ON CONFLICT (doc_key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at`,
-          [docKey, cleanCol, cleanId, serialized, updatedAt]
-        );
-        if (res.ok) synced.push("neon");
-        else failed.push("neon");
-      })()
-    );
-  }
-  if (eff.mongodb.configured) {
-    tasks.push(
-      (async () => {
-        try {
-          const db = await getMongoClientAndDb(eff.mongodb.uri, eff.mongodb.dbName);
-          await db.collection("swaribet_records").updateOne(
-            { doc_key: docKey },
-            {
-              $set: {
-                doc_key: docKey,
-                collection: cleanCol,
-                doc_id: cleanId,
-                payload: payload ?? {},
-                updated_at: updatedAt
-              }
-            },
-            { upsert: true }
-          );
-          synced.push("mongodb");
-        } catch {
-          await resetCachedMongoClient();
-          failed.push("mongodb");
-        }
-      })()
-    );
-  }
-  await Promise.allSettled(tasks);
-  return { synced, failed };
-}
-
-// serverSasaPayAuth.ts
+import crypto4 from "node:crypto";
+import { Pool as Pool2 } from "pg";
 var DEFAULT_SASAPAY_REFRESH_BUFFER_MS = 5 * 60 * 1e3;
 var DEFAULT_SASAPAY_HARD_EXPIRY_SAFETY_MS = 1e4;
 var DEFAULT_SASAPAY_429_BASE_BACKOFF_MS = 15e3;
@@ -3325,14 +4924,14 @@ function maskMerchantCode(code) {
   return `${c.slice(0, 2)}\u2022\u2022\u2022${c.slice(-2)}`;
 }
 function makeSasaPayTokenCacheKey(v1Base, clientId, clientSecret) {
-  const secretHash = crypto3.createHash("sha256").update(clientSecret).digest("hex");
-  return crypto3.createHash("sha256").update(`${v1Base}::${clientId}::${secretHash}`).digest("hex");
+  const secretHash = crypto4.createHash("sha256").update(clientSecret).digest("hex");
+  return crypto4.createHash("sha256").update(`${v1Base}::${clientId}::${secretHash}`).digest("hex");
 }
 function makeSasaPayBalanceCacheKey(environment, merchantCode) {
-  return crypto3.createHash("sha256").update(`${environment}::${merchantCode}`).digest("hex");
+  return crypto4.createHash("sha256").update(`${environment}::${merchantCode}`).digest("hex");
 }
 function advisoryLockKey64(lockKey) {
-  const digest = crypto3.createHash("sha256").update(lockKey).digest();
+  const digest = crypto4.createHash("sha256").update(lockKey).digest();
   return digest.readBigInt64BE(0).toString();
 }
 function parseRetryAfterMs(retryAfterHeader, bodyMessage, nowMs) {
@@ -3409,7 +5008,7 @@ var InMemorySasaPayCacheBackend = class {
     if (existing && existing.lockedUntilMs > now) {
       return null;
     }
-    const ownerId = crypto3.randomBytes(8).toString("hex");
+    const ownerId = crypto4.randomBytes(8).toString("hex");
     this.locks.set(lockKey, { ownerId, lockedUntilMs: now + ttlMs });
     return async () => {
       const cur = this.locks.get(lockKey);
@@ -3482,7 +5081,7 @@ var NeonPostgresSasaPayBackend = class {
       this.pool = null;
     }
     this.poolConnString = connString;
-    this.pool = new Pool({
+    this.pool = new Pool2({
       connectionString: connString,
       max: 5,
       idleTimeoutMillis: 3e4,
@@ -3517,10 +5116,10 @@ var NeonPostgresSasaPayBackend = class {
     if (!neon.configured) {
       return { usedDb: false, rows: [] };
     }
-    const pool = this.getPool(neon.connString);
-    if (pool) {
+    const pool2 = this.getPool(neon.connString);
+    if (pool2) {
       try {
-        const result = await pool.query(query, params);
+        const result = await pool2.query(query, params);
         return { usedDb: true, rows: result.rows || [] };
       } catch {
         this.poolDisabledUntil = Date.now() + 6e4;
@@ -3730,11 +5329,11 @@ var NeonPostgresSasaPayBackend = class {
       return this.l1.acquireDistributedLock(lockKey, ttlMs);
     }
     await this.ensureReady();
-    const pool = this.getPool(neon.connString);
-    if (pool) {
+    const pool2 = this.getPool(neon.connString);
+    if (pool2) {
       let client = null;
       try {
-        client = await pool.connect();
+        client = await pool2.connect();
         const lockId = advisoryLockKey64(lockKey);
         const res2 = await client.query(
           "SELECT pg_try_advisory_lock($1::bigint) AS acquired",
@@ -3763,7 +5362,7 @@ var NeonPostgresSasaPayBackend = class {
         this.poolDisabledUntil = Date.now() + 6e4;
       }
     }
-    const ownerId = crypto3.randomBytes(10).toString("hex");
+    const ownerId = crypto4.randomBytes(10).toString("hex");
     const lockedUntilIso = new Date(Date.now() + ttlMs).toISOString();
     const res = await this.runQuery(
       `INSERT INTO sasapay_distributed_locks (lock_key, owner_id, locked_until, updated_at)
@@ -4389,17 +5988,17 @@ var SasaPayAuthService = class {
 var sharedSasaPayAuthService = new SasaPayAuthService();
 
 // serverFirebaseAdmin.ts
-import fs4 from "fs";
-import path4 from "path";
+import fs5 from "fs";
+import path5 from "path";
 import { fileURLToPath } from "url";
 var __filename = fileURLToPath(import.meta.url);
-var __dirname = path4.dirname(__filename);
-var PRIVATE_DIR2 = path4.resolve(__dirname, "private");
+var __dirname = path5.dirname(__filename);
+var PRIVATE_DIR2 = path5.resolve(__dirname, "private");
 var SERVICE_ACCOUNT_FILENAME = "firebase-service-account.json";
-var SERVICE_ACCOUNT_PATH = path4.resolve(PRIVATE_DIR2, SERVICE_ACCOUNT_FILENAME);
+var SERVICE_ACCOUNT_PATH = path5.resolve(PRIVATE_DIR2, SERVICE_ACCOUNT_FILENAME);
 var FIREBASE_ENV_FILENAME = "firebase-env.json";
-var FIREBASE_ENV_PATH = path4.resolve(PRIVATE_DIR2, FIREBASE_ENV_FILENAME);
-var HTACCESS_PATH = path4.resolve(PRIVATE_DIR2, ".htaccess");
+var FIREBASE_ENV_PATH = path5.resolve(PRIVATE_DIR2, FIREBASE_ENV_FILENAME);
+var HTACCESS_PATH = path5.resolve(PRIVATE_DIR2, ".htaccess");
 var MAX_SERVICE_ACCOUNT_BYTES = 32 * 1024;
 var configSet = false;
 var sdkLoaded = false;
@@ -4420,18 +6019,18 @@ var secondaryAppName = "";
 var serviceAccountAppName = "";
 var serviceAccountProjectId = "";
 function isPathInsidePrivateDir(targetPath) {
-  const resolved = path4.resolve(targetPath);
-  return resolved.startsWith(PRIVATE_DIR2 + path4.sep);
+  const resolved = path5.resolve(targetPath);
+  return resolved.startsWith(PRIVATE_DIR2 + path5.sep);
 }
 function ensurePrivateDirectoryProtected() {
-  if (!fs4.existsSync(PRIVATE_DIR2)) {
-    fs4.mkdirSync(PRIVATE_DIR2, { recursive: true, mode: 448 });
+  if (!fs5.existsSync(PRIVATE_DIR2)) {
+    fs5.mkdirSync(PRIVATE_DIR2, { recursive: true, mode: 448 });
   }
   try {
-    fs4.chmodSync(PRIVATE_DIR2, 448);
+    fs5.chmodSync(PRIVATE_DIR2, 448);
   } catch {
   }
-  if (isPathInsidePrivateDir(HTACCESS_PATH) && !fs4.existsSync(HTACCESS_PATH)) {
+  if (isPathInsidePrivateDir(HTACCESS_PATH) && !fs5.existsSync(HTACCESS_PATH)) {
     const htaccess = [
       "# Block direct HTTP access to private server credentials",
       "<IfModule mod_authz_core.c>",
@@ -4444,7 +6043,7 @@ function ensurePrivateDirectoryProtected() {
       ""
     ].join("\n");
     try {
-      fs4.writeFileSync(HTACCESS_PATH, htaccess, { mode: 384 });
+      fs5.writeFileSync(HTACCESS_PATH, htaccess, { mode: 384 });
     } catch {
     }
   }
@@ -4530,14 +6129,14 @@ function parseEnvServiceAccount(envValue) {
   return null;
 }
 var SECONDARY_SERVICE_ACCOUNT_FILENAME = "firebase-secondary-service-account.json";
-var SECONDARY_SERVICE_ACCOUNT_PATH = path4.resolve(PRIVATE_DIR2, SECONDARY_SERVICE_ACCOUNT_FILENAME);
+var SECONDARY_SERVICE_ACCOUNT_PATH = path5.resolve(PRIVATE_DIR2, SECONDARY_SERVICE_ACCOUNT_FILENAME);
 function readStoredServiceAccount() {
   try {
-    if (isPathInsidePrivateDir(SERVICE_ACCOUNT_PATH) && fs4.existsSync(SERVICE_ACCOUNT_PATH)) {
-      const raw = fs4.readFileSync(SERVICE_ACCOUNT_PATH, "utf8");
+    if (isPathInsidePrivateDir(SERVICE_ACCOUNT_PATH) && fs5.existsSync(SERVICE_ACCOUNT_PATH)) {
+      const raw = fs5.readFileSync(SERVICE_ACCOUNT_PATH, "utf8");
       const validated = validateServiceAccountJson(raw);
       if (validated.ok) {
-        const stats = fs4.statSync(SERVICE_ACCOUNT_PATH);
+        const stats = fs5.statSync(SERVICE_ACCOUNT_PATH);
         return {
           data: validated.data,
           updatedAtIso: stats.mtime.toISOString(),
@@ -4559,11 +6158,11 @@ function readStoredServiceAccount() {
 }
 function readStoredSecondaryServiceAccount() {
   try {
-    if (isPathInsidePrivateDir(SECONDARY_SERVICE_ACCOUNT_PATH) && fs4.existsSync(SECONDARY_SERVICE_ACCOUNT_PATH)) {
-      const raw = fs4.readFileSync(SECONDARY_SERVICE_ACCOUNT_PATH, "utf8");
+    if (isPathInsidePrivateDir(SECONDARY_SERVICE_ACCOUNT_PATH) && fs5.existsSync(SECONDARY_SERVICE_ACCOUNT_PATH)) {
+      const raw = fs5.readFileSync(SECONDARY_SERVICE_ACCOUNT_PATH, "utf8");
       const validated = validateServiceAccountJson(raw);
       if (validated.ok) {
-        const stats = fs4.statSync(SECONDARY_SERVICE_ACCOUNT_PATH);
+        const stats = fs5.statSync(SECONDARY_SERVICE_ACCOUNT_PATH);
         return {
           data: validated.data,
           updatedAtIso: stats.mtime.toISOString(),
@@ -4640,14 +6239,14 @@ async function saveServiceAccountJson(rawInput, target = "primary") {
     return { ok: false, error: "Invalid server credential path." };
   }
   ensurePrivateDirectoryProtected();
-  const tempPath = path4.resolve(PRIVATE_DIR2, `.${destFilename}.${process.pid}.tmp`);
+  const tempPath = path5.resolve(PRIVATE_DIR2, `.${destFilename}.${process.pid}.tmp`);
   if (!isPathInsidePrivateDir(tempPath)) {
     return { ok: false, error: "Invalid temporary credential path." };
   }
-  fs4.writeFileSync(tempPath, JSON.stringify(validated.data, null, 2), { mode: 384 });
-  fs4.renameSync(tempPath, destPath);
+  fs5.writeFileSync(tempPath, JSON.stringify(validated.data, null, 2), { mode: 384 });
+  fs5.renameSync(tempPath, destPath);
   try {
-    fs4.chmodSync(destPath, 384);
+    fs5.chmodSync(destPath, 384);
   } catch {
   }
   await reinitializeAdminSdk();
@@ -4658,8 +6257,8 @@ async function saveServiceAccountJson(rawInput, target = "primary") {
 }
 async function deleteServiceAccountJson(target = "primary") {
   const destPath = target === "secondary" ? SECONDARY_SERVICE_ACCOUNT_PATH : SERVICE_ACCOUNT_PATH;
-  if (isPathInsidePrivateDir(destPath) && fs4.existsSync(destPath)) {
-    fs4.unlinkSync(destPath);
+  if (isPathInsidePrivateDir(destPath) && fs5.existsSync(destPath)) {
+    fs5.unlinkSync(destPath);
   }
   await reinitializeAdminSdk();
   return {
@@ -4694,10 +6293,10 @@ var DEFAULT_SECONDARY_PROJECT_ID = "";
 var DEFAULT_SECONDARY_DATABASE_ID = "";
 function readStoredFirebaseEnv() {
   try {
-    if (!isPathInsidePrivateDir(FIREBASE_ENV_PATH) || !fs4.existsSync(FIREBASE_ENV_PATH)) {
+    if (!isPathInsidePrivateDir(FIREBASE_ENV_PATH) || !fs5.existsSync(FIREBASE_ENV_PATH)) {
       return {};
     }
-    const raw = JSON.parse(fs4.readFileSync(FIREBASE_ENV_PATH, "utf8"));
+    const raw = JSON.parse(fs5.readFileSync(FIREBASE_ENV_PATH, "utf8"));
     return {
       projectId: typeof raw.projectId === "string" ? raw.projectId.trim() : void 0,
       databaseId: typeof raw.databaseId === "string" ? raw.databaseId.trim() : void 0,
@@ -4749,14 +6348,14 @@ async function saveFirebaseEnvSettings(input) {
     return { ok: false, error: "Invalid FIREBASE_SECONDARY_PROJECT_ID format." };
   }
   ensurePrivateDirectoryProtected();
-  const tmpPath = path4.resolve(PRIVATE_DIR2, `.${FIREBASE_ENV_FILENAME}.${process.pid}.tmp`);
+  const tmpPath = path5.resolve(PRIVATE_DIR2, `.${FIREBASE_ENV_FILENAME}.${process.pid}.tmp`);
   if (!isPathInsidePrivateDir(tmpPath) || !isPathInsidePrivateDir(FIREBASE_ENV_PATH)) {
     return { ok: false, error: "Invalid server environment config path." };
   }
-  fs4.writeFileSync(tmpPath, JSON.stringify(next, null, 2), { mode: 384 });
-  fs4.renameSync(tmpPath, FIREBASE_ENV_PATH);
+  fs5.writeFileSync(tmpPath, JSON.stringify(next, null, 2), { mode: 384 });
+  fs5.renameSync(tmpPath, FIREBASE_ENV_PATH);
   try {
-    fs4.chmodSync(FIREBASE_ENV_PATH, 384);
+    fs5.chmodSync(FIREBASE_ENV_PATH, 384);
   } catch {
   }
   currentConfig = {
@@ -5304,12 +6903,12 @@ async function creditDepositTransactionAdmin(params) {
 }
 
 // serverPushService.ts
-import crypto4 from "crypto";
-import fs5 from "fs";
-import path5 from "path";
+import crypto5 from "crypto";
+import fs6 from "fs";
+import path6 from "path";
 import { fileURLToPath as fileURLToPath2 } from "url";
 var __filename2 = fileURLToPath2(import.meta.url);
-var __dirname2 = path5.dirname(__filename2);
+var __dirname2 = path6.dirname(__filename2);
 var PUSH_PROJECT_ID = "gen-lang-client-0944318272";
 var PUSH_SENDER_ID = "1007381340996";
 var PUSH_DOMAIN = "https://swaribet.shop";
@@ -5320,8 +6919,8 @@ var ALL_PUSH_CATEGORIES = [
   "account",
   "announcements"
 ];
-var DATA_DIR = path5.resolve(__dirname2, ".data");
-var STORE_PATH = path5.resolve(DATA_DIR, "push_store.json");
+var DATA_DIR2 = path6.resolve(__dirname2, ".data");
+var STORE_PATH = path6.resolve(DATA_DIR2, "push_store.json");
 var MAX_HISTORY_ITEMS = 120;
 var MAX_ERROR_ITEMS = 150;
 var MAX_FCM_MULTICAST_BATCH = 500;
@@ -5346,16 +6945,16 @@ var localStore = {
 };
 var storeLoaded = false;
 function ensureDataDir() {
-  if (!fs5.existsSync(DATA_DIR)) {
-    fs5.mkdirSync(DATA_DIR, { recursive: true, mode: 448 });
+  if (!fs6.existsSync(DATA_DIR2)) {
+    fs6.mkdirSync(DATA_DIR2, { recursive: true, mode: 448 });
   }
 }
-function loadLocalStore() {
+function loadLocalStore2() {
   if (storeLoaded) return localStore;
   storeLoaded = true;
   try {
-    if (fs5.existsSync(STORE_PATH)) {
-      const parsed = JSON.parse(fs5.readFileSync(STORE_PATH, "utf8"));
+    if (fs6.existsSync(STORE_PATH)) {
+      const parsed = JSON.parse(fs6.readFileSync(STORE_PATH, "utf8"));
       const envVapid = String(process.env.FIREBASE_VAPID_KEY || process.env.VITE_FIREBASE_VAPID_KEY || "").trim();
       localStore = {
         settings: {
@@ -5377,13 +6976,13 @@ function persistLocalStore() {
   try {
     ensureDataDir();
     const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
-    fs5.writeFileSync(tmpPath, JSON.stringify(localStore, null, 2), { mode: 384 });
-    fs5.renameSync(tmpPath, STORE_PATH);
+    fs6.writeFileSync(tmpPath, JSON.stringify(localStore, null, 2), { mode: 384 });
+    fs6.renameSync(tmpPath, STORE_PATH);
   } catch {
   }
 }
 function hashPushToken(token) {
-  return crypto4.createHash("sha256").update(token).digest("hex");
+  return crypto5.createHash("sha256").update(token).digest("hex");
 }
 function maskTokenSuffix(token) {
   const clean = String(token || "").trim();
@@ -5458,7 +7057,7 @@ function normalizePreferences(raw) {
 }
 function sanitizeEventId(raw) {
   const clean = String(raw || "").trim().replace(/[^a-zA-Z0-9._:-]/g, "_").slice(0, 120);
-  return clean || `evt_${Date.now()}_${crypto4.randomBytes(4).toString("hex")}`;
+  return clean || `evt_${Date.now()}_${crypto5.randomBytes(4).toString("hex")}`;
 }
 function sanitizePushUrl(rawUrl) {
   const val = String(rawUrl || "/").trim();
@@ -5523,7 +7122,7 @@ function resolveAbsoluteClickUrl(safeRelativeUrl) {
   return `${PUSH_DOMAIN}${safeRelativeUrl.startsWith("/") ? "" : "/"}${safeRelativeUrl}`;
 }
 async function getPushConfig() {
-  loadLocalStore();
+  loadLocalStore2();
   try {
     const db = await getPrimaryAdminDb();
     if (db) {
@@ -5575,7 +7174,7 @@ async function savePushConfig(input) {
   return { ok: true, settings: nextSettings };
 }
 async function claimIdempotencyKey(eventId, category) {
-  loadLocalStore();
+  loadLocalStore2();
   if (localStore.idempotency[eventId]) {
     return false;
   }
@@ -5624,7 +7223,7 @@ async function updateIdempotencyStatus(eventId, status) {
   }
 }
 async function recordPushHistory(entry) {
-  loadLocalStore();
+  loadLocalStore2();
   localStore.history = [
     entry,
     ...localStore.history.filter((h) => h.eventId !== entry.eventId)
@@ -5639,7 +7238,7 @@ async function recordPushHistory(entry) {
   }
 }
 async function recordPushError(errEntry) {
-  loadLocalStore();
+  loadLocalStore2();
   localStore.errors = [errEntry, ...localStore.errors].slice(0, MAX_ERROR_ITEMS);
   persistLocalStore();
   try {
@@ -5651,7 +7250,7 @@ async function recordPushError(errEntry) {
   }
 }
 async function deleteDeviceByHash(tokenHash) {
-  loadLocalStore();
+  loadLocalStore2();
   delete localStore.devices[tokenHash];
   persistLocalStore();
   try {
@@ -5663,7 +7262,7 @@ async function deleteDeviceByHash(tokenHash) {
   }
 }
 async function loadAllDevices() {
-  loadLocalStore();
+  loadLocalStore2();
   const byHash = /* @__PURE__ */ new Map();
   for (const rec of Object.values(localStore.devices)) {
     byHash.set(rec.tokenHash, rec);
@@ -5697,7 +7296,7 @@ async function registerDeviceToken(params) {
   if (!uid) {
     return { ok: false, error: "Authentication required to register a push device." };
   }
-  loadLocalStore();
+  loadLocalStore2();
   const tokenHash = hashPushToken(token);
   const existing = localStore.devices[tokenHash];
   const isNewDevice = !existing || existing.uid !== uid;
@@ -5850,7 +7449,7 @@ async function sendPushNotification(params) {
   const body = String(params.body || "").trim().slice(0, 260);
   const safeUrl = sanitizePushUrl(params.url);
   const eventId = sanitizeEventId(
-    params.eventId || `${category}_${Date.now()}_${crypto4.randomBytes(4).toString("hex")}`
+    params.eventId || `${category}_${Date.now()}_${crypto5.randomBytes(4).toString("hex")}`
   );
   const targetUids = Array.from(
     new Set((params.targetUids || []).map((u) => String(u || "").trim()).filter(Boolean))
@@ -6092,7 +7691,7 @@ async function sendPushNotification(params) {
           };
           collectedErrors.push(summaryErr);
           await recordPushError({
-            id: `err_${Date.now()}_${crypto4.randomBytes(3).toString("hex")}`,
+            id: `err_${Date.now()}_${crypto5.randomBytes(3).toString("hex")}`,
             eventId,
             category,
             uid: dev.uid,
@@ -6119,7 +7718,7 @@ async function sendPushNotification(params) {
         pruned: false
       });
       await recordPushError({
-        id: `err_${Date.now()}_${crypto4.randomBytes(3).toString("hex")}`,
+        id: `err_${Date.now()}_${crypto5.randomBytes(3).toString("hex")}`,
         eventId,
         category,
         uid: "",
@@ -6343,8 +7942,8 @@ async function getAdminPushOverview() {
 
 // serverEmailService.ts
 import dns from "node:dns";
-import fs6 from "node:fs";
-import path6 from "node:path";
+import fs7 from "node:fs";
+import path7 from "node:path";
 import nodemailer from "nodemailer";
 function escapeHtml(raw) {
   return String(raw || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -6361,12 +7960,12 @@ function sanitizeSafeUrl(rawUrl) {
   }
   return "https://swaribet.shop/";
 }
-var PRIVATE_DIR3 = path6.resolve(process.cwd(), "private");
-var GMAIL_CONFIG_PATH = path6.join(PRIVATE_DIR3, "gmail-config.json");
+var PRIVATE_DIR3 = path7.resolve(process.cwd(), "private");
+var GMAIL_CONFIG_PATH = path7.join(PRIVATE_DIR3, "gmail-config.json");
 function readStoredGmailConfig() {
   try {
-    if (!fs6.existsSync(GMAIL_CONFIG_PATH)) return null;
-    const raw = JSON.parse(fs6.readFileSync(GMAIL_CONFIG_PATH, "utf8"));
+    if (!fs7.existsSync(GMAIL_CONFIG_PATH)) return null;
+    const raw = JSON.parse(fs7.readFileSync(GMAIL_CONFIG_PATH, "utf8"));
     const user = String(raw?.user || "").trim();
     const pass = String(raw?.pass || "").replace(/\s+/g, "").trim();
     if (!user && !pass) return null;
@@ -6395,8 +7994,8 @@ function saveGmailCredentials(input) {
     return { ok: false, error: "Enter your sender Gmail address and 16-char App Password." };
   }
   try {
-    if (!fs6.existsSync(PRIVATE_DIR3)) {
-      fs6.mkdirSync(PRIVATE_DIR3, { recursive: true, mode: 448 });
+    if (!fs7.existsSync(PRIVATE_DIR3)) {
+      fs7.mkdirSync(PRIVATE_DIR3, { recursive: true, mode: 448 });
     }
     const payload = {
       user: nextUser,
@@ -6404,7 +8003,7 @@ function saveGmailCredentials(input) {
       fromName: nextFromName,
       updatedAtIso: (/* @__PURE__ */ new Date()).toISOString()
     };
-    fs6.writeFileSync(GMAIL_CONFIG_PATH, JSON.stringify(payload, null, 2), { mode: 384 });
+    fs7.writeFileSync(GMAIL_CONFIG_PATH, JSON.stringify(payload, null, 2), { mode: 384 });
     cachedTransporter = null;
     cachedTransporterKey = "";
     cachedModeIndex = -1;
@@ -6418,8 +8017,8 @@ function saveGmailCredentials(input) {
 }
 function clearGmailCredentials() {
   try {
-    if (fs6.existsSync(GMAIL_CONFIG_PATH)) {
-      fs6.unlinkSync(GMAIL_CONFIG_PATH);
+    if (fs7.existsSync(GMAIL_CONFIG_PATH)) {
+      fs7.unlinkSync(GMAIL_CONFIG_PATH);
     }
   } catch {
   }
@@ -6712,27 +8311,27 @@ async function sendBulkSwariBetEmails(params) {
 }
 
 // serverFreeAiRouter.ts
-import fs7 from "node:fs";
-import path7 from "node:path";
+import fs8 from "node:fs";
+import path8 from "node:path";
 import { GoogleGenAI } from "@google/genai";
 var GEMINI_PRIMARY_MODEL = "gemini-3.5-flash-lite";
 var DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 var GROQ_FALLBACK_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"];
 var DEFAULT_OPENROUTER_MODEL = "openrouter/free";
-var CONFIG_DIR = path7.resolve(process.cwd(), "private");
-var CONFIG_FILE2 = path7.join(CONFIG_DIR, "free-ai-config.json");
+var CONFIG_DIR = path8.resolve(process.cwd(), "private");
+var CONFIG_FILE2 = path8.join(CONFIG_DIR, "free-ai-config.json");
 var REQUEST_TIMEOUT_MS2 = 18e3;
 var cachedConfig2 = null;
 function ensurePrivateDir2() {
-  if (!fs7.existsSync(CONFIG_DIR)) {
-    fs7.mkdirSync(CONFIG_DIR, { recursive: true, mode: 448 });
+  if (!fs8.existsSync(CONFIG_DIR)) {
+    fs8.mkdirSync(CONFIG_DIR, { recursive: true, mode: 448 });
   }
 }
 function readStoredConfig2() {
   if (cachedConfig2) return cachedConfig2;
   try {
-    if (fs7.existsSync(CONFIG_FILE2)) {
-      const raw = fs7.readFileSync(CONFIG_FILE2, "utf8");
+    if (fs8.existsSync(CONFIG_FILE2)) {
+      const raw = fs8.readFileSync(CONFIG_FILE2, "utf8");
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
         cachedConfig2 = {
@@ -6759,9 +8358,9 @@ function writeStoredConfig(next) {
     ...next.openrouterModel ? { openrouterModel: next.openrouterModel } : {},
     updatedAtIso: (/* @__PURE__ */ new Date()).toISOString()
   };
-  fs7.writeFileSync(CONFIG_FILE2, JSON.stringify(clean, null, 2), { encoding: "utf8", mode: 384 });
+  fs8.writeFileSync(CONFIG_FILE2, JSON.stringify(clean, null, 2), { encoding: "utf8", mode: 384 });
   try {
-    fs7.chmodSync(CONFIG_FILE2, 384);
+    fs8.chmodSync(CONFIG_FILE2, 384);
   } catch {
   }
   cachedConfig2 = clean;
@@ -8518,7 +10117,7 @@ async function fetchAllFreeForeverWorldwideFeeds() {
 }
 
 // serverAstroPay.ts
-import crypto5 from "crypto";
+import crypto6 from "crypto";
 function resolveAstroPayBaseUrl(configuredUrl, env) {
   const clean = String(configuredUrl || "").trim().replace(/\/+$/, "");
   if (clean && clean.startsWith("https://")) {
@@ -8527,7 +10126,7 @@ function resolveAstroPayBaseUrl(configuredUrl, env) {
   return env === "production" ? "https://onetouch-api.astropay.com" : "https://onetouch-api-sandbox.astropay.com";
 }
 function signAstroPayBody(rawBody, secretKey) {
-  return crypto5.createHmac("sha256", String(secretKey || "").trim()).update(rawBody).digest("hex");
+  return crypto6.createHmac("sha256", String(secretKey || "").trim()).update(rawBody).digest("hex");
 }
 function verifyAstroPayWebhookSignature(params) {
   const secret = String(params.secretKey || "").trim();
@@ -8543,7 +10142,7 @@ function verifyAstroPayWebhookSignature(params) {
     const a = Buffer.from(provided, "utf8");
     const b = Buffer.from(expected, "utf8");
     if (a.length !== b.length) return { valid: false, rejected: true };
-    const matched = crypto5.timingSafeEqual(a, b);
+    const matched = crypto6.timingSafeEqual(a, b);
     return { valid: matched, rejected: !matched };
   } catch {
     return { valid: false, rejected: true };
@@ -8726,9 +10325,9 @@ async function checkAstroPayDepositStatus(params) {
 }
 
 // serverWalletLedger.ts
-import crypto6 from "node:crypto";
-import fs8 from "node:fs";
-import path8 from "node:path";
+import crypto7 from "node:crypto";
+import fs9 from "node:fs";
+import path9 from "node:path";
 function toMinorUnits(amount) {
   if (!Number.isFinite(amount)) return NaN;
   return Math.round(amount * 100);
@@ -8742,7 +10341,7 @@ var WalletLedgerEngine = class {
     this.byIdempotencyKey = /* @__PURE__ */ new Map();
     this.balancesCents = /* @__PURE__ */ new Map();
     this.locks = /* @__PURE__ */ new Map();
-    this.filePath = options?.filePath || path8.resolve(process.cwd(), ".data", "wallet_ledger_v2.json");
+    this.filePath = options?.filePath || path9.resolve(process.cwd(), ".data", "wallet_ledger_v2.json");
     this.persistEnabled = options?.persist !== false;
     if (this.persistEnabled) {
       this.loadFromDisk();
@@ -8750,8 +10349,8 @@ var WalletLedgerEngine = class {
   }
   loadFromDisk() {
     try {
-      if (!fs8.existsSync(this.filePath)) return;
-      const raw = fs8.readFileSync(this.filePath, "utf8");
+      if (!fs9.existsSync(this.filePath)) return;
+      const raw = fs9.readFileSync(this.filePath, "utf8");
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return;
       this.entries = [];
@@ -8772,11 +10371,11 @@ var WalletLedgerEngine = class {
   persist() {
     if (!this.persistEnabled) return;
     try {
-      const dir = path8.dirname(this.filePath);
-      if (!fs8.existsSync(dir)) fs8.mkdirSync(dir, { recursive: true });
+      const dir = path9.dirname(this.filePath);
+      if (!fs9.existsSync(dir)) fs9.mkdirSync(dir, { recursive: true });
       const tmp = `${this.filePath}.tmp`;
-      fs8.writeFileSync(tmp, JSON.stringify(this.entries), "utf8");
-      fs8.renameSync(tmp, this.filePath);
+      fs9.writeFileSync(tmp, JSON.stringify(this.entries), "utf8");
+      fs9.renameSync(tmp, this.filePath);
     } catch {
     }
   }
@@ -8810,7 +10409,7 @@ var WalletLedgerEngine = class {
   appendEntry(entry) {
     const full = {
       ...entry,
-      id: `ltx_${Date.now().toString(36)}_${crypto6.randomBytes(4).toString("hex")}`,
+      id: `ltx_${Date.now().toString(36)}_${crypto7.randomBytes(4).toString("hex")}`,
       timestamp: (/* @__PURE__ */ new Date()).toISOString(),
       amount: fromMinorUnits(entry.amountCents),
       previousBalance: fromMinorUnits(entry.previousBalanceCents),
@@ -9319,7 +10918,7 @@ var WalletLedgerEngine = class {
 };
 
 // serverDurableWallet.ts
-import crypto7 from "node:crypto";
+import crypto8 from "node:crypto";
 function wrapFirestoreAdmin(db) {
   return {
     doc(docPath) {
@@ -9383,10 +10982,10 @@ function isValidMinorAmount(cents, allowZero = false) {
   return cents <= MAX_AMOUNT_CENTS;
 }
 function hashKey(raw) {
-  return crypto7.createHash("sha256").update(raw).digest("hex").slice(0, 48);
+  return crypto8.createHash("sha256").update(raw).digest("hex").slice(0, 48);
 }
 function makeTxId(prefix) {
-  return `${prefix}_${Date.now().toString(36)}_${crypto7.randomBytes(5).toString("hex")}`;
+  return `${prefix}_${Date.now().toString(36)}_${crypto8.randomBytes(5).toString("hex")}`;
 }
 function normalizeDocId(raw) {
   return String(raw || "").trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
@@ -10686,13 +12285,13 @@ function redactUrlForLogs(rawUrl) {
 
 // server.ts
 var __filename3 = fileURLToPath3(import.meta.url);
-var __dirname3 = path9.dirname(__filename3);
+var __dirname3 = path10.dirname(__filename3);
 var cache = /* @__PURE__ */ new Map();
 function loadFirebaseConfig() {
   try {
-    const cfgPath = path9.resolve(__dirname3, "firebase-applet-config.json");
-    if (fs9.existsSync(cfgPath)) {
-      const parsed = JSON.parse(fs9.readFileSync(cfgPath, "utf8"));
+    const cfgPath = path10.resolve(__dirname3, "firebase-applet-config.json");
+    if (fs10.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs10.readFileSync(cfgPath, "utf8"));
       return {
         projectId: parsed.projectId || process.env.FIREBASE_PROJECT_ID || "",
         firestoreDatabaseId: parsed.firestoreDatabaseId || "",
@@ -10908,7 +12507,7 @@ async function verifyFirebaseIdToken(token) {
   if (!certPem) {
     throw new Error("Unknown signing key");
   }
-  const verifier = crypto8.createVerify("RSA-SHA256");
+  const verifier = crypto9.createVerify("RSA-SHA256");
   verifier.update(`${headerB64}.${payloadB64}`);
   verifier.end();
   const sigBuf = decodeBase64Url(sigB64);
@@ -10954,10 +12553,10 @@ function requireAdminAuth(req, res, next) {
   }
   next();
 }
-var DATA_DIR2 = path9.resolve(__dirname3, ".data");
-var API_INTEGRATIONS_FILE = path9.join(DATA_DIR2, "api_integrations.json");
-var DEPOSIT_ACCOUNTS_FILE = path9.join(DATA_DIR2, "deposit_accounts.json");
-var MANUAL_DEPOSITS_FILE = path9.join(DATA_DIR2, "manual_deposits.json");
+var DATA_DIR3 = path10.resolve(__dirname3, ".data");
+var API_INTEGRATIONS_FILE = path10.join(DATA_DIR3, "api_integrations.json");
+var DEPOSIT_ACCOUNTS_FILE = path10.join(DATA_DIR3, "deposit_accounts.json");
+var MANUAL_DEPOSITS_FILE = path10.join(DATA_DIR3, "manual_deposits.json");
 function isDisallowedInternalHost2(hostname) {
   const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
   if (!h) return true;
@@ -11268,9 +12867,9 @@ function sanitizeGatewayConfig(provider, raw, existing) {
 }
 var adminIntegrationsStore = defaultAdminIntegrations();
 try {
-  if (fs9.existsSync(API_INTEGRATIONS_FILE)) {
+  if (fs10.existsSync(API_INTEGRATIONS_FILE)) {
     const parsed = JSON.parse(
-      fs9.readFileSync(API_INTEGRATIONS_FILE, "utf8")
+      fs10.readFileSync(API_INTEGRATIONS_FILE, "utf8")
     );
     const defs = defaultAdminIntegrations();
     if (parsed && typeof parsed === "object") {
@@ -11337,8 +12936,8 @@ try {
 function persistAdminIntegrationsSync() {
   adminIntegrationsStore.updatedAtIso = (/* @__PURE__ */ new Date()).toISOString();
   try {
-    if (!fs9.existsSync(DATA_DIR2)) fs9.mkdirSync(DATA_DIR2, { recursive: true });
-    fs9.writeFileSync(
+    if (!fs10.existsSync(DATA_DIR3)) fs10.mkdirSync(DATA_DIR3, { recursive: true });
+    fs10.writeFileSync(
       API_INTEGRATIONS_FILE,
       JSON.stringify(adminIntegrationsStore, null, 2),
       { mode: 384 }
@@ -11352,10 +12951,10 @@ function persistAdminIntegrationsSync() {
   ).catch(() => {
   });
 }
-var PAYMENT_LEDGER_FILE = path9.join(DATA_DIR2, "payment_ledger.json");
-var PAYMENT_CALLBACK_LOGS_FILE = path9.join(DATA_DIR2, "payment_callbacks.json");
+var PAYMENT_LEDGER_FILE = path10.join(DATA_DIR3, "payment_ledger.json");
+var PAYMENT_CALLBACK_LOGS_FILE = path10.join(DATA_DIR3, "payment_callbacks.json");
 var paymentLedger = /* @__PURE__ */ new Map();
-var sasaPayStore = createSasaPaySettingsStore(DATA_DIR2);
+var sasaPayStore = createSasaPaySettingsStore(DATA_DIR3);
 function recordFinancialAudit(entry) {
   const row = sasaPayStore.appendAuditLog(entry);
   void mirrorAdminDocSet("auditLogs", row.id, row).catch(() => {
@@ -11366,9 +12965,9 @@ var onPaymentEntryFinalized = null;
 var onPaymentEntryStatusSeen = null;
 var paymentCallbackLogs = [];
 try {
-  if (fs9.existsSync(PAYMENT_CALLBACK_LOGS_FILE)) {
+  if (fs10.existsSync(PAYMENT_CALLBACK_LOGS_FILE)) {
     const parsedLogs = JSON.parse(
-      fs9.readFileSync(PAYMENT_CALLBACK_LOGS_FILE, "utf8")
+      fs10.readFileSync(PAYMENT_CALLBACK_LOGS_FILE, "utf8")
     );
     if (Array.isArray(parsedLogs)) {
       paymentCallbackLogs.push(...parsedLogs.slice(0, 200));
@@ -11378,7 +12977,7 @@ try {
 }
 function recordPaymentCallbackLog(entry) {
   const logItem = {
-    id: `cb_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`,
+    id: `cb_${Date.now()}_${crypto9.randomBytes(3).toString("hex")}`,
     timestamp: (/* @__PURE__ */ new Date()).toISOString(),
     ...entry,
     reference: String(entry.reference || "").slice(0, 80),
@@ -11388,8 +12987,8 @@ function recordPaymentCallbackLog(entry) {
   paymentCallbackLogs.unshift(logItem);
   if (paymentCallbackLogs.length > 200) paymentCallbackLogs.length = 200;
   try {
-    if (!fs9.existsSync(DATA_DIR2)) fs9.mkdirSync(DATA_DIR2, { recursive: true });
-    fs9.writeFileSync(PAYMENT_CALLBACK_LOGS_FILE, JSON.stringify(paymentCallbackLogs, null, 2));
+    if (!fs10.existsSync(DATA_DIR3)) fs10.mkdirSync(DATA_DIR3, { recursive: true });
+    fs10.writeFileSync(PAYMENT_CALLBACK_LOGS_FILE, JSON.stringify(paymentCallbackLogs, null, 2));
   } catch {
   }
 }
@@ -11398,8 +12997,8 @@ var inFlightDepositCredits = /* @__PURE__ */ new Set();
 var inFlightDepositPromises = /* @__PURE__ */ new Map();
 var inFlightVerificationRefs = /* @__PURE__ */ new Set();
 try {
-  if (fs9.existsSync(PAYMENT_LEDGER_FILE)) {
-    const parsed = JSON.parse(fs9.readFileSync(PAYMENT_LEDGER_FILE, "utf8"));
+  if (fs10.existsSync(PAYMENT_LEDGER_FILE)) {
+    const parsed = JSON.parse(fs10.readFileSync(PAYMENT_LEDGER_FILE, "utf8"));
     if (Array.isArray(parsed)) {
       for (const item of parsed) {
         if (item?.reference) {
@@ -11425,13 +13024,13 @@ try {
 }
 function persistPaymentLedgerSync() {
   try {
-    if (!fs9.existsSync(DATA_DIR2)) fs9.mkdirSync(DATA_DIR2, { recursive: true });
+    if (!fs10.existsSync(DATA_DIR3)) fs10.mkdirSync(DATA_DIR3, { recursive: true });
     const unique = /* @__PURE__ */ new Map();
     for (const entry of paymentLedger.values()) {
       if (entry?.reference) unique.set(entry.reference, entry);
     }
     const list = Array.from(unique.values()).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 600);
-    fs9.writeFileSync(PAYMENT_LEDGER_FILE, JSON.stringify(list, null, 2));
+    fs10.writeFileSync(PAYMENT_LEDGER_FILE, JSON.stringify(list, null, 2));
   } catch {
   }
 }
@@ -11580,8 +13179,8 @@ function normalizeInternationalPhone(raw, requestedCountry, requestedCurrency) {
 }
 var depositAccountsStore = [];
 try {
-  if (fs9.existsSync(DEPOSIT_ACCOUNTS_FILE)) {
-    const parsed = JSON.parse(fs9.readFileSync(DEPOSIT_ACCOUNTS_FILE, "utf8"));
+  if (fs10.existsSync(DEPOSIT_ACCOUNTS_FILE)) {
+    const parsed = JSON.parse(fs10.readFileSync(DEPOSIT_ACCOUNTS_FILE, "utf8"));
     if (Array.isArray(parsed)) {
       depositAccountsStore = parsed;
     }
@@ -11591,8 +13190,8 @@ try {
 }
 var manualDepositsStore = [];
 try {
-  if (fs9.existsSync(MANUAL_DEPOSITS_FILE)) {
-    const parsed = JSON.parse(fs9.readFileSync(MANUAL_DEPOSITS_FILE, "utf8"));
+  if (fs10.existsSync(MANUAL_DEPOSITS_FILE)) {
+    const parsed = JSON.parse(fs10.readFileSync(MANUAL_DEPOSITS_FILE, "utf8"));
     if (Array.isArray(parsed)) {
       manualDepositsStore = parsed;
     }
@@ -11602,15 +13201,15 @@ try {
 }
 function persistDepositAccountsSync() {
   try {
-    if (!fs9.existsSync(DATA_DIR2)) fs9.mkdirSync(DATA_DIR2, { recursive: true });
-    fs9.writeFileSync(DEPOSIT_ACCOUNTS_FILE, JSON.stringify(depositAccountsStore, null, 2), { mode: 384 });
+    if (!fs10.existsSync(DATA_DIR3)) fs10.mkdirSync(DATA_DIR3, { recursive: true });
+    fs10.writeFileSync(DEPOSIT_ACCOUNTS_FILE, JSON.stringify(depositAccountsStore, null, 2), { mode: 384 });
   } catch {
   }
 }
 function persistManualDepositsSync() {
   try {
-    if (!fs9.existsSync(DATA_DIR2)) fs9.mkdirSync(DATA_DIR2, { recursive: true });
-    fs9.writeFileSync(MANUAL_DEPOSITS_FILE, JSON.stringify(manualDepositsStore.slice(0, 500), null, 2), { mode: 384 });
+    if (!fs10.existsSync(DATA_DIR3)) fs10.mkdirSync(DATA_DIR3, { recursive: true });
+    fs10.writeFileSync(MANUAL_DEPOSITS_FILE, JSON.stringify(manualDepositsStore.slice(0, 500), null, 2), { mode: 384 });
   } catch {
   }
 }
@@ -12037,7 +13636,7 @@ function buildSportScoreMatchId(sport, ev, homeName, awayName, startTimeMs) {
   const compKey = String(ev.competition_slug || ev.competition || "").trim().toLowerCase();
   const timeBucket = startTimeMs > 0 ? Math.floor(startTimeMs / 6e4) : 0;
   const hashSeed2 = `${sport}|${ev.url || ""}|${compKey}|${homeName.toLowerCase()}|${awayName.toLowerCase()}|${timeBucket}`;
-  const shortHash = crypto8.createHash("sha1").update(hashSeed2).digest("hex").slice(0, 8);
+  const shortHash = crypto9.createHash("sha1").update(hashSeed2).digest("hex").slice(0, 8);
   return `sc-${sport}-${slugPart || "match"}-${shortHash}`;
 }
 function recordSportScoreOutcome(sport, ev) {
@@ -12444,8 +14043,8 @@ function parseCompetitionListBlock(blockHtml) {
   const linkRe = /<a[^>]+href="(\/football\/competition\/([^/"]+)\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
   let m;
   while ((m = linkRe.exec(blockHtml)) !== null) {
-    const path10 = m[1].trim();
-    if (seen.has(path10)) continue;
+    const path11 = m[1].trim();
+    if (seen.has(path11)) continue;
     const countrySlug = m[2].replace(/-/g, " ");
     const country = countrySlug.replace(/\b\w/g, (c) => c.toUpperCase());
     const inner = m[3];
@@ -12453,10 +14052,10 @@ function parseCompetitionListBlock(blockHtml) {
     const nameMatch = inner.match(/class="sidebar-item_p"[^>]*>([\s\S]*?)<\/span>/i);
     const name = decodeHtmlText(nameMatch ? nameMatch[1] : inner);
     if (!name) continue;
-    seen.add(path10);
+    seen.add(path11);
     items.push({
       name,
-      path: path10,
+      path: path11,
       logo: safeHttpUrl(imgMatch?.[1]),
       country
     });
@@ -12904,12 +14503,12 @@ async function startServer() {
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, serverTime: Date.now() });
   });
-  const dataDir = DATA_DIR2;
-  const sharedSlipsFile = path9.join(dataDir, "shared_slips.json");
+  const dataDir = DATA_DIR3;
+  const sharedSlipsFile = path10.join(dataDir, "shared_slips.json");
   const sharedSlips = /* @__PURE__ */ new Map();
   try {
-    if (fs9.existsSync(sharedSlipsFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(sharedSlipsFile, "utf8"));
+    if (fs10.existsSync(sharedSlipsFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(sharedSlipsFile, "utf8"));
       if (Array.isArray(parsed)) {
         for (const item of parsed) {
           if (item?.code && Array.isArray(item.selections)) {
@@ -12922,8 +14521,8 @@ async function startServer() {
   }
   function persistSharedSlipsSync() {
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
-      fs9.writeFileSync(
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
+      fs10.writeFileSync(
         sharedSlipsFile,
         JSON.stringify(Array.from(sharedSlips.values()).slice(-1500))
       );
@@ -12959,7 +14558,7 @@ async function startServer() {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let code = "SW";
     for (let i = 0; i < 4; i += 1) {
-      code += chars[crypto8.randomInt(0, chars.length)];
+      code += chars[crypto9.randomInt(0, chars.length)];
     }
     sharedSlips.set(code, {
       code,
@@ -12979,15 +14578,15 @@ async function startServer() {
     }
     res.json({ ok: true, ...record, slip: record });
   });
-  const betMetaFile = path9.join(dataDir, "bet_metadata.json");
-  const resolvedFixturesFile = path9.join(dataDir, "resolved_fixtures.json");
-  const adminBetOverridesFile = path9.join(dataDir, "admin_bet_overrides.json");
+  const betMetaFile = path10.join(dataDir, "bet_metadata.json");
+  const resolvedFixturesFile = path10.join(dataDir, "resolved_fixtures.json");
+  const adminBetOverridesFile = path10.join(dataDir, "admin_bet_overrides.json");
   const betMetadataStore = /* @__PURE__ */ new Map();
   const resolvedFixtureStore = /* @__PURE__ */ new Map();
   const adminBetOverridesStore = /* @__PURE__ */ new Map();
   try {
-    if (fs9.existsSync(betMetaFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(betMetaFile, "utf8"));
+    if (fs10.existsSync(betMetaFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(betMetaFile, "utf8"));
       if (Array.isArray(parsed)) {
         for (const item of parsed) {
           if (item?.uid && item?.betId) {
@@ -12996,16 +14595,16 @@ async function startServer() {
         }
       }
     }
-    if (fs9.existsSync(resolvedFixturesFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(resolvedFixturesFile, "utf8"));
+    if (fs10.existsSync(resolvedFixturesFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(resolvedFixturesFile, "utf8"));
       if (Array.isArray(parsed)) {
         for (const [k, v] of parsed) {
           if (k && v) resolvedFixtureStore.set(k, v);
         }
       }
     }
-    if (fs9.existsSync(adminBetOverridesFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(adminBetOverridesFile, "utf8"));
+    if (fs10.existsSync(adminBetOverridesFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(adminBetOverridesFile, "utf8"));
       if (Array.isArray(parsed)) {
         for (const item of parsed) {
           if (item?.uid && item?.betId) {
@@ -13022,16 +14621,16 @@ async function startServer() {
     persistTimer = setTimeout(() => {
       persistTimer = null;
       try {
-        if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
-        fs9.writeFileSync(
+        if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
+        fs10.writeFileSync(
           betMetaFile,
           JSON.stringify(Array.from(betMetadataStore.values()).slice(-2e3))
         );
-        fs9.writeFileSync(
+        fs10.writeFileSync(
           resolvedFixturesFile,
           JSON.stringify(Array.from(resolvedFixtureStore.entries()).slice(-3e3))
         );
-        fs9.writeFileSync(
+        fs10.writeFileSync(
           adminBetOverridesFile,
           JSON.stringify(Array.from(adminBetOverridesStore.values()).slice(-3e3))
         );
@@ -13042,7 +14641,7 @@ async function startServer() {
   function deterministicFinalScore(seedKey, odds, pickLabel, sport) {
     const existing = resolvedFixtureStore.get(seedKey);
     if (existing) return existing;
-    const hashHex = crypto8.createHash("sha256").update(seedKey).digest("hex");
+    const hashHex = crypto9.createHash("sha256").update(seedKey).digest("hex");
     const roll = parseInt(hashHex.slice(0, 8), 16) / 4294967295;
     const hVal = parseInt(hashHex.slice(8, 12), 16);
     const aVal = parseInt(hashHex.slice(12, 16), 16);
@@ -13306,7 +14905,7 @@ async function startServer() {
       };
       const resolveDeterministicVirtualScore = (leg) => {
         const slot = Math.floor((leg.startTimeMs || now) / 6e4);
-        const seedHex = crypto8.createHash("sha256").update(`virtual-ft:${leg.matchId || leg.matchLabel}:${slot}`).digest("hex");
+        const seedHex = crypto9.createHash("sha256").update(`virtual-ft:${leg.matchId || leg.matchLabel}:${slot}`).digest("hex");
         const h1 = parseInt(seedHex.slice(0, 8), 16) / 4294967295;
         const h2 = parseInt(seedHex.slice(8, 16), 16) / 4294967295;
         const goalBuckets = [0, 0, 1, 1, 1, 2, 2, 3, 4];
@@ -13613,11 +15212,11 @@ async function startServer() {
   });
   const UPLOADCARE_CDN_DOMAIN = "https://48uir294af.ucarecd.net";
   const UUID_V4_RE = /^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$/;
-  const uploadsDbFile = path9.join(dataDir, "uploads.json");
+  const uploadsDbFile = path10.join(dataDir, "uploads.json");
   const userUploadsStore = /* @__PURE__ */ new Map();
   try {
-    if (fs9.existsSync(uploadsDbFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(uploadsDbFile, "utf8"));
+    if (fs10.existsSync(uploadsDbFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(uploadsDbFile, "utf8"));
       if (parsed && typeof parsed === "object") {
         for (const [uid, bucket] of Object.entries(parsed)) {
           if (uid && bucket && Array.isArray(bucket.files)) {
@@ -13633,12 +15232,12 @@ async function startServer() {
   }
   function persistUploadsStoreSync() {
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
       const out = {};
       for (const [uid, bucket] of userUploadsStore.entries()) {
         out[uid] = bucket;
       }
-      fs9.writeFileSync(uploadsDbFile, JSON.stringify(out, null, 2));
+      fs10.writeFileSync(uploadsDbFile, JSON.stringify(out, null, 2));
     } catch {
     }
   }
@@ -13746,7 +15345,7 @@ async function startServer() {
       files: bucket.files
     });
   });
-  const siteConfigFile = path9.join(dataDir, "site_config.json");
+  const siteConfigFile = path10.join(dataDir, "site_config.json");
   function sanitizeOpeningAnimation(raw) {
     return raw === "emerald" || raw === "gold" || raw === "none" ? raw : "kinetic";
   }
@@ -13801,7 +15400,7 @@ async function startServer() {
       const url = sanitizeMediaUrl(urlRaw);
       if (!url || seenUrls.has(url)) return;
       seenUrls.add(url);
-      const idHash = crypto8.createHash("sha1").update(url).digest("hex").slice(0, 10);
+      const idHash = crypto9.createHash("sha1").update(url).digest("hex").slice(0, 10);
       const rawStr = typeof idRaw === "string" ? idRaw.trim().slice(0, 64) : "";
       let id = !rawStr || rawStr === "logo_w1000x1000" || seenIds.has(rawStr) ? `logo_${idHash}` : rawStr;
       let suffix = 2;
@@ -13868,8 +15467,8 @@ async function startServer() {
   }
   let siteConfig = defaultSiteConfig();
   try {
-    if (fs9.existsSync(siteConfigFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(siteConfigFile, "utf8"));
+    if (fs10.existsSync(siteConfigFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(siteConfigFile, "utf8"));
       if (parsed && typeof parsed === "object") {
         const megaUrl = sanitizeMediaUrl(parsed.megaJackpotBgUrl);
         const dailyUrl = sanitizeMediaUrl(parsed.dailyJackpotBgUrl);
@@ -13930,11 +15529,11 @@ data: ${JSON.stringify(payload ?? { updatedAtIso: (/* @__PURE__ */ new Date()).t
       }
     }
   }
-  const NOTIFICATIONS_INBOX_FILE = path9.join(dataDir, "notifications_inbox.json");
+  const NOTIFICATIONS_INBOX_FILE = path10.join(dataDir, "notifications_inbox.json");
   const recentBroadcastNotifications = [];
   try {
-    if (fs9.existsSync(NOTIFICATIONS_INBOX_FILE)) {
-      const saved = JSON.parse(fs9.readFileSync(NOTIFICATIONS_INBOX_FILE, "utf8"));
+    if (fs10.existsSync(NOTIFICATIONS_INBOX_FILE)) {
+      const saved = JSON.parse(fs10.readFileSync(NOTIFICATIONS_INBOX_FILE, "utf8"));
       if (Array.isArray(saved)) {
         recentBroadcastNotifications.push(...saved.slice(0, 50));
       }
@@ -13944,10 +15543,10 @@ data: ${JSON.stringify(payload ?? { updatedAtIso: (/* @__PURE__ */ new Date()).t
   const persistNotificationsInboxSync = () => {
     const snapshot = recentBroadcastNotifications.slice(0, 50);
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
       const tmp = `${NOTIFICATIONS_INBOX_FILE}.${process.pid}.tmp`;
-      fs9.writeFileSync(tmp, JSON.stringify(snapshot, null, 2));
-      fs9.renameSync(tmp, NOTIFICATIONS_INBOX_FILE);
+      fs10.writeFileSync(tmp, JSON.stringify(snapshot, null, 2));
+      fs10.renameSync(tmp, NOTIFICATIONS_INBOX_FILE);
     } catch {
     }
     void mirrorAdminDocSet("adminSettings", "notificationsInbox", {
@@ -14003,6 +15602,10 @@ data: ${JSON.stringify(payload ?? { updatedAtIso: (/* @__PURE__ */ new Date()).t
   const casinoEngine = new ServerCasinoControlEngine(dataDir, (publicCfg) => {
     broadcastRealtimeEvent("casinoControl", publicCfg);
   });
+  void loadCasinoGameSettingsFromNeon().then((rows) => {
+    if (rows.length > 0) casinoEngine.hydrateGameSettingsFromNeon(rows);
+  }).catch(() => {
+  });
   function stableJsonStringify(val) {
     if (val === null || typeof val !== "object") return JSON.stringify(val);
     if (Array.isArray(val)) return `[${val.map(stableJsonStringify).join(",")}]`;
@@ -14042,10 +15645,10 @@ data: ${JSON.stringify(payload ?? { updatedAtIso: (/* @__PURE__ */ new Date()).t
     ogAssetCache.clear();
     cache.delete("jackpot_pools_live_v1");
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
       const tmpFile = `${siteConfigFile}.${process.pid}.tmp`;
-      fs9.writeFileSync(tmpFile, JSON.stringify(siteConfig, null, 2));
-      fs9.renameSync(tmpFile, siteConfigFile);
+      fs10.writeFileSync(tmpFile, JSON.stringify(siteConfig, null, 2));
+      fs10.renameSync(tmpFile, siteConfigFile);
     } catch {
     }
     if (broadcast) {
@@ -14325,7 +15928,7 @@ data: ${JSON.stringify(casinoEngine.getPublicConfig())}
       return;
     }
     const record = {
-      id: `notif_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`,
+      id: `notif_${Date.now()}_${crypto9.randomBytes(3).toString("hex")}`,
       title,
       body: message,
       url: safeUrl,
@@ -14455,9 +16058,9 @@ Tone: ${tone}`,
   app.get("/api/ai-post-cover/:theme", (req, res) => {
     const rawTheme = String(req.params.theme || "sports").toLowerCase().replace(/[^a-z]/g, "");
     const fileName = AI_POST_COVER_FILES[rawTheme] || AI_POST_COVER_FILES.sports;
-    const optimizedPath = path9.resolve(__dirname3, "public", "images", "ai", fileName);
-    const imgPath = fs9.existsSync(optimizedPath) ? optimizedPath : path9.resolve(__dirname3, "src", "assets", "images", fileName);
-    if (!fs9.existsSync(imgPath)) {
+    const optimizedPath = path10.resolve(__dirname3, "public", "images", "ai", fileName);
+    const imgPath = fs10.existsSync(optimizedPath) ? optimizedPath : path10.resolve(__dirname3, "src", "assets", "images", fileName);
+    if (!fs10.existsSync(imgPath)) {
       res.status(404).end();
       return;
     }
@@ -14466,10 +16069,10 @@ Tone: ${tone}`,
     res.sendFile(imgPath);
   });
   app.get("/api/ai-images/catalog", (_req, res) => {
-    const mapPath = path9.join(DATA_DIR2, "ai_image_cdn_map.json");
+    const mapPath = path10.join(DATA_DIR3, "ai_image_cdn_map.json");
     try {
-      if (fs9.existsSync(mapPath)) {
-        const items = JSON.parse(fs9.readFileSync(mapPath, "utf8"));
+      if (fs10.existsSync(mapPath)) {
+        const items = JSON.parse(fs10.readFileSync(mapPath, "utf8"));
         res.setHeader("Cache-Control", "public, max-age=300");
         res.json({ ok: true, count: Object.keys(items || {}).length, items });
         return;
@@ -14478,7 +16081,7 @@ Tone: ${tone}`,
     }
     res.json({ ok: true, count: 0, items: {} });
   });
-  const AI_AUTOMATION_FILE = path9.join(DATA_DIR2, "ai_automation.json");
+  const AI_AUTOMATION_FILE = path10.join(DATA_DIR3, "ai_automation.json");
   const aiAutomationState = {
     enabled: true,
     dailyAutoPostEnabled: true,
@@ -14499,8 +16102,8 @@ Tone: ${tone}`,
     logs: []
   };
   try {
-    if (fs9.existsSync(AI_AUTOMATION_FILE)) {
-      const parsed = JSON.parse(fs9.readFileSync(AI_AUTOMATION_FILE, "utf8"));
+    if (fs10.existsSync(AI_AUTOMATION_FILE)) {
+      const parsed = JSON.parse(fs10.readFileSync(AI_AUTOMATION_FILE, "utf8"));
       if (typeof parsed.enabled === "boolean") aiAutomationState.enabled = parsed.enabled;
       if (typeof parsed.dailyAutoPostEnabled === "boolean") aiAutomationState.dailyAutoPostEnabled = parsed.dailyAutoPostEnabled;
       if (typeof parsed.dailyPushEnabled === "boolean") aiAutomationState.dailyPushEnabled = parsed.dailyPushEnabled;
@@ -14540,10 +16143,10 @@ Tone: ${tone}`,
       updatedAtIso: (/* @__PURE__ */ new Date()).toISOString()
     };
     try {
-      fs9.mkdirSync(DATA_DIR2, { recursive: true });
+      fs10.mkdirSync(DATA_DIR3, { recursive: true });
       const tmp = `${AI_AUTOMATION_FILE}.${process.pid}.tmp`;
-      fs9.writeFileSync(tmp, JSON.stringify(payload, null, 2));
-      fs9.renameSync(tmp, AI_AUTOMATION_FILE);
+      fs10.writeFileSync(tmp, JSON.stringify(payload, null, 2));
+      fs10.renameSync(tmp, AI_AUTOMATION_FILE);
     } catch {
     }
     void mirrorAdminDocSet("adminSettings", "aiAutomation", {
@@ -14566,7 +16169,7 @@ Tone: ${tone}`,
     }).catch(() => {
     });
   }
-  const SMS_CONFIG_FILE = path9.join(DATA_DIR2, "sms_config.json");
+  const SMS_CONFIG_FILE = path10.join(DATA_DIR3, "sms_config.json");
   const defaultSmsConfig = () => ({
     provider: process.env.AFRICASTALKING_API_KEY ? "africastalking" : process.env.TWILIO_ACCOUNT_SID ? "twilio" : "none",
     atUsername: String(process.env.AFRICASTALKING_USERNAME || "").trim(),
@@ -14585,8 +16188,8 @@ Tone: ${tone}`,
   });
   let smsConfigStore = defaultSmsConfig();
   try {
-    if (fs9.existsSync(SMS_CONFIG_FILE)) {
-      const parsed = JSON.parse(fs9.readFileSync(SMS_CONFIG_FILE, "utf8"));
+    if (fs10.existsSync(SMS_CONFIG_FILE)) {
+      const parsed = JSON.parse(fs10.readFileSync(SMS_CONFIG_FILE, "utf8"));
       smsConfigStore = { ...smsConfigStore, ...parsed };
     }
   } catch {
@@ -14594,10 +16197,10 @@ Tone: ${tone}`,
   function persistSmsConfigSync(skipMirror = false) {
     smsConfigStore.updatedAtIso = (/* @__PURE__ */ new Date()).toISOString();
     try {
-      fs9.mkdirSync(DATA_DIR2, { recursive: true });
+      fs10.mkdirSync(DATA_DIR3, { recursive: true });
       const tmp = `${SMS_CONFIG_FILE}.${process.pid}.tmp`;
-      fs9.writeFileSync(tmp, JSON.stringify(smsConfigStore, null, 2), { mode: 384 });
-      fs9.renameSync(tmp, SMS_CONFIG_FILE);
+      fs10.writeFileSync(tmp, JSON.stringify(smsConfigStore, null, 2), { mode: 384 });
+      fs10.renameSync(tmp, SMS_CONFIG_FILE);
     } catch {
     }
     if (!skipMirror) {
@@ -14717,11 +16320,11 @@ Tone: ${tone}`,
       error: "SMS provider is not configured. Save Africa's Talking or Twilio credentials in Admin \u2192 Auto SMS Settings."
     };
   }
-  const ADMIN_DIRECT_WITHDRAWALS_FILE = path9.join(DATA_DIR2, "admin_direct_withdrawals.json");
+  const ADMIN_DIRECT_WITHDRAWALS_FILE = path10.join(DATA_DIR3, "admin_direct_withdrawals.json");
   let adminDirectWithdrawals = [];
   try {
-    if (fs9.existsSync(ADMIN_DIRECT_WITHDRAWALS_FILE)) {
-      const parsed = JSON.parse(fs9.readFileSync(ADMIN_DIRECT_WITHDRAWALS_FILE, "utf8"));
+    if (fs10.existsSync(ADMIN_DIRECT_WITHDRAWALS_FILE)) {
+      const parsed = JSON.parse(fs10.readFileSync(ADMIN_DIRECT_WITHDRAWALS_FILE, "utf8"));
       if (Array.isArray(parsed)) adminDirectWithdrawals = parsed.slice(0, 200);
     }
   } catch {
@@ -14729,10 +16332,10 @@ Tone: ${tone}`,
   }
   function persistAdminDirectWithdrawalsSync(latest) {
     try {
-      fs9.mkdirSync(DATA_DIR2, { recursive: true });
+      fs10.mkdirSync(DATA_DIR3, { recursive: true });
       const tmp = `${ADMIN_DIRECT_WITHDRAWALS_FILE}.${process.pid}.tmp`;
-      fs9.writeFileSync(tmp, JSON.stringify(adminDirectWithdrawals.slice(0, 200), null, 2), { mode: 384 });
-      fs9.renameSync(tmp, ADMIN_DIRECT_WITHDRAWALS_FILE);
+      fs10.writeFileSync(tmp, JSON.stringify(adminDirectWithdrawals.slice(0, 200), null, 2), { mode: 384 });
+      fs10.renameSync(tmp, ADMIN_DIRECT_WITHDRAWALS_FILE);
     } catch {
     }
     if (latest) {
@@ -14787,8 +16390,8 @@ Tone: ${tone}`,
             updatedAtIso: String(remoteInt.updatedAtIso || (/* @__PURE__ */ new Date()).toISOString())
           };
           try {
-            if (!fs9.existsSync(DATA_DIR2)) fs9.mkdirSync(DATA_DIR2, { recursive: true });
-            fs9.writeFileSync(API_INTEGRATIONS_FILE, JSON.stringify(adminIntegrationsStore, null, 2), { mode: 384 });
+            if (!fs10.existsSync(DATA_DIR3)) fs10.mkdirSync(DATA_DIR3, { recursive: true });
+            fs10.writeFileSync(API_INTEGRATIONS_FILE, JSON.stringify(adminIntegrationsStore, null, 2), { mode: 384 });
           } catch {
           }
         }
@@ -14858,7 +16461,7 @@ Tone: ${tone}`,
   function recordAiAutomationLog(entry) {
     const full = {
       ...entry,
-      id: `aiauto_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`,
+      id: `aiauto_${Date.now()}_${crypto9.randomBytes(3).toString("hex")}`,
       createdAtIso: (/* @__PURE__ */ new Date()).toISOString()
     };
     aiAutomationState.logs.unshift(full);
@@ -15046,7 +16649,7 @@ ${pushBody}`).trim().slice(0, 900);
       let publishedAdvert;
       if (params.publishAdvert !== false) {
         const advert = {
-          id: `ai_post_${Date.now()}_${crypto8.randomBytes(2).toString("hex")}`,
+          id: `ai_post_${Date.now()}_${crypto9.randomBytes(2).toString("hex")}`,
           badge: postBadge,
           title: postTitle,
           subtitle: postSubtitle,
@@ -15064,7 +16667,7 @@ ${pushBody}`).trim().slice(0, 900);
         publishedAdvert = advert;
       }
       const notifRecord = {
-        id: `notif_ai_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`,
+        id: `notif_ai_${Date.now()}_${crypto9.randomBytes(3).toString("hex")}`,
         title: pushTitle,
         body: pushBody,
         url: targetUrl,
@@ -15264,7 +16867,7 @@ Admin focus topic: ${params.customTopic}` : ""}`;
       if (wantSports) {
         const rawUrl = String(parsed.sportsUrl || "/").trim();
         sportsNotif = {
-          id: `notif_ai_sports_${Date.now()}_${crypto8.randomBytes(2).toString("hex")}`,
+          id: `notif_ai_sports_${Date.now()}_${crypto9.randomBytes(2).toString("hex")}`,
           title: String(parsed.sportsTitle || "Live Sportsbook Odds & Tonight Picks").trim().slice(0, 72),
           body: String(parsed.sportsBody || "Check fresh EAT match odds and multibet markets on SwariBet now.").trim().slice(0, 195),
           url: allowedSportsUrls.has(rawUrl) ? rawUrl : "/",
@@ -15279,7 +16882,7 @@ Admin focus topic: ${params.customTopic}` : ""}`;
       if (wantCasino) {
         const rawUrl = String(parsed.casinoUrl || "/aviator").trim();
         casinoNotif = {
-          id: `notif_ai_casino_${Date.now() + 1}_${crypto8.randomBytes(2).toString("hex")}`,
+          id: `notif_ai_casino_${Date.now() + 1}_${crypto9.randomBytes(2).toString("hex")}`,
           title: String(parsed.casinoTitle || "Aviator & Casino Crash Rounds Live").trim().slice(0, 72),
           body: String(parsed.casinoBody || "Jump into Aviator, Crash & high-payout slots with instant M-Pesa payouts.").trim().slice(0, 195),
           url: allowedCasinoUrls.has(rawUrl) ? rawUrl : "/aviator",
@@ -15682,9 +17285,9 @@ Admin focus topic: ${params.customTopic}` : ""}`;
     } catch {
     }
     try {
-      const localLogoPath = path9.resolve(__dirname3, "public", "logo-512x512.png");
-      if (fs9.existsSync(localLogoPath)) {
-        const rawLogo = fs9.readFileSync(localLogoPath);
+      const localLogoPath = path10.resolve(__dirname3, "public", "logo-512x512.png");
+      if (fs10.existsSync(localLogoPath)) {
+        const rawLogo = fs10.readFileSync(localLogoPath);
         if (isMaskable) {
           const innerSize = Math.round(size * 0.72);
           const inner = await sharp(rawLogo).resize(innerSize, innerSize, { fit: "contain", background: { r: 11, g: 17, b: 27, alpha: 0 } }).png().toBuffer();
@@ -15945,7 +17548,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
       return;
     }
     const slide = {
-      id: `slide_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`,
+      id: `slide_${Date.now()}_${crypto9.randomBytes(3).toString("hex")}`,
       kicker: String(req.body?.kicker || "Promo").trim().slice(0, 40),
       title,
       subtitle: String(req.body?.subtitle || "").trim().slice(0, 220),
@@ -15991,7 +17594,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
       return;
     }
     const advert = {
-      id: `adv_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`,
+      id: `adv_${Date.now()}_${crypto9.randomBytes(3).toString("hex")}`,
       badge: String(req.body?.badge || "Featured").trim().slice(0, 30),
       title,
       subtitle: String(req.body?.subtitle || "").trim().slice(0, 200),
@@ -16034,7 +17637,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     const durationSeconds = Math.max(3, Math.min(30, Math.round(Number(req.body?.durationSeconds) || 3)));
     const repeatSeconds = Math.max(15, Math.min(86400, Math.round(Number(req.body?.repeatSeconds) || 18e3)));
     const flash = {
-      id: `flash_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`,
+      id: `flash_${Date.now()}_${crypto9.randomBytes(3).toString("hex")}`,
       title,
       message,
       imageUrl,
@@ -16070,11 +17673,11 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   const AUTO_WELCOME_BONUS_ENABLED = process.env.WELCOME_BONUS_ENABLED === "true";
   const WELCOME_BONUS_MAX_KES = 1e4;
   const WELCOME_BONUS_CASINO_WAGER_KES = 1e4;
-  const playersMonitorFile = path9.join(dataDir, "players_monitor.json");
+  const playersMonitorFile = path10.join(dataDir, "players_monitor.json");
   const playersMonitorStore = /* @__PURE__ */ new Map();
   try {
-    if (fs9.existsSync(playersMonitorFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(playersMonitorFile, "utf8"));
+    if (fs10.existsSync(playersMonitorFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(playersMonitorFile, "utf8"));
       if (Array.isArray(parsed)) {
         for (const p of parsed) {
           if (p?.uid) {
@@ -16096,15 +17699,15 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   }
   function persistPlayersMonitorSync() {
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
-      fs9.writeFileSync(
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
+      fs10.writeFileSync(
         playersMonitorFile,
         JSON.stringify(Array.from(playersMonitorStore.values()).slice(-1e3), null, 2)
       );
     } catch {
     }
   }
-  const playersWalletFile = path9.join(dataDir, "players_wallet.json");
+  const playersWalletFile = path10.join(dataDir, "players_wallet.json");
   const playersWalletStore = /* @__PURE__ */ new Map();
   function normalizeServerWalletRecord(raw) {
     const balance = Math.max(0, Math.min(5e7, Number(Number(raw.balance || 0).toFixed(2))));
@@ -16154,8 +17757,8 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     };
   }
   try {
-    if (fs9.existsSync(playersWalletFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(playersWalletFile, "utf8"));
+    if (fs10.existsSync(playersWalletFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(playersWalletFile, "utf8"));
       if (Array.isArray(parsed)) {
         for (const w of parsed) {
           if (w?.uid) playersWalletStore.set(w.uid, normalizeServerWalletRecord(w));
@@ -16165,7 +17768,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   } catch {
   }
   const walletLedger = new WalletLedgerEngine({
-    filePath: path9.join(dataDir, "wallet_ledger_v2.json")
+    filePath: path10.join(dataDir, "wallet_ledger_v2.json")
   });
   function hasVerifiedCompletedDeposit(uid) {
     if (!uid) return false;
@@ -16191,14 +17794,14 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   }
   function persistPlayersWalletSync() {
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
       const tmp = `${playersWalletFile}.tmp`;
-      fs9.writeFileSync(
+      fs10.writeFileSync(
         tmp,
         JSON.stringify(Array.from(playersWalletStore.values())),
         "utf8"
       );
-      fs9.renameSync(tmp, playersWalletFile);
+      fs10.renameSync(tmp, playersWalletFile);
     } catch {
     }
   }
@@ -16264,11 +17867,11 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     }
     return map;
   };
-  const adminPayoutsFile = path9.join(dataDir, "admin_payouts.json");
+  const adminPayoutsFile = path10.join(dataDir, "admin_payouts.json");
   let adminPayoutsStore = [];
   try {
-    if (fs9.existsSync(adminPayoutsFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(adminPayoutsFile, "utf8"));
+    if (fs10.existsSync(adminPayoutsFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(adminPayoutsFile, "utf8"));
       if (Array.isArray(parsed)) adminPayoutsStore = parsed.slice(0, 500);
     }
   } catch {
@@ -16276,8 +17879,8 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   }
   function persistAdminPayoutsSync() {
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
-      fs9.writeFileSync(adminPayoutsFile, JSON.stringify(adminPayoutsStore.slice(0, 500), null, 2));
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
+      fs10.writeFileSync(adminPayoutsFile, JSON.stringify(adminPayoutsStore.slice(0, 500), null, 2));
     } catch {
     }
   }
@@ -16742,7 +18345,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
               uid,
               deltaCents: -acct.availableBalance,
               kind: "real",
-              reference: `zero_real_${uid}_${now}_${crypto8.randomBytes(2).toString("hex")}`,
+              reference: `zero_real_${uid}_${now}_${crypto9.randomBytes(2).toString("hex")}`,
               reason: opts.reason,
               actor: opts.actor
             })
@@ -16756,7 +18359,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
               uid,
               deltaCents: -acct.fakeBalance,
               kind: "fake",
-              reference: `zero_fake_${uid}_${now}_${crypto8.randomBytes(2).toString("hex")}`,
+              reference: `zero_fake_${uid}_${now}_${crypto9.randomBytes(2).toString("hex")}`,
               reason: opts.reason,
               actor: opts.actor
             })
@@ -16770,7 +18373,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
       await walletLedger.adminAdjust({
         uid,
         delta: -fromMinorUnits(ledgerCents),
-        reference: `zero_ledger_${uid}_${now}_${crypto8.randomBytes(2).toString("hex")}`,
+        reference: `zero_ledger_${uid}_${now}_${crypto9.randomBytes(2).toString("hex")}`,
         reason: opts.reason,
         actor: opts.actor
       });
@@ -18058,7 +19661,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     }
     res.json({ ok: result.ok, duplicate: Boolean(result.duplicate) });
   });
-  const PHONE_REGISTRY_FILE = path9.join(DATA_DIR2, "phone_account_registry.json");
+  const PHONE_REGISTRY_FILE = path10.join(DATA_DIR3, "phone_account_registry.json");
   const phoneAccountRegistry = /* @__PURE__ */ new Map();
   let phoneRegistrySeeded = false;
   function normalizeCanonicalPhoneKey(raw) {
@@ -18077,8 +19680,8 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   }
   function persistPhoneRegistrySync() {
     try {
-      if (!fs9.existsSync(DATA_DIR2)) fs9.mkdirSync(DATA_DIR2, { recursive: true });
-      fs9.writeFileSync(
+      if (!fs10.existsSync(DATA_DIR3)) fs10.mkdirSync(DATA_DIR3, { recursive: true });
+      fs10.writeFileSync(
         PHONE_REGISTRY_FILE,
         JSON.stringify(Array.from(phoneAccountRegistry.values()), null, 2),
         "utf8"
@@ -18090,8 +19693,8 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     if (phoneRegistrySeeded) return;
     phoneRegistrySeeded = true;
     try {
-      if (fs9.existsSync(PHONE_REGISTRY_FILE)) {
-        const raw = fs9.readFileSync(PHONE_REGISTRY_FILE, "utf8");
+      if (fs10.existsSync(PHONE_REGISTRY_FILE)) {
+        const raw = fs10.readFileSync(PHONE_REGISTRY_FILE, "utf8");
         const list = JSON.parse(raw);
         if (Array.isArray(list)) {
           for (const item of list) {
@@ -18250,11 +19853,11 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     }
     res.json({ ok: true });
   });
-  const playersBetsFile = path9.join(dataDir, "players_bets.json");
+  const playersBetsFile = path10.join(dataDir, "players_bets.json");
   const playersBetsStore = /* @__PURE__ */ new Map();
   try {
-    if (fs9.existsSync(playersBetsFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(playersBetsFile, "utf8"));
+    if (fs10.existsSync(playersBetsFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(playersBetsFile, "utf8"));
       if (parsed && typeof parsed === "object") {
         for (const [uidKey, list] of Object.entries(parsed)) {
           if (uidKey && Array.isArray(list)) {
@@ -18267,9 +19870,9 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   }
   function persistPlayersBetsSync() {
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
       const entries = Array.from(playersBetsStore.entries()).slice(-500);
-      fs9.writeFileSync(playersBetsFile, JSON.stringify(Object.fromEntries(entries), null, 2));
+      fs10.writeFileSync(playersBetsFile, JSON.stringify(Object.fromEntries(entries), null, 2));
     } catch {
     }
   }
@@ -18395,16 +19998,16 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     }
     res.json({ ok: true, wallet: updatedWallet, bet: betRecord });
   });
-  const crashFreeBetsFile = path9.join(dataDir, "crash_free_bets.json");
-  const crashRainFile = path9.join(dataDir, "crash_rain_drops.json");
-  const crashChatFile = path9.join(dataDir, "crash_chat.json");
+  const crashFreeBetsFile = path10.join(dataDir, "crash_free_bets.json");
+  const crashRainFile = path10.join(dataDir, "crash_rain_drops.json");
+  const crashChatFile = path10.join(dataDir, "crash_chat.json");
   const crashFreeBetsStore = /* @__PURE__ */ new Map();
   const crashRainDrops = [];
   const crashChatMessages = [];
   const crashChatRateLimit = /* @__PURE__ */ new Map();
   try {
-    if (fs9.existsSync(crashFreeBetsFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(crashFreeBetsFile, "utf8"));
+    if (fs10.existsSync(crashFreeBetsFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(crashFreeBetsFile, "utf8"));
       if (parsed && typeof parsed === "object") {
         for (const [uidKey, list] of Object.entries(parsed)) {
           if (uidKey && Array.isArray(list)) {
@@ -18416,8 +20019,8 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   } catch {
   }
   try {
-    if (fs9.existsSync(crashRainFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(crashRainFile, "utf8"));
+    if (fs10.existsSync(crashRainFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(crashRainFile, "utf8"));
       if (Array.isArray(parsed)) {
         const now = Date.now();
         crashRainDrops.push(
@@ -18431,8 +20034,8 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   } catch {
   }
   try {
-    if (fs9.existsSync(crashChatFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(crashChatFile, "utf8"));
+    if (fs10.existsSync(crashChatFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(crashChatFile, "utf8"));
       if (Array.isArray(parsed)) {
         crashChatMessages.push(...parsed.slice(-120));
       }
@@ -18441,23 +20044,23 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   }
   function persistCrashFreeBetsSync() {
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
       const entries = Array.from(crashFreeBetsStore.entries()).slice(-1e3);
-      fs9.writeFileSync(crashFreeBetsFile, JSON.stringify(Object.fromEntries(entries), null, 2));
+      fs10.writeFileSync(crashFreeBetsFile, JSON.stringify(Object.fromEntries(entries), null, 2));
     } catch {
     }
   }
   function persistCrashRainSync() {
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
-      fs9.writeFileSync(crashRainFile, JSON.stringify(crashRainDrops.slice(-50), null, 2));
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
+      fs10.writeFileSync(crashRainFile, JSON.stringify(crashRainDrops.slice(-50), null, 2));
     } catch {
     }
   }
   function persistCrashChatSync() {
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
-      fs9.writeFileSync(crashChatFile, JSON.stringify(crashChatMessages.slice(-120), null, 2));
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
+      fs10.writeFileSync(crashChatFile, JSON.stringify(crashChatMessages.slice(-120), null, 2));
     } catch {
     }
   }
@@ -18593,7 +20196,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     }
     persistCrashRainSync();
     const voucher = {
-      id: `fb_${crypto8.randomBytes(6).toString("hex")}`,
+      id: `fb_${crypto9.randomBytes(6).toString("hex")}`,
       uid: authUser.uid,
       amount: drop.amount,
       ...drop.gameId ? { gameId: drop.gameId } : {},
@@ -18635,7 +20238,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     const avatarRaw = Number(req.body?.avatarIdx);
     const avatarIdx = Number.isFinite(avatarRaw) ? Math.abs(Math.floor(avatarRaw)) % 12 : 0;
     const msg = {
-      id: `msg_${crypto8.randomBytes(6).toString("hex")}`,
+      id: `msg_${crypto9.randomBytes(6).toString("hex")}`,
       uid: authUser.uid,
       author: maskPlayerAuthor(authUser.uid, authUser.email, req.body?.displayName),
       avatarIdx,
@@ -18695,7 +20298,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     const created = [];
     for (let i = 0; i < count; i += 1) {
       created.push({
-        id: `fb_${crypto8.randomBytes(6).toString("hex")}`,
+        id: `fb_${crypto9.randomBytes(6).toString("hex")}`,
         uid: targetUid,
         amount,
         ...gameId ? { gameId } : {},
@@ -18737,7 +20340,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     }
     const now = Date.now();
     const drop = {
-      id: `rain_${crypto8.randomBytes(6).toString("hex")}`,
+      id: `rain_${crypto9.randomBytes(6).toString("hex")}`,
       amount,
       totalSlots: slots,
       claimedBy: [],
@@ -18754,7 +20357,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     }
     persistCrashRainSync();
     const chatMsg = {
-      id: `msg_${crypto8.randomBytes(6).toString("hex")}`,
+      id: `msg_${crypto9.randomBytes(6).toString("hex")}`,
       uid: "system",
       author: "SwariBet Rain",
       avatarIdx: 0,
@@ -18822,7 +20425,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
       }
     }
     const signedDelta = action === "deduct" ? -safeAmount : safeAmount;
-    const adjId = `adj_${Date.now().toString(36)}_${crypto8.randomBytes(3).toString("hex")}`;
+    const adjId = `adj_${Date.now().toString(36)}_${crypto9.randomBytes(3).toString("hex")}`;
     const labelPrefix = kind === "fake" ? action === "add" ? "Admin Fake/Promo Credit" : "Admin Fake/Promo Deduction" : action === "add" ? "Admin Real Money Adjustment (+)" : "Admin Real Money Adjustment (-)";
     const finalNote = `${labelPrefix}: ${note}`;
     if (kind === "real") {
@@ -18976,7 +20579,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     const kind = req.body?.kind === "fake" ? "fake" : "real";
     const rawDelta = Number(req.body?.delta);
     const reason = String(req.body?.reason || "").trim().slice(0, 200);
-    const ref = String(req.body?.reference || `adj_${Date.now().toString(36)}_${crypto8.randomBytes(3).toString("hex")}`).trim();
+    const ref = String(req.body?.reference || `adj_${Date.now().toString(36)}_${crypto9.randomBytes(3).toString("hex")}`).trim();
     if (!targetUid || !Number.isFinite(rawDelta) || rawDelta === 0) {
       res.status(400).json({ ok: false, error: "Valid UID and non-zero delta are required." });
       return;
@@ -19284,7 +20887,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
       });
       return;
     }
-    const ref = `admwdr_${Date.now().toString(36)}_${crypto8.randomBytes(3).toString("hex")}`;
+    const ref = `admwdr_${Date.now().toString(36)}_${crypto9.randomBytes(3).toString("hex")}`;
     if (kind === "real") {
       const wRes = await walletLedger.deductWithdrawal({
         uid: targetUid,
@@ -19773,7 +21376,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
       });
       return;
     }
-    const reference = `SWARIADM${Date.now().toString(36).toUpperCase()}${crypto8.randomBytes(2).toString("hex").toUpperCase()}`;
+    const reference = `SWARIADM${Date.now().toString(36).toUpperCase()}${crypto9.randomBytes(2).toString("hex").toUpperCase()}`;
     let usedProvider = providerRaw;
     let status = "pending";
     let receiptNumber;
@@ -19966,16 +21569,26 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
       });
     }
   });
-  const CRASH_VIEWER_TTL_MS = 12e3;
+  const CRASH_VIEWER_TTL_MS = 2e4;
   const crashRoomViewers = /* @__PURE__ */ new Map();
+  const crashViewerLastPruneMs = /* @__PURE__ */ new Map();
+  const crashLiveRoomVersion = /* @__PURE__ */ new Map();
   const crashRoundBetsStore = /* @__PURE__ */ new Map();
   const crashActiveRoundKeyByGame = /* @__PURE__ */ new Map();
   const crashPrevRoundSummaryByGame = /* @__PURE__ */ new Map();
   const crashTopWinsByGame = /* @__PURE__ */ new Map();
-  const crashTopWinsFile = path9.join(dataDir, "crash_top_wins.json");
+  const crashTopWinsFile = path10.join(dataDir, "crash_top_wins.json");
+  const crashRoomBaseCache = /* @__PURE__ */ new Map();
+  function bumpCrashRoomVersion(gameId) {
+    const clean = String(gameId || "").trim().slice(0, 60);
+    if (!clean) return 0;
+    const next = (crashLiveRoomVersion.get(clean) || 0) + 1;
+    crashLiveRoomVersion.set(clean, next);
+    return next;
+  }
   try {
-    if (fs9.existsSync(crashTopWinsFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(crashTopWinsFile, "utf8"));
+    if (fs10.existsSync(crashTopWinsFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(crashTopWinsFile, "utf8"));
       if (parsed && typeof parsed === "object") {
         for (const [gId, list] of Object.entries(parsed)) {
           if (gId && Array.isArray(list)) {
@@ -19991,17 +21604,34 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   }
   function persistCrashTopWinsSync() {
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
       const out = {};
       for (const [gId, list] of crashTopWinsByGame.entries()) {
         out[gId] = list.slice(0, 40);
       }
-      fs9.writeFileSync(crashTopWinsFile, JSON.stringify(out, null, 2));
+      fs10.writeFileSync(crashTopWinsFile, JSON.stringify(out, null, 2));
     } catch {
     }
   }
   function sanitizeViewerId(raw) {
     return String(raw || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+  }
+  function pruneCrashViewersIfDue(gameId, now = Date.now()) {
+    const map = crashRoomViewers.get(gameId);
+    if (!map || map.size === 0) return;
+    const lastPrune = crashViewerLastPruneMs.get(gameId) || 0;
+    if (now - lastPrune < 2e3) return;
+    crashViewerLastPruneMs.set(gameId, now);
+    let removed = 0;
+    for (const [vid, ts] of map.entries()) {
+      if (now - ts > CRASH_VIEWER_TTL_MS) {
+        map.delete(vid);
+        removed += 1;
+      }
+    }
+    if (removed > 0) {
+      bumpCrashRoomVersion(gameId);
+    }
   }
   function touchCrashViewer(gameId, viewerId) {
     const cleanGame = String(gameId || "").trim().slice(0, 60);
@@ -20013,28 +21643,26 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
       crashRoomViewers.set(cleanGame, map);
     }
     const now = Date.now();
+    const isNew = !map.has(cleanViewer);
     map.set(cleanViewer, now);
-    if (map.size > 50) {
-      for (const [vid, ts] of map.entries()) {
-        if (now - ts > CRASH_VIEWER_TTL_MS) map.delete(vid);
-      }
+    pruneCrashViewersIfDue(cleanGame, now);
+    if (isNew) {
+      bumpCrashRoomVersion(cleanGame);
     }
   }
   function removeCrashViewer(gameId, viewerId) {
     const cleanGame = String(gameId || "").trim().slice(0, 60);
     const cleanViewer = sanitizeViewerId(viewerId);
     if (!cleanGame || !cleanViewer) return;
-    crashRoomViewers.get(cleanGame)?.delete(cleanViewer);
+    const deleted = crashRoomViewers.get(cleanGame)?.delete(cleanViewer);
+    if (deleted) {
+      bumpCrashRoomVersion(cleanGame);
+    }
   }
   function getCrashOnlineCount(gameId) {
     const map = crashRoomViewers.get(gameId);
     if (!map) return 0;
-    const now = Date.now();
-    for (const [vid, ts] of map.entries()) {
-      if (now - ts > CRASH_VIEWER_TTL_MS) {
-        map.delete(vid);
-      }
-    }
+    pruneCrashViewersIfDue(gameId, Date.now());
     return map.size;
   }
   function summarizeCrashRoundEntries(entries, viewerId = "", actorKey = "") {
@@ -20074,7 +21702,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
       bets
     };
   }
-  function buildCrashLiveRoomSnapshot(gameId, roundKey, viewerId = "", actorKey = "") {
+  function getCachedCrashRoomBase(gameId, roundKey) {
     const prevKey = crashActiveRoundKeyByGame.get(gameId);
     if (prevKey && prevKey !== roundKey) {
       const prevMap = crashRoundBetsStore.get(prevKey);
@@ -20094,23 +21722,51 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
           crashRoundBetsStore.delete(rk);
         }
       }
+      bumpCrashRoomVersion(gameId);
     }
     crashActiveRoundKeyByGame.set(gameId, roundKey);
-    const activeMap = crashRoundBetsStore.get(roundKey);
-    const activeEntries = activeMap ? Array.from(activeMap.values()) : [];
-    const activeSummary = summarizeCrashRoundEntries(activeEntries, viewerId, actorKey);
-    const onlineCount = Math.max(getCrashOnlineCount(gameId), activeEntries.length > 0 ? new Set(activeEntries.map((e) => e.actorKey)).size : 0);
     const storedPrev = crashPrevRoundSummaryByGame.get(gameId) || null;
     if (storedPrev && storedPrev.crashPoint === null) {
-      storedPrev.crashPoint = casinoEngine.verifyCrashedRound(storedPrev.roundKey);
+      const resolvedPrev = casinoEngine.verifyCrashedRound(storedPrev.roundKey);
+      if (resolvedPrev !== null) {
+        storedPrev.crashPoint = resolvedPrev;
+        bumpCrashRoomVersion(gameId);
+      }
     }
-    const topWins = (crashTopWinsByGame.get(gameId) || []).slice(0, 25);
-    return {
+    const version = crashLiveRoomVersion.get(gameId) || 0;
+    const cached = crashRoomBaseCache.get(gameId);
+    if (cached && cached.version === version && cached.roundKey === roundKey) {
+      return cached;
+    }
+    const activeMap = crashRoundBetsStore.get(roundKey);
+    const activeEntries = activeMap ? Array.from(activeMap.values()) : [];
+    let cashedOutCount = 0;
+    let totalWinKes = 0;
+    const uniqueBetActors = /* @__PURE__ */ new Set();
+    for (const e of activeEntries) {
+      uniqueBetActors.add(e.actorKey);
+      if (e.cashedOutAt !== null) {
+        cashedOutCount += 1;
+        totalWinKes += Number(e.winAmount ?? Math.round(e.stake * e.cashedOutAt)) || 0;
+      }
+    }
+    const sortedEntries = [...activeEntries].sort((a, b) => {
+      const aWon = a.cashedOutAt !== null ? 1 : 0;
+      const bWon = b.cashedOutAt !== null ? 1 : 0;
+      if (aWon !== bWon) return bWon - aWon;
+      if (b.stake !== a.stake) return b.stake - a.stake;
+      return b.placedAtMs - a.placedAtMs;
+    });
+    const onlineCount = Math.max(getCrashOnlineCount(gameId), uniqueBetActors.size);
+    const nextBase = {
+      version,
+      roundKey,
       onlineCount,
-      totalBets: activeSummary.totalBets,
-      cashedOutCount: activeSummary.cashedOutCount,
-      totalWinKes: activeSummary.totalWinKes,
-      bets: activeSummary.bets,
+      totalBets: activeEntries.length,
+      cashedOutCount,
+      totalWinKes: Math.round(totalWinKes * 100) / 100,
+      sortedEntries,
+      topBets: sortedEntries.slice(0, 150),
       previousRound: storedPrev ? {
         roundKey: storedPrev.roundKey,
         crashPoint: storedPrev.crashPoint,
@@ -20119,8 +21775,111 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
         totalWinKes: storedPrev.totalWinKes,
         bets: storedPrev.bets.slice(0, 150)
       } : null,
-      topWins
+      topWins: (crashTopWinsByGame.get(gameId) || []).slice(0, 25)
     };
+    crashRoomBaseCache.set(gameId, nextBase);
+    return nextBase;
+  }
+  function buildCrashLiveRoomSnapshot(gameId, roundKey, viewerId = "", actorKey = "") {
+    const base = getCachedCrashRoomBase(gameId, roundKey);
+    const bets = [];
+    const seenIds = /* @__PURE__ */ new Set();
+    if (viewerId || actorKey) {
+      for (const e of base.sortedEntries) {
+        if (actorKey && e.actorKey === actorKey || viewerId && e.viewerId === viewerId) {
+          seenIds.add(e.id);
+          bets.push({
+            id: e.id,
+            label: e.label,
+            avatarIdx: e.avatarIdx,
+            panel: e.panel,
+            stake: e.stake,
+            cashedOutAt: e.cashedOutAt,
+            winAmount: e.winAmount,
+            isFreeBet: e.isFreeBet,
+            isYou: true
+          });
+        }
+      }
+    }
+    for (const e of base.topBets) {
+      if (bets.length >= 150) break;
+      if (seenIds.has(e.id)) continue;
+      bets.push({
+        id: e.id,
+        label: e.label,
+        avatarIdx: e.avatarIdx,
+        panel: e.panel,
+        stake: e.stake,
+        cashedOutAt: e.cashedOutAt,
+        winAmount: e.winAmount,
+        isFreeBet: e.isFreeBet,
+        isYou: false
+      });
+    }
+    return {
+      onlineCount: base.onlineCount,
+      totalBets: base.totalBets,
+      cashedOutCount: base.cashedOutCount,
+      totalWinKes: base.totalWinKes,
+      bets,
+      previousRound: base.previousRound,
+      topWins: base.topWins
+    };
+  }
+  const crashSseClientsByGame = /* @__PURE__ */ new Map();
+  const crashSseTimersByGame = /* @__PURE__ */ new Map();
+  function ensureCrashStreamTicker(gameId) {
+    if (crashSseTimersByGame.has(gameId)) return;
+    let lastRoundKey = "";
+    let lastPhase = "";
+    const timer = setInterval(() => {
+      const subs = crashSseClientsByGame.get(gameId);
+      if (!subs || subs.size === 0) {
+        clearInterval(timer);
+        crashSseTimersByGame.delete(gameId);
+        return;
+      }
+      const now = Date.now();
+      const state = casinoEngine.getPublicCrashState(gameId, now);
+      const roomBase = getCachedCrashRoomBase(gameId, state.roundKey);
+      const phaseOrRoundChanged = state.roundKey !== lastRoundKey || state.phase !== lastPhase;
+      lastRoundKey = state.roundKey;
+      lastPhase = state.phase;
+      for (const sub of subs) {
+        if (sub.viewerId && now - sub.lastViewerRefreshAtMs >= 8e3) {
+          sub.lastViewerRefreshAtMs = now;
+          const map = crashRoomViewers.get(gameId);
+          if (map) map.set(sub.viewerId, now);
+        }
+      }
+      pruneCrashViewersIfDue(gameId, now);
+      const basePayloadStr = JSON.stringify(state);
+      for (const sub of Array.from(subs)) {
+        const needsRoom = phaseOrRoundChanged || sub.lastRoomVersion !== roomBase.version || now - sub.lastRoomSentAtMs >= 1500;
+        let encoded;
+        if (needsRoom) {
+          sub.lastRoomVersion = roomBase.version;
+          sub.lastRoomSentAtMs = now;
+          const liveRoom = buildCrashLiveRoomSnapshot(gameId, state.roundKey, sub.viewerId);
+          encoded = `event: crashState
+data: ${JSON.stringify({ ...state, liveRoom })}
+
+`;
+        } else {
+          encoded = `event: crashState
+data: ${basePayloadStr}
+
+`;
+        }
+        try {
+          sub.res.write(encoded);
+        } catch {
+          subs.delete(sub);
+        }
+      }
+    }, 85);
+    crashSseTimersByGame.set(gameId, timer);
   }
   async function resolveCrashActor(req) {
     const body = req.body && typeof req.body === "object" ? req.body : {};
@@ -20154,6 +21913,70 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   app.get("/api/casino/public-config", (_req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, config: casinoEngine.getPublicConfig() });
+  });
+  app.get("/api/crash/stream/:gameId", (req, res) => {
+    const gameId = String(req.params.gameId || "aviator").trim().slice(0, 60);
+    const viewerId = sanitizeViewerId(req.query.viewerId);
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+    if (viewerId) {
+      touchCrashViewer(gameId, viewerId);
+    }
+    let subs = crashSseClientsByGame.get(gameId);
+    if (!subs) {
+      subs = /* @__PURE__ */ new Set();
+      crashSseClientsByGame.set(gameId, subs);
+    }
+    const now = Date.now();
+    const state = casinoEngine.getPublicCrashState(gameId, now);
+    const liveRoom = buildCrashLiveRoomSnapshot(gameId, state.roundKey, viewerId);
+    const roomVer = crashLiveRoomVersion.get(gameId) || 0;
+    const subscriber = {
+      res,
+      viewerId,
+      lastRoomVersion: roomVer,
+      lastRoomSentAtMs: now,
+      lastViewerRefreshAtMs: now
+    };
+    subs.add(subscriber);
+    try {
+      res.write(`event: crashState
+data: ${JSON.stringify({ ...state, liveRoom })}
+
+`);
+    } catch {
+      subs.delete(subscriber);
+      return;
+    }
+    ensureCrashStreamTicker(gameId);
+    req.on("close", () => {
+      subs?.delete(subscriber);
+      if (viewerId) {
+        let stillConnected = false;
+        if (subs) {
+          for (const other of subs) {
+            if (other.viewerId === viewerId) {
+              stillConnected = true;
+              break;
+            }
+          }
+        }
+        if (!stillConnected) {
+          removeCrashViewer(gameId, viewerId);
+        }
+      }
+      if (subs && subs.size === 0) {
+        const t = crashSseTimersByGame.get(gameId);
+        if (t) {
+          clearInterval(t);
+          crashSseTimersByGame.delete(gameId);
+        }
+        crashSseClientsByGame.delete(gameId);
+      }
+    });
   });
   app.get("/api/crash/public-state/:gameId", (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -20227,6 +22050,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
       cashedOutAtMs: existing?.cashedOutAtMs ?? null
     };
     roundMap.set(entryKey, entry);
+    bumpCrashRoomVersion(gameId);
     broadcastRealtimeEvent("crashLiveRoom", { gameId, roundKey });
     res.json({ ok: true, id: entry.id, totalBets: roundMap.size });
   });
@@ -20243,6 +22067,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     const roundMap = crashRoundBetsStore.get(roundKey);
     if (roundMap) {
       roundMap.delete(`${actorKey}:${panel}`);
+      bumpCrashRoomVersion(gameId);
       broadcastRealtimeEvent("crashLiveRoom", { gameId, roundKey });
     }
     res.json({ ok: true, totalBets: roundMap ? roundMap.size : 0 });
@@ -20301,6 +22126,7 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     const mergedTop = [winEntry, ...prevTop.filter((w) => w.id !== winEntry.id)].sort((a, b) => b.winAmount - a.winAmount).slice(0, 40);
     crashTopWinsByGame.set(gameId, mergedTop);
     persistCrashTopWinsSync();
+    bumpCrashRoomVersion(gameId);
     broadcastRealtimeEvent("crashLiveRoom", { gameId, roundKey });
     res.json({ ok: true, id: updated.id, winAmount });
   });
@@ -20316,6 +22142,366 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
       return;
     }
     res.json({ ok: true, roundKey, crashPoint });
+  });
+  async function resolveCasinoPlayerKey(req) {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const rawKey = typeof body.playerKey === "string" ? body.playerKey : String(req.query.playerKey || "");
+    const authHeader = String(req.headers.authorization || "");
+    if (authHeader.startsWith("Bearer ")) {
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        try {
+          const verified = await verifyFirebaseIdToken(token);
+          if (verified?.uid) {
+            return {
+              playerKey: normalizeDemoPlayerKey(`uid_${verified.uid}`),
+              displayName: verified.name || (verified.email ? verified.email.split("@")[0] : "SwariBet Player")
+            };
+          }
+        } catch {
+        }
+      }
+    }
+    return {
+      playerKey: normalizeDemoPlayerKey(rawKey || req.ip || "guest"),
+      displayName: "Demo Player"
+    };
+  }
+  app.get("/api/casino/demo-wallet", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const { playerKey, displayName } = await resolveCasinoPlayerKey(req);
+      const wallet = await getOrCreateDemoWallet(playerKey, displayName);
+      const history = await getPlayerCasinoHistory(playerKey, 20);
+      res.json({ ok: true, wallet, history });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : "Failed to load demo wallet." });
+    }
+  });
+  app.post("/api/casino/demo-wallet/refill", async (req, res) => {
+    try {
+      const { playerKey, displayName } = await resolveCasinoPlayerKey(req);
+      const wallet = await refillDemoWallet(playerKey, displayName);
+      const history = await getPlayerCasinoHistory(playerKey, 20);
+      res.json({ ok: true, wallet, history });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : "Failed to refill demo chips." });
+    }
+  });
+  app.post("/api/casino/demo-wallet/delta", async (req, res) => {
+    try {
+      const { playerKey, displayName } = await resolveCasinoPlayerKey(req);
+      const delta = Math.round((Number(req.body?.delta) || 0) * 100) / 100;
+      const gameId = String(req.body?.gameId || "casino").trim().slice(0, 60);
+      const gameTitle = String(req.body?.gameTitle || gameId).trim().slice(0, 80);
+      const engine = String(req.body?.engine || "crash").trim().slice(0, 24) || "crash";
+      const label = String(req.body?.label || gameTitle).trim().slice(0, 160);
+      if (!Number.isFinite(delta) || Math.abs(delta) > 5e6) {
+        res.status(400).json({ ok: false, error: "Invalid demo balance delta." });
+        return;
+      }
+      const stake = delta < 0 ? Math.abs(delta) : 0;
+      const payout = delta > 0 ? delta : 0;
+      const proof = crypto9.createHash("sha256").update(`${playerKey}:${gameId}:${delta}:${Date.now()}`).digest("hex").slice(0, 24);
+      const settled = await applyDemoRoundSettlement({
+        playerKey,
+        displayName,
+        gameId,
+        gameTitle,
+        engine,
+        stake,
+        payout,
+        multiplier: payout > 0 ? Number(req.body?.multiplier || 1) : 0,
+        outcomeSummary: label,
+        rngProofHash: proof,
+        skipHistory: delta === 0
+      });
+      if (!settled.ok) {
+        res.status(400).json({ ok: false, error: settled.error });
+        return;
+      }
+      res.json({ ok: true, wallet: settled.wallet, historyItem: settled.historyItem });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : "Demo delta failed." });
+    }
+  });
+  app.get("/api/casino/history", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const { playerKey } = await resolveCasinoPlayerKey(req);
+      const limit = Number(req.query.limit) || 25;
+      const history = await getPlayerCasinoHistory(playerKey, limit);
+      res.json({ ok: true, history });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : "History query failed." });
+    }
+  });
+  app.post("/api/casino/history", async (req, res) => {
+    try {
+      const { playerKey } = await resolveCasinoPlayerKey(req);
+      const gameId = String(req.body?.gameId || "").trim().slice(0, 60);
+      if (!gameId) {
+        res.status(400).json({ ok: false, error: "Missing gameId." });
+        return;
+      }
+      const gameObj = CASINO_GAMES.find((g) => g.id === gameId);
+      const item = await recordCasinoHistoryEntry({
+        playerKey,
+        walletMode: req.body?.walletMode === "real" ? "real" : "demo",
+        gameId,
+        gameTitle: String(req.body?.gameTitle || gameObj?.title || gameId).slice(0, 80),
+        engine: gameObj?.engine || String(req.body?.engine || "slot"),
+        stake: Number(req.body?.stake) || 0,
+        payout: Number(req.body?.payout) || 0,
+        multiplier: Number(req.body?.multiplier) || 0,
+        outcomeSummary: String(req.body?.outcomeSummary || "Round Completed").slice(0, 200),
+        rngProofHash: String(req.body?.rngProofHash || "client-verified").slice(0, 48),
+        balanceAfter: typeof req.body?.balanceAfter === "number" ? req.body.balanceAfter : null
+      });
+      res.json({ ok: true, historyItem: item });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : "Failed to log history." });
+    }
+  });
+  app.post("/api/casino/play", async (req, res) => {
+    try {
+      const gameId = String(req.body?.gameId || "").trim().slice(0, 60);
+      if (!gameId) {
+        res.status(400).json({ ok: false, error: "Missing casino gameId." });
+        return;
+      }
+      const gameObj = CASINO_GAMES.find((g) => g.id === gameId);
+      if (!gameObj) {
+        res.status(404).json({ ok: false, error: "Unknown casino game." });
+        return;
+      }
+      const walletMode = req.body?.walletMode === "real" ? "real" : "demo";
+      const stake = Math.round((Number(req.body?.stake) || 0) * 100) / 100;
+      const action = String(req.body?.action || "play").trim();
+      const betParams = req.body?.betParams && typeof req.body.betParams === "object" ? req.body.betParams : {};
+      const { playerKey, displayName } = await resolveCasinoPlayerKey(req);
+      if (gameObj.engine === "videopoker") {
+        if (action === "deal") {
+          if (!Number.isFinite(stake) || stake < 1 || stake > 5e6) {
+            res.status(400).json({ ok: false, error: "Invalid stake amount." });
+            return;
+          }
+          const dealt = casinoEngine.startVideoPokerRound(playerKey, gameId, stake);
+          if (!dealt.ok) {
+            res.status(dealt.paused ? 423 : 400).json(dealt);
+            return;
+          }
+          let wallet = void 0;
+          if (walletMode === "demo") {
+            const deb = await applyDemoRoundSettlement({
+              playerKey,
+              displayName,
+              gameId,
+              gameTitle: gameObj.title,
+              engine: "videopoker",
+              stake,
+              payout: 0,
+              multiplier: 0,
+              outcomeSummary: "Video Poker Deal",
+              rngProofHash: dealt.rngProofHash,
+              skipHistory: true
+            });
+            if (!deb.ok) {
+              res.status(400).json({ ok: false, error: deb.error });
+              return;
+            }
+            wallet = deb.wallet;
+          }
+          res.json({ ...dealt, wallet });
+          return;
+        }
+        if (action === "draw") {
+          const roundId = String(req.body?.roundId || "");
+          const heldIndices = Array.isArray(req.body?.heldIndices) ? req.body.heldIndices.map((n) => Number(n)) : [];
+          const drawn = casinoEngine.drawVideoPokerRound(playerKey, roundId, heldIndices);
+          if (!drawn.ok) {
+            res.status(400).json(drawn);
+            return;
+          }
+          if (walletMode === "demo") {
+            const credited = await applyDemoRoundSettlement({
+              playerKey,
+              displayName,
+              gameId,
+              gameTitle: gameObj.title,
+              engine: "videopoker",
+              stake: 0,
+              payout: drawn.payout,
+              multiplier: drawn.multiplier,
+              outcomeSummary: `${drawn.handName} (${drawn.multiplier}x)`,
+              rngProofHash: drawn.rngProofHash
+            });
+            if (!credited.ok) {
+              res.status(400).json({ ok: false, error: credited.error });
+              return;
+            }
+            res.json({ ...drawn, wallet: credited.wallet, historyItem: credited.historyItem });
+            return;
+          }
+          const historyItem2 = await recordCasinoHistoryEntry({
+            playerKey,
+            walletMode: "real",
+            gameId,
+            gameTitle: gameObj.title,
+            engine: "videopoker",
+            stake: drawn.stake,
+            payout: drawn.payout,
+            multiplier: drawn.multiplier,
+            outcomeSummary: `${drawn.handName} (${drawn.multiplier}x)`,
+            rngProofHash: drawn.rngProofHash
+          });
+          res.json({ ...drawn, historyItem: historyItem2 });
+          return;
+        }
+      }
+      if (gameObj.engine === "hilo") {
+        if (action === "start") {
+          if (!Number.isFinite(stake) || stake < 1 || stake > 5e6) {
+            res.status(400).json({ ok: false, error: "Invalid stake amount." });
+            return;
+          }
+          const started = casinoEngine.startHiLoRound(playerKey, gameId, stake);
+          if (!started.ok) {
+            res.status(started.paused ? 423 : 400).json(started);
+            return;
+          }
+          let wallet = void 0;
+          if (walletMode === "demo") {
+            const deb = await applyDemoRoundSettlement({
+              playerKey,
+              displayName,
+              gameId,
+              gameTitle: gameObj.title,
+              engine: "hilo",
+              stake,
+              payout: 0,
+              multiplier: 0,
+              outcomeSummary: "Hi-Lo Round Start",
+              rngProofHash: started.rngProofHash,
+              skipHistory: true
+            });
+            if (!deb.ok) {
+              res.status(400).json({ ok: false, error: deb.error });
+              return;
+            }
+            wallet = deb.wallet;
+          }
+          res.json({ ...started, wallet });
+          return;
+        }
+        if (action === "guess" || action === "cashout") {
+          const roundId = String(req.body?.roundId || "");
+          const choice = req.body?.choice === "lower" ? "lower" : req.body?.choice === "equal" ? "equal" : "higher";
+          const step = casinoEngine.stepHiLoRound(playerKey, roundId, action, choice);
+          if (!step.ok) {
+            res.status(400).json(step);
+            return;
+          }
+          if (step.finished) {
+            const safePayout = Number(step.payout || 0);
+            const safeMult = Number(step.multiplier || 0);
+            const safeStake = Number(step.stake || 0);
+            const summary = step.won ? `Hi-Lo Cashout \xB7 ${step.streak} streak (${safeMult}x)` : `Hi-Lo Missed at card ${step.currentCard.label} (streak ${step.streak})`;
+            if (walletMode === "demo") {
+              const settled = await applyDemoRoundSettlement({
+                playerKey,
+                displayName,
+                gameId,
+                gameTitle: gameObj.title,
+                engine: "hilo",
+                stake: 0,
+                payout: safePayout,
+                multiplier: safeMult,
+                outcomeSummary: summary,
+                rngProofHash: step.rngProofHash
+              });
+              if (!settled.ok) {
+                res.status(400).json({ ok: false, error: settled.error });
+                return;
+              }
+              res.json({ ...step, wallet: settled.wallet, historyItem: settled.historyItem });
+              return;
+            }
+            const historyItem2 = await recordCasinoHistoryEntry({
+              playerKey,
+              walletMode: "real",
+              gameId,
+              gameTitle: gameObj.title,
+              engine: "hilo",
+              stake: safeStake,
+              payout: safePayout,
+              multiplier: safeMult,
+              outcomeSummary: summary,
+              rngProofHash: step.rngProofHash
+            });
+            res.json({ ...step, historyItem: historyItem2 });
+            return;
+          }
+          res.json(step);
+          return;
+        }
+      }
+      if (!Number.isFinite(stake) || stake < 1 || stake > 5e6) {
+        res.status(400).json({ ok: false, error: "Invalid stake amount." });
+        return;
+      }
+      if (gameObj.engine === "keno") {
+        const spots = Array.isArray(betParams.spots) ? betParams.spots : [];
+        if (spots.length < 1 || spots.length > 10) {
+          res.status(400).json({ ok: false, error: "Select between 1 and 10 Keno numbers." });
+          return;
+        }
+      }
+      const evaluated = casinoEngine.evaluateAuthoritativeSingleRound(gameId, stake, betParams);
+      if (!evaluated.ok) {
+        res.status(evaluated.paused ? 423 : 400).json(evaluated);
+        return;
+      }
+      if (walletMode === "demo") {
+        const settled = await applyDemoRoundSettlement({
+          playerKey,
+          displayName,
+          gameId,
+          gameTitle: gameObj.title,
+          engine: evaluated.engine,
+          stake,
+          payout: evaluated.payout,
+          multiplier: evaluated.multiplier,
+          outcomeSummary: evaluated.outcomeSummary,
+          rngProofHash: evaluated.rngProofHash
+        });
+        if (!settled.ok) {
+          res.status(400).json({ ok: false, error: settled.error });
+          return;
+        }
+        res.json({
+          ...evaluated,
+          wallet: settled.wallet,
+          historyItem: settled.historyItem
+        });
+        return;
+      }
+      const historyItem = await recordCasinoHistoryEntry({
+        playerKey,
+        walletMode: "real",
+        gameId,
+        gameTitle: gameObj.title,
+        engine: evaluated.engine,
+        stake,
+        payout: evaluated.payout,
+        multiplier: evaluated.multiplier,
+        outcomeSummary: evaluated.outcomeSummary,
+        rngProofHash: evaluated.rngProofHash
+      });
+      res.json({ ...evaluated, historyItem });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : "Casino play failed." });
+    }
   });
   app.post("/api/casino/outcome", (req, res) => {
     const gameId = String(req.body?.gameId || "").trim().slice(0, 60);
@@ -20340,6 +22526,8 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     const snapshot = casinoEngine.updateSettings(
       body
     );
+    void syncCasinoGameSettingsToNeon(casinoEngine.exportGameSettingsForNeon()).catch(() => {
+    });
     res.json({ ok: true, snapshot });
   });
   app.post("/api/admin/casino-control/predict", requireFirebaseAuth, requireAdminAuth, (req, res) => {
@@ -20363,11 +22551,11 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
     }
     res.json({ ok: true, result, snapshot: casinoEngine.getAdminSnapshot() });
   });
-  const supportChatsFile = path9.join(dataDir, "support_chats.json");
+  const supportChatsFile = path10.join(dataDir, "support_chats.json");
   const supportThreadsStore = /* @__PURE__ */ new Map();
   try {
-    if (fs9.existsSync(supportChatsFile)) {
-      const parsed = JSON.parse(fs9.readFileSync(supportChatsFile, "utf8"));
+    if (fs10.existsSync(supportChatsFile)) {
+      const parsed = JSON.parse(fs10.readFileSync(supportChatsFile, "utf8"));
       if (Array.isArray(parsed)) {
         for (const t of parsed) {
           if (t?.threadId && Array.isArray(t.messages)) {
@@ -20380,8 +22568,8 @@ If you did not sign in on this ${result.deviceLabel}, please secure your account
   }
   function persistSupportChatsSync() {
     try {
-      if (!fs9.existsSync(dataDir)) fs9.mkdirSync(dataDir, { recursive: true });
-      fs9.writeFileSync(
+      if (!fs10.existsSync(dataDir)) fs10.mkdirSync(dataDir, { recursive: true });
+      fs10.writeFileSync(
         supportChatsFile,
         JSON.stringify(Array.from(supportThreadsStore.values()).slice(-500), null, 2)
       );
@@ -20442,12 +22630,12 @@ Keep replies warm, accurate, concise (2\u20134 sentences unless listing games), 
     }
     return null;
   }
-  const AI_CONFIG_FILE = path9.join(DATA_DIR2, "ai_config.json");
+  const AI_CONFIG_FILE = path10.join(DATA_DIR3, "ai_config.json");
   let storedGeminiApiKey = "";
   let storedGeminiUpdatedAtIso = "";
   try {
-    if (fs9.existsSync(AI_CONFIG_FILE)) {
-      const parsedAi = JSON.parse(fs9.readFileSync(AI_CONFIG_FILE, "utf8"));
+    if (fs10.existsSync(AI_CONFIG_FILE)) {
+      const parsedAi = JSON.parse(fs10.readFileSync(AI_CONFIG_FILE, "utf8"));
       if (typeof parsedAi?.geminiApiKey === "string") {
         storedGeminiApiKey = parsedAi.geminiApiKey.trim();
         storedGeminiUpdatedAtIso = String(parsedAi.updatedAtIso || "");
@@ -20457,9 +22645,9 @@ Keep replies warm, accurate, concise (2\u20134 sentences unless listing games), 
   }
   function persistAiConfigSync() {
     try {
-      if (!fs9.existsSync(DATA_DIR2)) fs9.mkdirSync(DATA_DIR2, { recursive: true });
+      if (!fs10.existsSync(DATA_DIR3)) fs10.mkdirSync(DATA_DIR3, { recursive: true });
       const tmp = `${AI_CONFIG_FILE}.${process.pid}.tmp`;
-      fs9.writeFileSync(
+      fs10.writeFileSync(
         tmp,
         JSON.stringify(
           { geminiApiKey: storedGeminiApiKey, updatedAtIso: storedGeminiUpdatedAtIso },
@@ -20468,7 +22656,7 @@ Keep replies warm, accurate, concise (2\u20134 sentences unless listing games), 
         ),
         { mode: 384 }
       );
-      fs9.renameSync(tmp, AI_CONFIG_FILE);
+      fs10.renameSync(tmp, AI_CONFIG_FILE);
     } catch {
     }
   }
@@ -20695,7 +22883,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`;
     if (caller.displayName) thread.displayName = caller.displayName;
     if (caller.phoneNumber) thread.phoneNumber = caller.phoneNumber;
     const userMsg = {
-      id: `msg_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`,
+      id: `msg_${Date.now()}_${crypto9.randomBytes(3).toString("hex")}`,
       sender: "user",
       channel,
       text,
@@ -20736,7 +22924,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
       }
       const replyText = aiRes.text?.trim() || "How else can I assist you on SwariBet today?";
       const aiMsg = {
-        id: `msg_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`,
+        id: `msg_${Date.now()}_${crypto9.randomBytes(3).toString("hex")}`,
         sender: "ai",
         channel,
         agentName: agent.name,
@@ -20775,7 +22963,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
       return;
     }
     const replyMsg = {
-      id: `msg_${Date.now()}_${crypto8.randomBytes(3).toString("hex")}`,
+      id: `msg_${Date.now()}_${crypto9.randomBytes(3).toString("hex")}`,
       sender: "admin",
       channel: "admin",
       agentName: "Support Desk",
@@ -20794,7 +22982,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
     const cleanB = b.replace(/^sha256=/i, "").trim().toLowerCase();
     if (!cleanA || cleanA.length !== cleanB.length) return false;
     try {
-      return crypto8.timingSafeEqual(Buffer.from(cleanA, "utf8"), Buffer.from(cleanB, "utf8"));
+      return crypto9.timingSafeEqual(Buffer.from(cleanA, "utf8"), Buffer.from(cleanB, "utf8"));
     } catch {
       return false;
     }
@@ -21359,8 +23547,8 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
       }).catch(() => ({ mirroredCount: 0 }))
     ]);
     try {
-      if (!fs9.existsSync(DATA_DIR2)) fs9.mkdirSync(DATA_DIR2, { recursive: true });
-      fs9.writeFileSync(
+      if (!fs10.existsSync(DATA_DIR3)) fs10.mkdirSync(DATA_DIR3, { recursive: true });
+      fs10.writeFileSync(
         API_INTEGRATIONS_FILE,
         JSON.stringify(adminIntegrationsStore, null, 2),
         { mode: 384 }
@@ -21919,7 +24107,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
     }
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
     const account = {
-      id: `depacc_${Date.now().toString(36)}_${crypto8.randomBytes(3).toString("hex")}`,
+      id: `depacc_${Date.now().toString(36)}_${crypto9.randomBytes(3).toString("hex")}`,
       countryCode,
       countryName,
       currency,
@@ -22017,7 +24205,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
     }
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
     const requestRecord = {
-      id: `mdep_${Date.now().toString(36)}_${crypto8.randomBytes(3).toString("hex")}`,
+      id: `mdep_${Date.now().toString(36)}_${crypto9.randomBytes(3).toString("hex")}`,
       userId: authUser.uid,
       userEmail: authUser.email,
       userPhone: rawPhone.slice(0, 32),
@@ -22747,7 +24935,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
       }
     }
     const idempSeed = String(req.body?.idempotencyKey || "").trim().slice(0, 64);
-    const reference = idempSeed ? `ADMWDR${crypto8.createHash("sha256").update(idempSeed).digest("hex").slice(0, 12).toUpperCase()}` : `ADMWDR${Date.now().toString(36).toUpperCase()}${crypto8.randomBytes(2).toString("hex").toUpperCase()}`;
+    const reference = idempSeed ? `ADMWDR${crypto9.createHash("sha256").update(idempSeed).digest("hex").slice(0, 12).toUpperCase()}` : `ADMWDR${Date.now().toString(36).toUpperCase()}${crypto9.randomBytes(2).toString("hex").toUpperCase()}`;
     const existing = adminDirectWithdrawals.find((w) => w.reference === reference);
     if (existing) {
       res.json({
@@ -23252,7 +25440,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
     let activeBaseUrl = resolveSasaPayApiV1Base(cfg.baseUrl);
     let activeEnv = activeBaseUrl.includes("sandbox.sasapay.app") ? "sandbox" : "production";
     const callback = resolveGatewayCallbackUrl(cfg.callbackUrl, "/api/sasapay/callback", req);
-    const reference = `SWARI${Date.now().toString(36).toUpperCase()}${crypto8.randomBytes(2).toString("hex").toUpperCase()}`;
+    const reference = `SWARI${Date.now().toString(36).toUpperCase()}${crypto9.randomBytes(2).toString("hex").toUpperCase()}`;
     const networkCode = isHostedCheckout ? "" : resolveSasaPayNetworkCode(channel, normPhone.valid ? normPhone.localKe : null);
     const localPhone = normPhone.valid ? normPhone.localKe || normPhone.e164 : rawPhone;
     const internationalPhone = normPhone.valid ? normPhone.normalizedSasaPay : "";
@@ -23646,7 +25834,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
     const localPhone = normPhone.localKe || normPhone.e164;
     const internationalPhone = normPhone.normalizedSasaPay;
     const networkCode = resolveSasaPayNetworkCode(channel, normPhone.localKe);
-    const reference = `SWARIOUT${Date.now()}${crypto8.randomBytes(3).toString("hex").toUpperCase()}`;
+    const reference = `SWARIOUT${Date.now()}${crypto9.randomBytes(3).toString("hex").toUpperCase()}`;
     const effectiveMerchantCode = sanitizeGatewayCredential(
       (cfg.defaultMerchantType === "till" ? cfg.tillCode || cfg.paybillCode : cfg.paybillCode || cfg.tillCode) || cfg.merchantCode
     );
@@ -24293,7 +26481,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
     if (validManualAmt >= 1) {
       const nowIso = (/* @__PURE__ */ new Date()).toISOString();
       const reviewRecord = {
-        id: `mdep_${Date.now().toString(36)}_${crypto8.randomBytes(3).toString("hex")}`,
+        id: `mdep_${Date.now().toString(36)}_${crypto9.randomBytes(3).toString("hex")}`,
         userId: authUser.uid,
         userEmail: authUser.email,
         userPhone: rawPhone || matchedEntry?.phone || "",
@@ -24856,7 +27044,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
     const sigHeader = String(req.headers["x-webhook-signature"] || req.headers["x-signature"] || "");
     const rawPayload = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
     if (cCfg.webhookSecret) {
-      const expected = crypto8.createHmac("sha256", cCfg.webhookSecret).update(rawPayload).digest("hex");
+      const expected = crypto9.createHmac("sha256", cCfg.webhookSecret).update(rawPayload).digest("hex");
       if (!safeHexCompare(sigHeader, expected)) {
         res.status(401).json({ ok: false, error: "Invalid webhook signature." });
         return;
@@ -24891,7 +27079,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
     const secret = psCfg.secretKey || psCfg.webhookSecret;
     const rawPayload = req.rawBody || Buffer.from(JSON.stringify(req.body || {}));
     if (secret) {
-      const expected = crypto8.createHmac("sha512", secret).update(rawPayload).digest("hex");
+      const expected = crypto9.createHmac("sha512", secret).update(rawPayload).digest("hex");
       if (!safeHexCompare(sigHeader, expected)) {
         res.status(401).json({ ok: false, error: "Invalid Paystack signature." });
         return;
@@ -24970,7 +27158,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
     const requestedCountry = String(req.body?.countryCode || "KE").trim().toUpperCase().slice(0, 2) || "KE";
     const requestedCurrency = String(req.body?.currency || "USD").trim().toUpperCase().slice(0, 3) || "USD";
     const rawPhone = String(req.body?.phone || "").trim().slice(0, 32);
-    const reference = `SWARIAP${Date.now()}${crypto8.randomBytes(3).toString("hex").toUpperCase()}`;
+    const reference = `SWARIAP${Date.now()}${crypto9.randomBytes(3).toString("hex").toUpperCase()}`;
     const astroBase = resolveAstroPayBaseUrl(cfg.baseUrl, cfg.environment);
     const callbackUrl = resolveGatewayCallbackUrl(cfg.callbackUrl, "/api/astropay/callback", req);
     const redirectUrl = `${getPublicAppOrigin(req)}/api/astropay/return?ref=${encodeURIComponent(reference)}`;
@@ -25093,7 +27281,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
       });
       return;
     }
-    const reference = `SWARIAPOUT${Date.now()}${crypto8.randomBytes(3).toString("hex").toUpperCase()}`;
+    const reference = `SWARIAPOUT${Date.now()}${crypto9.randomBytes(3).toString("hex").toUpperCase()}`;
     const astroBase = resolveAstroPayBaseUrl(cfg.baseUrl, cfg.environment);
     const callbackUrl = resolveGatewayCallbackUrl(cfg.callbackUrl, "/api/astropay/callback", req);
     const preAstroWithdraw = {
@@ -25896,8 +28084,8 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
     });
   });
   app.get("/firebase-messaging-sw.js", (_req, res) => {
-    const swPath = path9.resolve(__dirname3, "public", "firebase-messaging-sw.js");
-    if (!fs9.existsSync(swPath)) {
+    const swPath = path10.resolve(__dirname3, "public", "firebase-messaging-sw.js");
+    if (!fs10.existsSync(swPath)) {
       res.status(404).type("text/plain").send("Service worker not found");
       return;
     }
@@ -25908,7 +28096,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
   });
   app.use(
     "/images/ai",
-    express.static(path9.resolve(__dirname3, "public/images/ai"), {
+    express.static(path10.resolve(__dirname3, "public/images/ai"), {
       maxAge: "365d",
       immutable: true,
       etag: true
@@ -25916,7 +28104,7 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
   );
   app.use(
     "/src/assets/images",
-    express.static(path9.resolve(__dirname3, "public/images/ai"), {
+    express.static(path10.resolve(__dirname3, "public/images/ai"), {
       maxAge: "365d",
       immutable: true,
       etag: true
@@ -25924,13 +28112,13 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
   );
   app.use(
     "/src/assets/images",
-    express.static(path9.resolve(__dirname3, "src/assets/images"), {
+    express.static(path10.resolve(__dirname3, "src/assets/images"), {
       maxAge: "365d",
       immutable: true,
       etag: true
     })
   );
-  app.use(express.static(path9.resolve(__dirname3, "public"), { index: false }));
+  app.use(express.static(path10.resolve(__dirname3, "public"), { index: false }));
   function escapeHtmlAttr(input) {
     return input.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
@@ -26019,13 +28207,13 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
       } else if (clean.startsWith("/") && !clean.includes("..")) {
         const rel = clean.replace(/^\/+/, "");
         const candidates = [
-          path9.resolve(__dirname3, rel),
-          path9.resolve(__dirname3, "dist", rel),
-          path9.resolve(__dirname3, "public", rel)
+          path10.resolve(__dirname3, rel),
+          path10.resolve(__dirname3, "dist", rel),
+          path10.resolve(__dirname3, "public", rel)
         ];
         for (const candidate of candidates) {
-          if (fs9.existsSync(candidate) && fs9.statSync(candidate).isFile()) {
-            rawBuf = fs9.readFileSync(candidate);
+          if (fs10.existsSync(candidate) && fs10.statSync(candidate).isFile()) {
+            rawBuf = fs10.readFileSync(candidate);
             break;
           }
         }
@@ -27321,7 +29509,7 @@ ${body}
   });
   const httpServer = http.createServer(app);
   if (process.env.NODE_ENV === "production") {
-    const distPath = path9.resolve(__dirname3, "dist");
+    const distPath = path10.resolve(__dirname3, "dist");
     app.use(
       express.static(distPath, {
         index: false,
@@ -27345,11 +29533,11 @@ ${body}
         Expires: "0"
       });
       try {
-        const rawHtml = fs9.readFileSync(path9.join(distPath, "index.html"), "utf8");
+        const rawHtml = fs10.readFileSync(path10.join(distPath, "index.html"), "utf8");
         const injected = await injectDynamicMetaTags(rawHtml, req);
         res.status(200).end(injected);
       } catch {
-        res.sendFile(path9.join(distPath, "index.html"));
+        res.sendFile(path10.join(distPath, "index.html"));
       }
     });
   } else {
@@ -27373,8 +29561,8 @@ ${body}
         return;
       }
       try {
-        const templatePath = path9.resolve(__dirname3, "index.html");
-        let template = fs9.readFileSync(templatePath, "utf8");
+        const templatePath = path10.resolve(__dirname3, "index.html");
+        let template = fs10.readFileSync(templatePath, "utf8");
         template = await vite.transformIndexHtml(url, template);
         const injected = await injectDynamicMetaTags(template, req);
         res.status(200).set({

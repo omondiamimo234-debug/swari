@@ -102,6 +102,7 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
 
   // Direct DOM refs for 60fps butter-smooth updates without triggering React tree reconciliation
   const multDisplayRef = useRef<HTMLDivElement | null>(null);
+  const flightSecRef = useRef<HTMLSpanElement | null>(null);
   const waitBarRef = useRef<HTMLDivElement | null>(null);
   const yRailRef = useRef<HTMLDivElement | null>(null);
   const xRailRef = useRef<HTMLDivElement | null>(null);
@@ -129,6 +130,10 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
 
       if (snap.phase === 'flying' && multDisplayRef.current) {
         multDisplayRef.current.textContent = `${sMult.toFixed(2)}×`;
+      }
+      if (flightSecRef.current) {
+        flightSecRef.current.textContent =
+          snap.phase === 'waiting' ? '0.0s' : `${Math.max(0, snap.elapsedFlightSec).toFixed(1)}s`;
       }
 
       if (snap.phase === 'waiting' && waitBarRef.current) {
@@ -857,9 +862,13 @@ export const CrashVisualStage: React.FC<CrashVisualStageProps> = React.memo(({
         </span>
       </div>
 
-      {/* Top-right subtle RTP readout */}
-      <div className="absolute top-3 right-3.5 z-30 text-[10px] font-mono text-white/45 pointer-events-none">
-        RTP {game.rtp}
+      {/* Top-right subtle live flight timer & RTP readout */}
+      <div className="absolute top-3 right-3.5 z-30 flex items-center gap-2 text-[10px] font-mono text-white/55 tabular-nums pointer-events-none">
+        <span ref={flightSecRef}>
+          {phase === 'waiting' ? '0.0s' : `${Math.max(0, flightT).toFixed(1)}s`}
+        </span>
+        <span className="text-white/25">·</span>
+        <span>RTP {game.rtp}</span>
       </div>
     </div>
   );

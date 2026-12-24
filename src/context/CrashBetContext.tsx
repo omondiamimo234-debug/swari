@@ -26,6 +26,11 @@ export interface CrashPanelState {
   lastWinAmount: number | null;
   autoCashOut: boolean;
   autoTarget: number;
+  autoPlay?: boolean;
+  autoPlayRoundsTotal?: number | null; // null = continuous (∞)
+  autoPlayRoundsRemaining?: number | null;
+  autoPlayWalletMode?: CasinoWalletMode;
+  lastAutoPlacedRoundKey?: string | null;
   walletMode?: CasinoWalletMode;
   freeBetVoucherId?: string | null;
   freeBetAmount?: number | null;
@@ -47,6 +52,10 @@ function defaultPair(minBet: number): GamePanelsPair {
       lastWinAmount: null,
       autoCashOut: false,
       autoTarget: 2.0,
+      autoPlay: false,
+      autoPlayRoundsTotal: 10,
+      autoPlayRoundsRemaining: null,
+      lastAutoPlacedRoundKey: null,
     },
     panel2: {
       stake: Math.max(minBet, 200),
@@ -55,13 +64,41 @@ function defaultPair(minBet: number): GamePanelsPair {
       queuedForNextRound: false,
       cashedOutAt: null,
       lastWinAmount: null,
-      autoCashOut: true,
-      autoTarget: 1.75,
+      autoCashOut: false,
+      autoTarget: 2.0,
+      autoPlay: false,
+      autoPlayRoundsTotal: 10,
+      autoPlayRoundsRemaining: null,
+      lastAutoPlacedRoundKey: null,
     },
   };
 }
 
-const CRASH_STORAGE_PREFIX = 'swaribet_crash_panels_v1_';
+const CRASH_STORAGE_PREFIX = 'swaribet_crash_panels_v2_';
+
+function sanitizeLoadedPanel(p: Partial<CrashPanelState> | undefined, minStake: number): CrashPanelState {
+  return {
+    stake: Math.max(minStake, Number(p?.stake) || minStake),
+    placedRoundKey: typeof p?.placedRoundKey === 'string' ? p.placedRoundKey : null,
+    queuedFromRoundKey: typeof p?.queuedFromRoundKey === 'string' ? p.queuedFromRoundKey : null,
+    queuedForNextRound: Boolean(p?.queuedForNextRound),
+    cashedOutAt: typeof p?.cashedOutAt === 'number' ? p.cashedOutAt : null,
+    lastWinAmount: typeof p?.lastWinAmount === 'number' ? p.lastWinAmount : null,
+    autoCashOut: Boolean(p?.autoCashOut),
+    autoTarget: Math.max(1.01, Math.min(30000, Number(p?.autoTarget) || 2.0)),
+    // Always disable Auto Play across fresh browser reload for safety
+    autoPlay: false,
+    autoPlayRoundsTotal:
+      p?.autoPlayRoundsTotal === null || (typeof p?.autoPlayRoundsTotal === 'number' && p.autoPlayRoundsTotal > 0)
+        ? p.autoPlayRoundsTotal
+        : 10,
+    autoPlayRoundsRemaining: null,
+    lastAutoPlacedRoundKey: null,
+    walletMode: p?.walletMode === 'demo' ? 'demo' : p?.walletMode === 'real' ? 'real' : undefined,
+    freeBetVoucherId: typeof p?.freeBetVoucherId === 'string' ? p.freeBetVoucherId : null,
+    freeBetAmount: typeof p?.freeBetAmount === 'number' ? p.freeBetAmount : null,
+  };
+}
 
 function readStoredPanels(userId: string | null): Record<string, GamePanelsPair> {
   if (!userId || typeof window === 'undefined') return {};
@@ -69,7 +106,17 @@ function readStoredPanels(userId: string | null): Record<string, GamePanelsPair>
     const raw = window.localStorage.getItem(`${CRASH_STORAGE_PREFIX}${userId}`);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, GamePanelsPair>;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, GamePanelsPair> = {};
+    for (const [gid, pair] of Object.entries(parsed)) {
+      if (pair && typeof pair === 'object') {
+        out[gid] = {
+          panel1: sanitizeLoadedPanel(pair.panel1, 100),
+          panel2: sanitizeLoadedPanel(pair.panel2, 200),
+        };
+      }
+    }
+    return out;
   } catch {
     return {};
   }
@@ -92,6 +139,14 @@ function nextRoundKeyFor(roundKey: string): string | null {
   const idx = Number(roundStr);
   if (!gameId || !Number.isInteger(day) || !Number.isInteger(idx)) return null;
   return `${gameId}:${day}:${idx + 1}`;
+}
+
+export interface AutoPlayTickContext {
+  minBet: number;
+  realBalance: number;
+  demoBalance: number;
+  isLoggedIn: boolean;
+  walletMode: CasinoWalletMode;
 }
 
 interface CrashBetContextValue {
@@ -128,7 +183,8 @@ interface CrashBetContextValue {
     gameId: string,
     gameTitle: string,
     onWalletDelta: (delta: number, label: string) => boolean,
-    onDemoWalletDelta?: (delta: number, label: string, multiplier?: number) => boolean
+    onDemoWalletDelta?: (delta: number, label: string, multiplier?: number) => boolean,
+    autoPlayCtx?: AutoPlayTickContext
   ) => string | null;
 }
 
@@ -174,14 +230,12 @@ export const CrashBetProvider: React.FC<{
     };
   }, []);
 
-  // Hydrate persisted active Crash rounds when userId loads/changes across refresh
   useEffect(() => {
     const loaded = readStoredPanels(userId);
     panelsRef.current = loaded;
     setPanelsByGame(loaded);
   }, [userId]);
 
-  // Persist Crash panels immediately on any state change
   useEffect(() => {
     writeStoredPanels(userId, panelsByGame);
   }, [userId, panelsByGame]);
@@ -218,7 +272,8 @@ export const CrashBetProvider: React.FC<{
       gameId: string,
       gameTitle: string,
       walletFn: (delta: number, label: string) => boolean,
-      demoWalletFn?: (delta: number, label: string, multiplier?: number) => boolean
+      demoWalletFn?: (delta: number, label: string, multiplier?: number) => boolean,
+      autoPlayCtx?: AutoPlayTickContext
     ): string | null => {
       if (!walletReady) return null;
       const pair = panelsRef.current[gameId];
@@ -232,9 +287,11 @@ export const CrashBetProvider: React.FC<{
         p: CrashPanelState,
         delta: number,
         label: string,
-        mult?: number
+        mult?: number,
+        explicitMode?: CasinoWalletMode
       ): boolean => {
-        if (p.walletMode === 'demo') {
+        const mode = explicitMode || p.walletMode || 'real';
+        if (mode === 'demo') {
           if (demoWalletFn) return demoWalletFn(delta, label, mult);
           void sendDemoWalletDelta({
             delta,
@@ -258,7 +315,6 @@ export const CrashBetProvider: React.FC<{
         // 1. Promote queued next-round bet once the round advances
         if (p.queuedForNextRound && p.queuedFromRoundKey && snap.roundKey !== p.queuedFromRoundKey) {
           const expectedNextKey = nextRoundKeyFor(p.queuedFromRoundKey);
-          // If the queued round has already come AND gone while offline/refreshing, check auto-cashout on that round
           if (expectedNextKey && snap.roundKey !== expectedNextKey) {
             const verify = getRoundCrashPointStatus(expectedNextKey);
             if (verify.status === 'pending') {
@@ -322,10 +378,8 @@ export const CrashBetProvider: React.FC<{
           };
         }
 
-        if (!p.placedRoundKey) return p;
-
         // 2. Check Auto Cash Out while active in same round
-        if (p.placedRoundKey === snap.roundKey && p.cashedOutAt === null && p.autoCashOut) {
+        if (p.placedRoundKey && p.placedRoundKey === snap.roundKey && p.cashedOutAt === null && p.autoCashOut) {
           const hitWhileFlying =
             snap.source === 'server' &&
             snap.phase === 'flying' &&
@@ -357,18 +411,23 @@ export const CrashBetProvider: React.FC<{
                 });
               }
               toastMsg = formatPayoutToast(p, payout, safeMult);
+              const finishAfterFinalAuto =
+                snap.phase === 'crashed' && p.autoPlay && p.autoPlayRoundsRemaining === 0;
               return {
                 ...p,
                 cashedOutAt: safeMult,
                 lastWinAmount: payout,
                 placedRoundKey: snap.phase === 'crashed' ? null : p.placedRoundKey,
+                ...(finishAfterFinalAuto
+                  ? { autoPlay: false, autoPlayRoundsRemaining: null }
+                  : {}),
               };
             }
           }
         }
 
-        // 3. If user refreshed after round ended while away, honor missed auto-cashout via server verification
-        if (p.placedRoundKey !== snap.roundKey) {
+        // 3. If user refreshed/switched after round ended while away, honor missed auto-cashout
+        if (p.placedRoundKey && p.placedRoundKey !== snap.roundKey) {
           if (p.cashedOutAt === null && p.autoCashOut) {
             const verify = getRoundCrashPointStatus(p.placedRoundKey);
             if (verify.status === 'pending') {
@@ -386,7 +445,7 @@ export const CrashBetProvider: React.FC<{
               if (ok) {
                 changed = true;
                 toastMsg = formatPayoutToast(p, payout, safeMult);
-                return {
+                p = {
                   ...p,
                   cashedOutAt: safeMult,
                   lastWinAmount: payout,
@@ -395,18 +454,20 @@ export const CrashBetProvider: React.FC<{
               }
             }
           }
-          if (p.walletMode !== 'demo' && p.cashedOutAt === null && !p.freeBetVoucherId && p.stake > 0) {
-            lossSettledRef.current?.(
-              p.stake,
-              `crash_loss_${p.placedRoundKey}_p${panelNum}`,
-              `${gameTitle} Round ${p.placedRoundKey} crashed — stake lost`
-            );
+          if (p.placedRoundKey !== null) {
+            if (p.walletMode !== 'demo' && p.cashedOutAt === null && !p.freeBetVoucherId && p.stake > 0) {
+              lossSettledRef.current?.(
+                p.stake,
+                `crash_loss_${p.placedRoundKey}_p${panelNum}`,
+                `${gameTitle} Round ${p.placedRoundKey} crashed — stake lost`
+              );
+            }
+            changed = true;
+            p = {
+              ...p,
+              placedRoundKey: null,
+            };
           }
-          changed = true;
-          return {
-            ...p,
-            placedRoundKey: null,
-          };
         }
 
         // 4. Clear active bet after current round crashes
@@ -419,11 +480,101 @@ export const CrashBetProvider: React.FC<{
             );
           }
           changed = true;
+          const finishAfterFinalAuto = p.autoPlay && p.autoPlayRoundsRemaining === 0;
+          if (finishAfterFinalAuto) {
+            toastMsg = `Auto Play finished on Deck ${panelNum}.`;
+          }
           return {
             ...p,
             placedRoundKey: null,
             freeBetVoucherId: null,
             freeBetAmount: null,
+            ...(finishAfterFinalAuto
+              ? { autoPlay: false, autoPlayRoundsRemaining: null }
+              : {}),
+          };
+        }
+
+        // 5. Auto Play: automatically place bet when a new waiting phase begins
+        if (
+          autoPlayCtx &&
+          p.autoPlay &&
+          !p.placedRoundKey &&
+          !p.queuedForNextRound &&
+          snap.source === 'server' &&
+          snap.phase === 'waiting' &&
+          snap.waitProgress < 0.92 &&
+          !snap.roundKey.includes(':syncing:') &&
+          p.lastAutoPlacedRoundKey !== snap.roundKey
+        ) {
+          if (p.autoPlayRoundsRemaining !== null && p.autoPlayRoundsRemaining !== undefined && p.autoPlayRoundsRemaining <= 0) {
+            changed = true;
+            toastMsg = `Auto Play finished on Deck ${panelNum}.`;
+            return {
+              ...p,
+              autoPlay: false,
+              autoPlayRoundsRemaining: null,
+            };
+          }
+
+          const mode: CasinoWalletMode = p.autoPlayWalletMode || autoPlayCtx.walletMode;
+          const availBal = mode === 'demo' ? autoPlayCtx.demoBalance : autoPlayCtx.realBalance;
+          const minReq = Math.max(10, autoPlayCtx.minBet);
+
+          if (mode === 'real' && !autoPlayCtx.isLoggedIn) {
+            changed = true;
+            toastMsg = 'Auto Play stopped: Sign in to play Real Money mode.';
+            return { ...p, autoPlay: false, autoPlayRoundsRemaining: null };
+          }
+          if (p.stake < minReq || availBal < p.stake || availBal <= 0) {
+            changed = true;
+            toastMsg =
+              mode === 'demo'
+                ? `Auto Play stopped on Deck ${panelNum}: Insufficient Demo chips.`
+                : `Auto Play stopped on Deck ${panelNum}: Insufficient KSh balance.`;
+            return { ...p, autoPlay: false, autoPlayRoundsRemaining: null };
+          }
+
+          const ok = applyPanelWallet(
+            p,
+            -p.stake,
+            `${gameTitle} Auto Bet (Panel ${panelNum})`,
+            undefined,
+            mode
+          );
+          if (!ok) {
+            changed = true;
+            toastMsg = `Auto Play stopped on Deck ${panelNum}: Insufficient balance.`;
+            return { ...p, autoPlay: false, autoPlayRoundsRemaining: null };
+          }
+
+          casinoAudio.chip();
+          if (mode === 'real') {
+            void publishCrashLiveBet({
+              gameId,
+              roundKey: snap.roundKey,
+              panel: panelNum,
+              stake: p.stake,
+              isFreeBet: false,
+            });
+          }
+
+          const nextRemaining =
+            typeof p.autoPlayRoundsRemaining === 'number'
+              ? Math.max(0, p.autoPlayRoundsRemaining - 1)
+              : null;
+
+          changed = true;
+          return {
+            ...p,
+            placedRoundKey: snap.roundKey,
+            queuedForNextRound: false,
+            queuedFromRoundKey: null,
+            cashedOutAt: null,
+            lastWinAmount: null,
+            walletMode: mode,
+            lastAutoPlacedRoundKey: snap.roundKey,
+            autoPlayRoundsRemaining: nextRemaining,
           };
         }
 
@@ -450,7 +601,7 @@ export const CrashBetProvider: React.FC<{
     [walletReady]
   );
 
-  // Global background heartbeat so bets placed on any crash game auto-cashout & settle even while viewing another game
+  // Global background heartbeat so active flights settle & auto-cashout even if player switches tabs/views
   useEffect(() => {
     if (!walletReady) return;
     let tickCounter = 0;
@@ -514,12 +665,11 @@ export const CrashBetProvider: React.FC<{
       const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const unitLabel = (p.walletMode || effectiveMode) === 'demo' ? 'DEMO' : 'KSh';
 
-      // 1. Active in flight & not cashed out -> Cash Out immediately at live global multiplier (zero debounce!)
+      // 1. Active in flight & not cashed out -> Cash Out immediately
       if (snap.phase === 'flying' && isActiveThisRound && p.cashedOutAt === null) {
         if (intent === 'place' || intent === 'cancel') return null;
         const safeMult = Math.max(1.01, Number(snap.multiplier.toFixed(2)));
         const payout = Math.round(p.stake * safeMult);
-        // Synchronous guard before wallet delta
         updatePanel(gameId, minBet, which, (prev) => ({
           ...prev,
           cashedOutAt: safeMult,
@@ -554,14 +704,11 @@ export const CrashBetProvider: React.FC<{
           : `Cashed out KSh ${payout.toLocaleString()} at ${safeMult.toFixed(2)}x`;
       }
 
-      // CRITICAL SAFETY GUARD: If player tapped Cash Out just as the plane crashed or already cashed out,
-      // NEVER fall through to placing/queueing a new next-round bet or deducting money!
       if (intent === 'cashout') {
         if (p.cashedOutAt !== null) return null;
         return 'Round ended before cashout completed. No new bet was placed.';
       }
 
-      // Double-tap guard for bet placement / cancellation (350ms) so fast mobile taps cannot double-act
       const prevTap = lastPlaceTapRef.current.get(panelKey) || 0;
       if (nowPerf - prevTap < 350) {
         return null;
@@ -588,6 +735,8 @@ export const CrashBetProvider: React.FC<{
             lastWinAmount: null,
             freeBetVoucherId: null,
             freeBetAmount: null,
+            autoPlay: false,
+            autoPlayRoundsRemaining: null,
           }));
           return null;
         }
@@ -641,6 +790,8 @@ export const CrashBetProvider: React.FC<{
           queuedFromRoundKey: null,
           freeBetVoucherId: null,
           freeBetAmount: null,
+          autoPlay: false,
+          autoPlayRoundsRemaining: null,
         }));
         return null;
       }

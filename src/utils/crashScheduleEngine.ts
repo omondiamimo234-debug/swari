@@ -1,8 +1,10 @@
-// Server-authoritative synchronized Crash Game engine with smooth 60fps local interpolation
+// Server-authoritative synchronized Crash Game engine with SSE streaming (85ms ticks)
+// and monotonic 60fps local interpolation bounded strictly by server-confirmed flight time.
 // Predictions remain hidden on the server (crashPoint === null until phase === 'crashed').
 
 import {
   fetchPublicCrashState,
+  getCrashViewerId,
   ServerCrashLiveRoom,
   ServerPublicCrashState,
   verifyCrashedRoundServer,
@@ -45,6 +47,9 @@ const GAME_PHASE_SHIFTS: Record<string, number> = {
   cricketx: 26850,
   aviarush: 29100,
   aero: 31600,
+  'crash-rocket-x': 33950,
+  'sky-king-aviator': 36300,
+  'space-xyz': 38750,
 };
 
 let serverClockOffsetMs = 0;
@@ -58,22 +63,141 @@ interface CachedCrashEntry {
 const serverCrashCache = new Map<string, CachedCrashEntry>();
 const inFlightCrashPolls = new Map<string, Promise<ServerPublicCrashState | null>>();
 const lastCrashPollMs = new Map<string, number>();
+const firstSyncAttemptMs = new Map<string, number>();
 const verifiedRoundCache = new Map<string, number | 'pending' | 'unknown'>();
-const MIN_CRASH_POLL_INTERVAL_MS = 380;
+const MIN_CRASH_POLL_INTERVAL_MS = 240;
+
+interface StreamSlot {
+  es: EventSource;
+  refCount: number;
+}
+const crashStreams = new Map<string, StreamSlot>();
 
 interface VisualDisplayState {
   roundKey: string;
   displayedElapsedSec: number;
   displayedMultiplier: number;
   lastPerfMs: number;
+  lastSnapshot: CrashRoundSnapshot | null;
 }
 const visualDisplayMap = new Map<string, VisualDisplayState>();
+
+function applyIncomingServerCrashState(
+  gameId: string,
+  state: ServerPublicCrashState,
+  roundTripHalfMs = 0
+): ServerPublicCrashState {
+  const prevEntry = serverCrashCache.get(gameId);
+  const prevState = prevEntry?.state;
+
+  // Reject stale / out-of-order packets so multiplier & elapsed time NEVER step backwards
+  if (prevState) {
+    if (state.serverTime < prevState.serverTime) {
+      return prevState;
+    }
+    if (
+      state.roundKey === prevState.roundKey &&
+      state.phase === 'flying' &&
+      prevState.phase === 'flying' &&
+      (state.elapsedFlightSec < prevState.elapsedFlightSec ||
+        state.multiplier < prevState.multiplier)
+    ) {
+      return prevState;
+    }
+    if (
+      state.roundKey === prevState.roundKey &&
+      prevState.phase === 'crashed' &&
+      state.phase !== 'crashed'
+    ) {
+      return prevState;
+    }
+  }
+
+  const nowDate = Date.now();
+  serverClockOffsetMs = state.serverTime + roundTripHalfMs - nowDate;
+  const nowPerf = typeof performance !== 'undefined' ? performance.now() : nowDate;
+  serverCrashCache.set(gameId, {
+    state,
+    receivedPerfMs: nowPerf,
+  });
+
+  if (state.phase === 'crashed' && typeof state.crashPoint === 'number') {
+    verifiedRoundCache.set(state.roundKey, state.crashPoint);
+  }
+  if (typeof window !== 'undefined' && state.liveRoom) {
+    window.dispatchEvent(
+      new CustomEvent('swaribet:crash-live-room', {
+        detail: { gameId, roundKey: state.roundKey, liveRoom: state.liveRoom },
+      })
+    );
+  }
+  return state;
+}
+
+export function isCrashStreamOpen(gameId: string): boolean {
+  const slot = crashStreams.get(gameId);
+  return Boolean(slot && typeof EventSource !== 'undefined' && slot.es.readyState === EventSource.OPEN);
+}
+
+export function startCrashStream(gameId: string): () => void {
+  if (!gameId || typeof window === 'undefined' || typeof EventSource === 'undefined') {
+    return () => {};
+  }
+  if (!firstSyncAttemptMs.has(gameId)) {
+    firstSyncAttemptMs.set(gameId, Date.now());
+  }
+
+  const existing = crashStreams.get(gameId);
+  if (existing) {
+    existing.refCount += 1;
+    return () => stopCrashStream(gameId);
+  }
+
+  const viewerId = getCrashViewerId();
+  const qs = viewerId ? `?viewerId=${encodeURIComponent(viewerId)}` : '';
+  const es = new EventSource(`/api/crash/stream/${encodeURIComponent(gameId)}${qs}`);
+
+  es.addEventListener('crashState', (ev) => {
+    try {
+      const parsed = JSON.parse((ev as MessageEvent).data) as ServerPublicCrashState;
+      if (parsed && parsed.ok) {
+        applyIncomingServerCrashState(gameId, parsed, 0);
+      }
+    } catch {
+      // Ignore malformed frame
+    }
+  });
+
+  es.onerror = () => {
+    // EventSource reconnects automatically; poll fallback bridges any temporary outage
+  };
+
+  crashStreams.set(gameId, { es, refCount: 1 });
+  return () => stopCrashStream(gameId);
+}
+
+function stopCrashStream(gameId: string): void {
+  const slot = crashStreams.get(gameId);
+  if (!slot) return;
+  slot.refCount -= 1;
+  if (slot.refCount <= 0) {
+    try {
+      slot.es.close();
+    } catch {
+      // Ignore close error
+    }
+    crashStreams.delete(gameId);
+  }
+}
 
 export async function pollServerCrashState(
   gameId: string,
   force = false
 ): Promise<ServerPublicCrashState | null> {
   if (!gameId || typeof window === 'undefined') return null;
+  if (!firstSyncAttemptMs.has(gameId)) {
+    firstSyncAttemptMs.set(gameId, Date.now());
+  }
   if (typeof document !== 'undefined' && document.hidden && !force) {
     return serverCrashCache.get(gameId)?.state ?? null;
   }
@@ -93,47 +217,7 @@ export async function pollServerCrashState(
       const state = await fetchPublicCrashState(gameId);
       const t1 = Date.now();
       if (state) {
-        const prevEntry = serverCrashCache.get(gameId);
-        const prevState = prevEntry?.state;
-
-        // Ignore stale / out-of-order HTTP responses so the multiplier can NEVER step backwards
-        if (prevState) {
-          if (state.serverTime < prevState.serverTime) {
-            return prevState;
-          }
-          if (
-            state.roundKey === prevState.roundKey &&
-            state.phase === 'flying' &&
-            prevState.phase === 'flying' &&
-            (state.elapsedFlightSec < prevState.elapsedFlightSec || state.multiplier < prevState.multiplier)
-          ) {
-            return prevState;
-          }
-          if (
-            state.roundKey === prevState.roundKey &&
-            prevState.phase === 'crashed' &&
-            state.phase !== 'crashed'
-          ) {
-            return prevState;
-          }
-        }
-
-        serverClockOffsetMs = state.serverTime + (t1 - t0) / 2 - t1;
-        serverCrashCache.set(gameId, {
-          state,
-          receivedPerfMs: typeof performance !== 'undefined' ? performance.now() : t1,
-        });
-        if (state.phase === 'crashed' && typeof state.crashPoint === 'number') {
-          verifiedRoundCache.set(state.roundKey, state.crashPoint);
-        }
-        if (typeof window !== 'undefined' && state.liveRoom) {
-          window.dispatchEvent(
-            new CustomEvent('swaribet:crash-live-room', {
-              detail: { gameId, roundKey: state.roundKey, liveRoom: state.liveRoom },
-            })
-          );
-        }
-        return state;
+        return applyIncomingServerCrashState(gameId, state, (t1 - t0) / 2);
       }
     } catch {
       // Ignore transient poll failures
@@ -227,7 +311,7 @@ function getDayTable(gameId: string, dayIndex: number, minOffsetMs = DAY_MS + 45
   const targetCursor = Math.min(DAY_MS + 45_000, Math.max(0, minOffsetMs) + 45_000);
   while (bucket.cursor < targetCursor) {
     const crashPoint = sampleDeterministicCrash(gameId, dayIndex, bucket.idx);
-    const flightMs = Math.max(250, Math.round((Math.log(crashPoint) / GROWTH_RATE) * 1000));
+    const flightMs = Math.max(250, Math.round((Math.log(Math.max(1.01, crashPoint)) / GROWTH_RATE) * 1000));
     const totalMs = WAIT_MS + flightMs + CRASH_HOLD_MS;
     bucket.entries.push({
       roundIndex: bucket.idx,
@@ -252,22 +336,28 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
   const cached = serverCrashCache.get(gameId);
   const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
-  if (cached && nowPerf - cached.receivedPerfMs < 25000) {
+  if (cached && nowPerf - cached.receivedPerfMs < 60_000) {
     const st = cached.state;
+    const existingVis = visualDisplayMap.get(gameId);
+
+    // Coalesce multiple caller reads within the same animation frame (~4ms)
+    if (
+      existingVis &&
+      existingVis.lastSnapshot &&
+      existingVis.roundKey === st.roundKey &&
+      existingVis.lastSnapshot.phase === st.phase &&
+      nowPerf - existingVis.lastPerfMs < 4
+    ) {
+      return existingVis.lastSnapshot;
+    }
+
     const dtSec = Math.max(0, (nowPerf - cached.receivedPerfMs) / 1000);
-    // Crash flights stay continuously live without pause interruptions
     const paused = false;
 
     if (st.phase === 'waiting') {
       const waitProgress = Math.min(0.99, st.waitProgress + dtSec / (WAIT_MS / 1000));
       const countdown = Math.max(1, Math.ceil((1 - waitProgress) * (WAIT_MS / 1000)));
-      visualDisplayMap.set(gameId, {
-        roundKey: st.roundKey,
-        displayedElapsedSec: 0,
-        displayedMultiplier: 1.0,
-        lastPerfMs: nowPerf,
-      });
-      return {
+      const snap: CrashRoundSnapshot = {
         gameId,
         roundKey: st.roundKey,
         roundIndex: st.roundIndex,
@@ -281,31 +371,49 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
         paused,
         source: 'server',
       };
+      visualDisplayMap.set(gameId, {
+        roundKey: st.roundKey,
+        displayedElapsedSec: 0,
+        displayedMultiplier: 1.0,
+        lastPerfMs: nowPerf,
+        lastSnapshot: snap,
+      });
+      return snap;
     }
 
     if (st.phase === 'flying') {
-      // CONTINUOUS 60FPS MONOTONIC FLIGHT ENGINE (ZERO MID-FLIGHT PAUSES):
-      // Smoothly advances local flight time between HTTP polls (bounded lookahead <= 0.65s)
-      // while strictly guaranteeing elapsedFlightSec & multiplier NEVER go backwards.
-      const prevVis = visualDisplayMap.get(gameId);
+      // SERVER-CONFIRMED MONOTONIC FLIGHT INTERPOLATION:
+      // 1. We NEVER extrapolate beyond `st.elapsedFlightSec` confirmed by the server,
+      //    so it is mathematically IMPOSSIBLE to overshoot to 4.50x and snap back to 3.30x.
+      // 2. A tiny ~90ms trailing runway behind the 85ms SSE stream keeps seconds & multiplier
+      //    counting smoothly at 1.0x real time with zero mid-flight pauses or hangs.
+      const prevVis = existingVis;
       const sameRound = Boolean(prevVis && prevVis.roundKey === st.roundKey);
-      const liveEstimatedElapsed = Math.max(0, st.elapsedFlightSec) + Math.min(dtSec, 0.65);
-      const safeTargetElapsed = Math.max(
-        sameRound ? prevVis!.displayedElapsedSec : 0,
-        liveEstimatedElapsed
-      );
+      const confirmedElapsed = Math.max(0, st.elapsedFlightSec);
+      const smoothTargetElapsed =
+        confirmedElapsed > 0.14 ? Math.max(0, confirmedElapsed - 0.08) : confirmedElapsed;
 
       let nextElapsed: number;
       if (sameRound && prevVis) {
         const frameDtSec = Math.min(0.05, Math.max(0, (nowPerf - prevVis.lastPerfMs) / 1000));
-        const lag = safeTargetElapsed - prevVis.displayedElapsedSec;
-        const rate = lag > 0.35 ? 1.38 : lag > 0.14 ? 1.15 : 1.0;
+        const lagToConfirmed = confirmedElapsed - prevVis.displayedElapsedSec;
+        const lagToSmooth = smoothTargetElapsed - prevVis.displayedElapsedSec;
+        // Catch up cleanly if we fell behind (e.g. tab resume or network jitter), otherwise advance at exact 1.0x seconds
+        const rate =
+          lagToSmooth > 0.45
+            ? Math.min(4.0, 1.4 + lagToSmooth * 1.5)
+            : lagToSmooth > 0.12
+            ? 1.25
+            : lagToConfirmed > 0.005
+            ? 1.0
+            : 0;
+        const stepped = prevVis.displayedElapsedSec + frameDtSec * rate;
         nextElapsed = Math.max(
           prevVis.displayedElapsedSec,
-          Math.min(safeTargetElapsed, prevVis.displayedElapsedSec + frameDtSec * rate)
+          Math.min(confirmedElapsed, stepped)
         );
       } else {
-        nextElapsed = Math.max(0, st.elapsedFlightSec);
+        nextElapsed = smoothTargetElapsed;
       }
 
       const rawMult = Math.floor(Math.pow(Math.E, GROWTH_RATE * nextElapsed) * 100) / 100;
@@ -313,14 +421,7 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
         ? Math.max(prevVis.displayedMultiplier, Math.max(1.0, rawMult))
         : Math.max(1.0, rawMult);
 
-      visualDisplayMap.set(gameId, {
-        roundKey: st.roundKey,
-        displayedElapsedSec: nextElapsed,
-        displayedMultiplier: finalMult,
-        lastPerfMs: nowPerf,
-      });
-
-      return {
+      const snap: CrashRoundSnapshot = {
         gameId,
         roundKey: st.roundKey,
         roundIndex: st.roundIndex,
@@ -334,37 +435,42 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
         paused,
         source: 'server',
       };
+      visualDisplayMap.set(gameId, {
+        roundKey: st.roundKey,
+        displayedElapsedSec: nextElapsed,
+        displayedMultiplier: finalMult,
+        lastPerfMs: nowPerf,
+        lastSnapshot: snap,
+      });
+      return snap;
     }
 
     // st.phase === 'crashed'
     const crashTarget = Math.max(1.0, Number((st.crashPoint ?? st.multiplier).toFixed(2)));
-    const targetFlightSec = Math.max(0, Math.log(crashTarget) / GROWTH_RATE);
-    const prevVis = visualDisplayMap.get(gameId);
+    const targetFlightSec = Math.max(0, Math.log(Math.max(1.01, crashTarget)) / GROWTH_RATE);
+    const prevVis = existingVis;
     const sameRound = Boolean(prevVis && prevVis.roundKey === st.roundKey);
 
-    // If we were flying this exact round and haven't finished displaying up to crashTarget yet,
-    // finish climbing smoothly RIGHT UP TO crashTarget (never backwards, never past it!) before showing FLEW AWAY!
+    // If we were trailing slightly behind confirmed crashPoint (~90ms), glide smoothly right up to exact crashTarget
+    // in <= ~120ms so there is never an abrupt jump, and NEVER overshoot or step backwards.
     if (sameRound && prevVis && prevVis.displayedMultiplier < crashTarget - 0.005) {
-      const frameDtSec = Math.min(0.05, Math.max(0, (nowPerf - prevVis.lastPerfMs) / 1000));
+      const frameDtSec = Math.min(0.05, Math.max(0.004, (nowPerf - prevVis.lastPerfMs) / 1000));
       const remaining = crashTarget - prevVis.displayedMultiplier;
-      const stepMult = Math.max(0.01, Math.min(remaining, frameDtSec * Math.max(0.55, crashTarget * 0.45)));
+      const catchupRate = Math.max(0.85, remaining * 9.0);
+      const stepMult = Math.max(0.01, Math.min(remaining, frameDtSec * catchupRate));
       const nextMult = Number(
-        Math.min(crashTarget, Math.max(prevVis.displayedMultiplier, prevVis.displayedMultiplier + stepMult)).toFixed(2)
+        Math.min(
+          crashTarget,
+          Math.max(prevVis.displayedMultiplier, prevVis.displayedMultiplier + stepMult)
+        ).toFixed(2)
       );
       const nextElapsed = Math.max(
         prevVis.displayedElapsedSec,
         Math.min(targetFlightSec, Math.log(Math.max(1.0, nextMult)) / GROWTH_RATE)
       );
 
-      visualDisplayMap.set(gameId, {
-        roundKey: st.roundKey,
-        displayedElapsedSec: nextElapsed,
-        displayedMultiplier: nextMult,
-        lastPerfMs: nowPerf,
-      });
-
       if (nextMult < crashTarget) {
-        return {
+        const snap: CrashRoundSnapshot = {
           gameId,
           roundKey: st.roundKey,
           roundIndex: st.roundIndex,
@@ -373,27 +479,29 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
           waitProgress: 1,
           multiplier: nextMult,
           crashPoint: null,
-          history: st.history.filter((_, idx) => idx !== 0 || st.history[0] !== crashTarget),
+          history:
+            st.history[0] === crashTarget ? st.history.slice(1) : st.history,
           elapsedFlightSec: nextElapsed,
           paused,
           source: 'server',
         };
+        visualDisplayMap.set(gameId, {
+          roundKey: st.roundKey,
+          displayedElapsedSec: nextElapsed,
+          displayedMultiplier: nextMult,
+          lastPerfMs: nowPerf,
+          lastSnapshot: snap,
+        });
+        return snap;
       }
     }
 
-    // Never snap backwards if visual display was somehow already equal to crashTarget
-    const finalCrashMult = sameRound && prevVis
-      ? Math.max(crashTarget, prevVis.displayedMultiplier === crashTarget ? crashTarget : crashTarget)
-      : crashTarget;
+    const finalCrashMult =
+      sameRound && prevVis && prevVis.displayedMultiplier > crashTarget
+        ? crashTarget
+        : crashTarget;
 
-    visualDisplayMap.set(gameId, {
-      roundKey: st.roundKey,
-      displayedElapsedSec: targetFlightSec,
-      displayedMultiplier: finalCrashMult,
-      lastPerfMs: nowPerf,
-    });
-
-    return {
+    const snap: CrashRoundSnapshot = {
       gameId,
       roundKey: st.roundKey,
       roundIndex: st.roundIndex,
@@ -407,8 +515,37 @@ export function getCrashRoundSnapshot(gameId: string, rawNowMs = getGlobalNowMs(
       paused,
       source: 'server',
     };
+    visualDisplayMap.set(gameId, {
+      roundKey: st.roundKey,
+      displayedElapsedSec: targetFlightSec,
+      displayedMultiplier: finalCrashMult,
+      lastPerfMs: nowPerf,
+      lastSnapshot: snap,
+    });
+    return snap;
   }
 
+  // While initial SSE/HTTP server sync is still connecting (< 3.5s), show clean Waiting/Syncing state
+  // instead of flashing an unrelated offline deterministic round that would snap when server responds!
+  const firstAttempt = firstSyncAttemptMs.get(gameId);
+  if (typeof window !== 'undefined' && (!firstAttempt || Date.now() - firstAttempt < 3500)) {
+    return {
+      gameId,
+      roundKey: `${gameId}:syncing:0`,
+      roundIndex: 0,
+      phase: 'waiting',
+      countdown: 2,
+      waitProgress: 0.15,
+      multiplier: 1.0,
+      crashPoint: null,
+      history: [],
+      elapsedFlightSec: 0,
+      paused: false,
+      source: 'server',
+    };
+  }
+
+  // True offline fallback only when server is unreachable
   const shiftedNow = rawNowMs + getGameShift(gameId);
   const dayIndex = Math.floor(shiftedNow / DAY_MS);
   const offsetInDay = shiftedNow - dayIndex * DAY_MS;

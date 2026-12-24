@@ -12352,13 +12352,37 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
     recordedAtMs: number;
   }
 
-  const CRASH_VIEWER_TTL_MS = 12_000;
+  const CRASH_VIEWER_TTL_MS = 20_000;
   const crashRoomViewers = new Map<string, Map<string, number>>();
+  const crashViewerLastPruneMs = new Map<string, number>();
+  const crashLiveRoomVersion = new Map<string, number>();
   const crashRoundBetsStore = new Map<string, Map<string, RealCrashBetEntry>>();
   const crashActiveRoundKeyByGame = new Map<string, string>();
   const crashPrevRoundSummaryByGame = new Map<string, RealCrashPrevRoundSummary>();
   const crashTopWinsByGame = new Map<string, RealCrashTopWinEntry[]>();
   const crashTopWinsFile = path.join(dataDir, 'crash_top_wins.json');
+
+  interface CachedCrashRoomBase {
+    version: number;
+    roundKey: string;
+    onlineCount: number;
+    totalBets: number;
+    cashedOutCount: number;
+    totalWinKes: number;
+    sortedEntries: RealCrashBetEntry[];
+    topBets: RealCrashBetEntry[];
+    previousRound: RealCrashPrevRoundSummary | null;
+    topWins: RealCrashTopWinEntry[];
+  }
+  const crashRoomBaseCache = new Map<string, CachedCrashRoomBase>();
+
+  function bumpCrashRoomVersion(gameId: string): number {
+    const clean = String(gameId || '').trim().slice(0, 60);
+    if (!clean) return 0;
+    const next = (crashLiveRoomVersion.get(clean) || 0) + 1;
+    crashLiveRoomVersion.set(clean, next);
+    return next;
+  }
 
   try {
     if (fs.existsSync(crashTopWinsFile)) {
@@ -12402,6 +12426,24 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       .slice(0, 64);
   }
 
+  function pruneCrashViewersIfDue(gameId: string, now = Date.now()): void {
+    const map = crashRoomViewers.get(gameId);
+    if (!map || map.size === 0) return;
+    const lastPrune = crashViewerLastPruneMs.get(gameId) || 0;
+    if (now - lastPrune < 2000) return;
+    crashViewerLastPruneMs.set(gameId, now);
+    let removed = 0;
+    for (const [vid, ts] of map.entries()) {
+      if (now - ts > CRASH_VIEWER_TTL_MS) {
+        map.delete(vid);
+        removed += 1;
+      }
+    }
+    if (removed > 0) {
+      bumpCrashRoomVersion(gameId);
+    }
+  }
+
   function touchCrashViewer(gameId: string, viewerId: string): void {
     const cleanGame = String(gameId || '').trim().slice(0, 60);
     const cleanViewer = sanitizeViewerId(viewerId);
@@ -12412,11 +12454,11 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       crashRoomViewers.set(cleanGame, map);
     }
     const now = Date.now();
+    const isNew = !map.has(cleanViewer);
     map.set(cleanViewer, now);
-    if (map.size > 50) {
-      for (const [vid, ts] of map.entries()) {
-        if (now - ts > CRASH_VIEWER_TTL_MS) map.delete(vid);
-      }
+    pruneCrashViewersIfDue(cleanGame, now);
+    if (isNew) {
+      bumpCrashRoomVersion(cleanGame);
     }
   }
 
@@ -12424,18 +12466,16 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
     const cleanGame = String(gameId || '').trim().slice(0, 60);
     const cleanViewer = sanitizeViewerId(viewerId);
     if (!cleanGame || !cleanViewer) return;
-    crashRoomViewers.get(cleanGame)?.delete(cleanViewer);
+    const deleted = crashRoomViewers.get(cleanGame)?.delete(cleanViewer);
+    if (deleted) {
+      bumpCrashRoomVersion(cleanGame);
+    }
   }
 
   function getCrashOnlineCount(gameId: string): number {
     const map = crashRoomViewers.get(gameId);
     if (!map) return 0;
-    const now = Date.now();
-    for (const [vid, ts] of map.entries()) {
-      if (now - ts > CRASH_VIEWER_TTL_MS) {
-        map.delete(vid);
-      }
-    }
+    pruneCrashViewersIfDue(gameId, Date.now());
     return map.size;
   }
 
@@ -12486,12 +12526,7 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
     };
   }
 
-  function buildCrashLiveRoomSnapshot(
-    gameId: string,
-    roundKey: string,
-    viewerId = '',
-    actorKey = ''
-  ) {
+  function getCachedCrashRoomBase(gameId: string, roundKey: string): CachedCrashRoomBase {
     const prevKey = crashActiveRoundKeyByGame.get(gameId);
     if (prevKey && prevKey !== roundKey) {
       const prevMap = crashRoundBetsStore.get(prevKey);
@@ -12505,34 +12540,60 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
         totalWinKes: prevSummary.totalWinKes,
         bets: prevSummary.bets.map(({ isYou: _drop, ...rest }) => rest),
       });
-      // Prune stale rounds for this game while retaining current & previous
       const prefix = `${gameId}:`;
       for (const rk of Array.from(crashRoundBetsStore.keys())) {
         if (rk.startsWith(prefix) && rk !== roundKey && rk !== prevKey) {
           crashRoundBetsStore.delete(rk);
         }
       }
+      bumpCrashRoomVersion(gameId);
     }
     crashActiveRoundKeyByGame.set(gameId, roundKey);
 
-    const activeMap = crashRoundBetsStore.get(roundKey);
-    const activeEntries = activeMap ? Array.from(activeMap.values()) : [];
-    const activeSummary = summarizeCrashRoundEntries(activeEntries, viewerId, actorKey);
-    const onlineCount = Math.max(getCrashOnlineCount(gameId), activeEntries.length > 0 ? new Set(activeEntries.map((e) => e.actorKey)).size : 0);
-
     const storedPrev = crashPrevRoundSummaryByGame.get(gameId) || null;
     if (storedPrev && storedPrev.crashPoint === null) {
-      storedPrev.crashPoint = casinoEngine.verifyCrashedRound(storedPrev.roundKey);
+      const resolvedPrev = casinoEngine.verifyCrashedRound(storedPrev.roundKey);
+      if (resolvedPrev !== null) {
+        storedPrev.crashPoint = resolvedPrev;
+        bumpCrashRoomVersion(gameId);
+      }
     }
 
-    const topWins = (crashTopWinsByGame.get(gameId) || []).slice(0, 25);
+    const version = crashLiveRoomVersion.get(gameId) || 0;
+    const cached = crashRoomBaseCache.get(gameId);
+    if (cached && cached.version === version && cached.roundKey === roundKey) {
+      return cached;
+    }
 
-    return {
+    const activeMap = crashRoundBetsStore.get(roundKey);
+    const activeEntries = activeMap ? Array.from(activeMap.values()) : [];
+    let cashedOutCount = 0;
+    let totalWinKes = 0;
+    const uniqueBetActors = new Set<string>();
+    for (const e of activeEntries) {
+      uniqueBetActors.add(e.actorKey);
+      if (e.cashedOutAt !== null) {
+        cashedOutCount += 1;
+        totalWinKes += Number(e.winAmount ?? Math.round(e.stake * e.cashedOutAt)) || 0;
+      }
+    }
+    const sortedEntries = [...activeEntries].sort((a, b) => {
+      const aWon = a.cashedOutAt !== null ? 1 : 0;
+      const bWon = b.cashedOutAt !== null ? 1 : 0;
+      if (aWon !== bWon) return bWon - aWon;
+      if (b.stake !== a.stake) return b.stake - a.stake;
+      return b.placedAtMs - a.placedAtMs;
+    });
+    const onlineCount = Math.max(getCrashOnlineCount(gameId), uniqueBetActors.size);
+    const nextBase: CachedCrashRoomBase = {
+      version,
+      roundKey,
       onlineCount,
-      totalBets: activeSummary.totalBets,
-      cashedOutCount: activeSummary.cashedOutCount,
-      totalWinKes: activeSummary.totalWinKes,
-      bets: activeSummary.bets,
+      totalBets: activeEntries.length,
+      cashedOutCount,
+      totalWinKes: Math.round(totalWinKes * 100) / 100,
+      sortedEntries,
+      topBets: sortedEntries.slice(0, 150),
       previousRound: storedPrev
         ? {
             roundKey: storedPrev.roundKey,
@@ -12543,8 +12604,131 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
             bets: storedPrev.bets.slice(0, 150),
           }
         : null,
-      topWins,
+      topWins: (crashTopWinsByGame.get(gameId) || []).slice(0, 25),
     };
+    crashRoomBaseCache.set(gameId, nextBase);
+    return nextBase;
+  }
+
+  function buildCrashLiveRoomSnapshot(
+    gameId: string,
+    roundKey: string,
+    viewerId = '',
+    actorKey = ''
+  ) {
+    const base = getCachedCrashRoomBase(gameId, roundKey);
+    const bets: RealCrashPublicBetRow[] = [];
+    const seenIds = new Set<string>();
+
+    if (viewerId || actorKey) {
+      for (const e of base.sortedEntries) {
+        if ((actorKey && e.actorKey === actorKey) || (viewerId && e.viewerId === viewerId)) {
+          seenIds.add(e.id);
+          bets.push({
+            id: e.id,
+            label: e.label,
+            avatarIdx: e.avatarIdx,
+            panel: e.panel,
+            stake: e.stake,
+            cashedOutAt: e.cashedOutAt,
+            winAmount: e.winAmount,
+            isFreeBet: e.isFreeBet,
+            isYou: true,
+          });
+        }
+      }
+    }
+    for (const e of base.topBets) {
+      if (bets.length >= 150) break;
+      if (seenIds.has(e.id)) continue;
+      bets.push({
+        id: e.id,
+        label: e.label,
+        avatarIdx: e.avatarIdx,
+        panel: e.panel,
+        stake: e.stake,
+        cashedOutAt: e.cashedOutAt,
+        winAmount: e.winAmount,
+        isFreeBet: e.isFreeBet,
+        isYou: false,
+      });
+    }
+
+    return {
+      onlineCount: base.onlineCount,
+      totalBets: base.totalBets,
+      cashedOutCount: base.cashedOutCount,
+      totalWinKes: base.totalWinKes,
+      bets,
+      previousRound: base.previousRound,
+      topWins: base.topWins,
+    };
+  }
+
+  interface CrashSseSubscriber {
+    res: express.Response;
+    viewerId: string;
+    lastRoomVersion: number;
+    lastRoomSentAtMs: number;
+    lastViewerRefreshAtMs: number;
+  }
+  const crashSseClientsByGame = new Map<string, Set<CrashSseSubscriber>>();
+  const crashSseTimersByGame = new Map<string, NodeJS.Timeout>();
+
+  function ensureCrashStreamTicker(gameId: string) {
+    if (crashSseTimersByGame.has(gameId)) return;
+    let lastRoundKey = '';
+    let lastPhase = '';
+
+    const timer = setInterval(() => {
+      const subs = crashSseClientsByGame.get(gameId);
+      if (!subs || subs.size === 0) {
+        clearInterval(timer);
+        crashSseTimersByGame.delete(gameId);
+        return;
+      }
+
+      const now = Date.now();
+      const state = casinoEngine.getPublicCrashState(gameId, now);
+      const roomBase = getCachedCrashRoomBase(gameId, state.roundKey);
+      const phaseOrRoundChanged = state.roundKey !== lastRoundKey || state.phase !== lastPhase;
+      lastRoundKey = state.roundKey;
+      lastPhase = state.phase;
+
+      // Refresh active SSE viewers cleanly before TTL expiry
+      for (const sub of subs) {
+        if (sub.viewerId && now - sub.lastViewerRefreshAtMs >= 8000) {
+          sub.lastViewerRefreshAtMs = now;
+          const map = crashRoomViewers.get(gameId);
+          if (map) map.set(sub.viewerId, now);
+        }
+      }
+      pruneCrashViewersIfDue(gameId, now);
+
+      const basePayloadStr = JSON.stringify(state);
+
+      for (const sub of Array.from(subs)) {
+        const needsRoom =
+          phaseOrRoundChanged ||
+          sub.lastRoomVersion !== roomBase.version ||
+          now - sub.lastRoomSentAtMs >= 1500;
+        let encoded: string;
+        if (needsRoom) {
+          sub.lastRoomVersion = roomBase.version;
+          sub.lastRoomSentAtMs = now;
+          const liveRoom = buildCrashLiveRoomSnapshot(gameId, state.roundKey, sub.viewerId);
+          encoded = `event: crashState\ndata: ${JSON.stringify({ ...state, liveRoom })}\n\n`;
+        } else {
+          encoded = `event: crashState\ndata: ${basePayloadStr}\n\n`;
+        }
+        try {
+          sub.res.write(encoded);
+        } catch {
+          subs.delete(sub);
+        }
+      }
+    }, 85);
+    crashSseTimersByGame.set(gameId, timer);
   }
 
   async function resolveCrashActor(req: express.Request): Promise<{
@@ -12591,6 +12775,74 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
   app.get('/api/casino/public-config', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, config: casinoEngine.getPublicConfig() });
+  });
+
+  app.get('/api/crash/stream/:gameId', (req, res) => {
+    const gameId = String(req.params.gameId || 'aviator').trim().slice(0, 60);
+    const viewerId = sanitizeViewerId(req.query.viewerId);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    if (viewerId) {
+      touchCrashViewer(gameId, viewerId);
+    }
+
+    let subs = crashSseClientsByGame.get(gameId);
+    if (!subs) {
+      subs = new Set<CrashSseSubscriber>();
+      crashSseClientsByGame.set(gameId, subs);
+    }
+
+    const now = Date.now();
+    const state = casinoEngine.getPublicCrashState(gameId, now);
+    const liveRoom = buildCrashLiveRoomSnapshot(gameId, state.roundKey, viewerId);
+    const roomVer = crashLiveRoomVersion.get(gameId) || 0;
+    const subscriber: CrashSseSubscriber = {
+      res,
+      viewerId,
+      lastRoomVersion: roomVer,
+      lastRoomSentAtMs: now,
+      lastViewerRefreshAtMs: now,
+    };
+    subs.add(subscriber);
+
+    try {
+      res.write(`event: crashState\ndata: ${JSON.stringify({ ...state, liveRoom })}\n\n`);
+    } catch {
+      subs.delete(subscriber);
+      return;
+    }
+
+    ensureCrashStreamTicker(gameId);
+
+    req.on('close', () => {
+      subs?.delete(subscriber);
+      if (viewerId) {
+        let stillConnected = false;
+        if (subs) {
+          for (const other of subs) {
+            if (other.viewerId === viewerId) {
+              stillConnected = true;
+              break;
+            }
+          }
+        }
+        if (!stillConnected) {
+          removeCrashViewer(gameId, viewerId);
+        }
+      }
+      if (subs && subs.size === 0) {
+        const t = crashSseTimersByGame.get(gameId);
+        if (t) {
+          clearInterval(t);
+          crashSseTimersByGame.delete(gameId);
+        }
+        crashSseClientsByGame.delete(gameId);
+      }
+    });
   });
 
   app.get('/api/crash/public-state/:gameId', (req, res) => {
@@ -12670,6 +12922,7 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       cashedOutAtMs: existing?.cashedOutAtMs ?? null,
     };
     roundMap.set(entryKey, entry);
+    bumpCrashRoomVersion(gameId);
     broadcastRealtimeEvent('crashLiveRoom', { gameId, roundKey });
     res.json({ ok: true, id: entry.id, totalBets: roundMap.size });
   });
@@ -12687,6 +12940,7 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
     const roundMap = crashRoundBetsStore.get(roundKey);
     if (roundMap) {
       roundMap.delete(`${actorKey}:${panel}`);
+      bumpCrashRoomVersion(gameId);
       broadcastRealtimeEvent('crashLiveRoom', { gameId, roundKey });
     }
     res.json({ ok: true, totalBets: roundMap ? roundMap.size : 0 });
@@ -12753,6 +13007,7 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
     crashTopWinsByGame.set(gameId, mergedTop);
     persistCrashTopWinsSync();
 
+    bumpCrashRoomVersion(gameId);
     broadcastRealtimeEvent('crashLiveRoom', { gameId, roundKey });
     res.json({ ok: true, id: updated.id, winAmount });
   });

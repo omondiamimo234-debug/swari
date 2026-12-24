@@ -69,6 +69,7 @@ import {
   reportVerifiedBetStatusEvent,
   subscribeForegroundMessages,
 } from './utils/fcmPush';
+import { buildApiUrl } from './utils/apiConfig';
 import { AuthView } from './components/AuthView';
 import { BetSlipPanel } from './components/BetSlipPanel';
 import { FlashAdvertOverlay } from './components/FlashAdvertOverlay';
@@ -4598,7 +4599,7 @@ export default function App() {
 
   const fetchFootballHub = useCallback(async () => {
     try {
-      const res = await fetch('/api/sportsbook/football/hub');
+      const res = await fetch(buildApiUrl('/api/sportsbook/football/hub'));
       if (res.ok) {
         const json = await safeParseJson<{ ok?: boolean } & Partial<FootballHubData>>(res);
         if (json?.ok) {
@@ -4623,7 +4624,7 @@ export default function App() {
   const fetchLiveMatches = useCallback(async () => {
     setIsLoadingFeed((prev) => prev && matchesCountRef.current === 0);
     try {
-      const res = await fetch('/api/sportsbook/matches?sport=all');
+      const res = await fetch(buildApiUrl('/api/sportsbook/matches', { sport: 'all' }));
       if (res.ok) {
         const json = await safeParseJson<{ ok?: boolean; matches?: MatchItem[] }>(res);
         if (json?.ok && Array.isArray(json.matches)) {
@@ -8596,7 +8597,7 @@ export default function App() {
                     }
                     try {
                       const token = await firebaseUser.getIdToken();
-                      const res = await fetch('/api/admin/integrations/test-sports', {
+                      const res = await fetch(buildApiUrl('/api/admin/integrations/test-sports'), {
                         method: 'POST',
                         headers: {
                           'Content-Type': 'application/json',

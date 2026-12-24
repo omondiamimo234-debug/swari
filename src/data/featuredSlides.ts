@@ -79,7 +79,7 @@ export const MOST_PLAYED_GAME_SLIDES: FeaturedGameSlide[] = [
     ctaLabel: 'Bet Live Now',
     href: '/live',
     section: 'live',
-    meta: 'LiveScore + ESPN + OpenLigaDB + TheSportsDB',
+    meta: 'SportScore + OpenFootball + LiveScore + ESPN',
   },
   {
     id: 'featured-mega-jackpot',

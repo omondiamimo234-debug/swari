@@ -114,6 +114,12 @@ export interface FootballResultItem {
   detailPath?: string;
 }
 
+export interface SportsFeedAttribution {
+  provider: string;
+  url: string;
+  text: string;
+}
+
 export interface FootballHubData {
   topCompetitions: FootballCompetitionLink[];
   topLeagues: FootballCompetitionLink[];
@@ -124,6 +130,7 @@ export interface FootballHubData {
     scheduled: number;
     finished: number;
   };
+  attribution?: SportsFeedAttribution[];
 }
 
 export interface FootballStandingRow {
@@ -148,6 +155,8 @@ export interface FootballStandingsResponse {
   path: string;
   standings: FootballStandingRow[];
   topScorers: FootballTopScorer[];
+  source?: string;
+  attribution?: SportsFeedAttribution;
 }
 
 export interface FootballMatchDetails {
@@ -157,6 +166,8 @@ export interface FootballMatchDetails {
   venueCity?: string;
   competitionName?: string;
   competitionPath?: string;
+  source?: string;
+  attribution?: SportsFeedAttribution;
   summary: {
     homePossession?: string;
     awayPossession?: string;

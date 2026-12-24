@@ -26,6 +26,7 @@ import {
   FOOTBALL_MARKET_TABS,
   sectionMatchesTab,
 } from '../utils/expandedMarkets';
+import { buildApiUrl } from '../utils/apiConfig';
 import { getMatchBetLock, OddsTrendMap } from '../utils/matchRules';
 import { safeParseJson } from '../utils/safeFetch';
 import { TeamCrest } from './TeamCrest';
@@ -116,7 +117,7 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
     }
     let cancelled = false;
     setDetailsLoading(true);
-    fetch(`/api/sportsbook/match-details?path=${encodeURIComponent(match.detailPath)}`)
+    fetch(buildApiUrl('/api/sportsbook/match-details', { path: match.detailPath }))
       .then((res) => safeParseJson<FootballMatchDetails>(res))
       .then((json) => {
         if (!cancelled && json?.ok) {
@@ -732,6 +733,19 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
               </div>
             )}
           </div>
+          {matchDetails && (
+            <div className="lg:col-span-12 text-[11px] text-slate-500 dark:text-[#AAB6C8] text-right">
+              Match stats &amp; live timeline powered by{' '}
+              <a
+                href="https://sportscore.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#00B8FF] hover:underline font-semibold"
+              >
+                SportScore
+              </a>
+            </div>
+          )}
         </div>
       )}
 
@@ -869,6 +883,19 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
               </div>
             )}
           </div>
+          {matchDetails && (
+            <div className="lg:col-span-12 text-[11px] text-slate-500 dark:text-[#AAB6C8] text-right">
+              Head-to-head &amp; team lineups powered by{' '}
+              <a
+                href="https://sportscore.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#00B8FF] hover:underline font-semibold"
+              >
+                SportScore
+              </a>
+            </div>
+          )}
         </div>
       )}
 

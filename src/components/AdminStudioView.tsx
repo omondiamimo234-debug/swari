@@ -1428,7 +1428,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     apiKeyHeader: sportsForm.apiKeyHeader.trim() || 'X-Api-Key',
     liveEndpoint: sportsForm.liveEndpoint.trim() || '/api/v1/{sport}/live',
     fixturesEndpoint:
-      sportsForm.fixturesEndpoint.trim() || '/api/v1/fixtures?sport={sport}&date={date}',
+      sportsForm.fixturesEndpoint.trim() || '/api/v1/fixtures?sport={sport}&date={date}&limit=500',
   });
 
   const handleSaveIntegrationsSubmit = async (e: React.FormEvent) => {
@@ -5425,8 +5425,9 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
               </div>
 
               <p className="text-[11px] text-slate-500 dark:text-[#AAB6C8]">
-                Uses 100% free-forever worldwide sports feeds (ESPN, OpenLigaDB &amp; TheSportsDB) by default, or any custom REST feed using{' '}
-                <code>{'{sport}'}</code> and <code>{'{date}'}</code> placeholders.
+                Uses free worldwide feeds: SportScore (live scores, historical fixtures, standings &amp; player stats; ~10k req/24h per IP with attribution), OpenFootball (zero-key public-domain seasonal fixtures), LiveScore, ESPN, OpenLigaDB &amp; TheSportsDB via{' '}
+                <code>/api/v1/fixtures</code>, or any custom REST feed using{' '}
+                <code>{'{sport}'}</code> and <code>{'{date}'}</code> placeholders. Leave Base URL blank to use your deployed backend URL automatically.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -5444,7 +5445,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     }
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
                   >
-                    <option value="sportscore">Free Feeds (ESPN + OpenLigaDB + TheSportsDB)</option>
+                    <option value="sportscore">Free Feeds (SportScore + OpenFootball + LiveScore + ESPN + OpenLigaDB + TheSportsDB)</option>
                     <option value="custom">Custom Sports JSON API</option>
                   </select>
                 </div>
@@ -5458,7 +5459,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     onChange={(e) =>
                       setSportsForm((prev) => ({ ...prev, baseUrl: e.target.value }))
                     }
-                    placeholder="https://site.api.espn.com"
+                    placeholder="Leave blank to use Render backend /api/v1/fixtures"
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
                   />
                 </div>

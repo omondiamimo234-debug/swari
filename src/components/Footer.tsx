@@ -107,12 +107,32 @@ export const Footer: React.FC<FooterProps> = ({
             <span>© 2026 {siteName}. All rights reserved.</span>
           </div>
         </div>
-        <div className="mt-3 pt-3 border-t border-slate-200/70 dark:border-[#30445F]/70 flex items-center justify-center text-[11px] text-slate-500 dark:text-[#AAB6C8]">
+        <div className="mt-3 pt-3 border-t border-slate-200/70 dark:border-[#30445F]/70 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-[#AAB6C8]">
           <span>
             Powered by{' '}
             <strong className="font-semibold text-slate-700 dark:text-white">
               SasaPay &amp; Amivon Enterprises
             </strong>
+          </span>
+          <span className="text-center">
+            Sports data &amp; standings via{' '}
+            <a
+              href="https://sportscore.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[#00B8FF] hover:underline font-semibold"
+            >
+              SportScore
+            </a>{' '}
+            &amp; seasonal datasets via{' '}
+            <a
+              href="https://github.com/openfootball/football.json"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[#00B8FF] hover:underline font-semibold"
+            >
+              OpenFootball
+            </a>
           </span>
         </div>
       </div>

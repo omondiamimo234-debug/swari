@@ -121,6 +121,29 @@ import {
   testFreeDbProvider,
   type FreeExternalDbProvider,
 } from './serverFreeExternalDb';
+import {
+  buildFixturesRequestUrl,
+  buildLiveMatchesRequestUrl,
+  clampFixturesLimit,
+  extractRequestOrigin,
+  getNairobiDateString,
+  normalizeFixturesDate,
+  redactUrlForLogs,
+  resolveAllowedCorsOrigin,
+  resolveSportsApiBaseUrl,
+} from './serverSportsUrl';
+import {
+  OPENFOOTBALL_ATTRIBUTION,
+  OPENFOOTBALL_LEAGUES,
+  SPORTSCORE_ATTRIBUTION,
+  computeStandingsFromOpenFootball,
+  fetchOpenFootballFixturesForDate,
+  fetchOpenFootballSeasonDataset,
+  fetchSportScoreCachedHtml,
+  fetchSportScoreFixturesByDate,
+  getSportScoreQuotaStatus,
+  resolveOpenFootballSeasonsForDate,
+} from './serverOpenFootballAndSportScore';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -644,19 +667,24 @@ function sanitizeHeaderName(raw: unknown, fallbackHeader: string): string {
 }
 
 function getPublicAppOrigin(req?: express.Request): string {
-  const envUrl = String(process.env.APP_URL || '').trim().replace(/\/+$/, '');
-  if (
-    envUrl &&
-    !envUrl.includes('MY_APP_URL') &&
-    (envUrl.startsWith('https://') || envUrl.startsWith('http://'))
-  ) {
-    return envUrl;
+  const candidates = [process.env.APP_URL, process.env.RENDER_EXTERNAL_URL];
+  for (const raw of candidates) {
+    const envUrl = String(raw || '').trim().replace(/\/+$/, '');
+    if (
+      envUrl &&
+      !envUrl.includes('MY_APP_URL') &&
+      (envUrl.startsWith('https://') || envUrl.startsWith('http://'))
+    ) {
+      return envUrl;
+    }
   }
   if (req) {
-    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
-    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
-    if (host && !host.startsWith('localhost') && !host.startsWith('127.0.0.1')) {
-      return `${proto === 'http' ? 'http' : 'https'}://${host}`;
+    const origin = extractRequestOrigin(req.headers);
+    if (origin) {
+      const hostname = new URL(origin).hostname.toLowerCase();
+      if (hostname !== 'localhost' && !hostname.startsWith('127.')) {
+        return origin;
+      }
     }
   }
   return 'https://swaribet.shop';
@@ -836,7 +864,10 @@ function defaultAdminIntegrations(): AdminIntegrationsStore {
     },
     sports: {
       provider: 'sportscore',
-      baseUrl: sanitizeExternalApiBaseUrl(process.env.SPORTS_API_BASE_URL, ''),
+      baseUrl: sanitizeExternalApiBaseUrl(
+        process.env.SPORTS_API_BASE_URL || process.env.RENDER_EXTERNAL_URL,
+        ''
+      ),
       apiKey: '',
       apiKeyHeader: 'X-Api-Key',
       liveEndpoint: '/api/v1/{sport}/live',
@@ -1603,12 +1634,15 @@ function getPaymentConfig() {
   };
 }
 
-function getSportsConfig() {
+function getSportsConfig(req?: express.Request) {
   const saved = adminIntegrationsStore.sports;
-  const fallbackBase = sanitizeExternalApiBaseUrl(
-    process.env.SPORTS_API_BASE_URL,
-    ''
-  );
+  const resolvedFallback = resolveSportsApiBaseUrl({
+    savedBaseUrl: saved.baseUrl,
+    env: process.env as Record<string, string | undefined>,
+    requestOrigin: req ? extractRequestOrigin(req.headers) : undefined,
+    isProduction: process.env.NODE_ENV === 'production',
+  });
+  const fallbackBase = resolvedFallback.ok ? resolvedFallback.baseUrl : '';
   const rawFixturesEndpoint = sanitizeApiPath(
     saved.fixturesEndpoint,
     '/api/v1/fixtures?sport={sport}&date={date}&limit=500'
@@ -1858,10 +1892,43 @@ interface SportScoreRawMatch {
 const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function fetchSportScoreEndpoint(
-  endpointPath: string,
+  endpointOrUrl: string,
   overrideConfig?: { baseUrl: string; apiKey: string; apiKeyHeader: string }
 ): Promise<SportScoreRawMatch[]> {
   const cfg = overrideConfig || getSportsConfig();
+  let targetUrl = '';
+  const trimmedTarget = String(endpointOrUrl || '').trim();
+  if (/^https?:\/\//i.test(trimmedTarget)) {
+    try {
+      targetUrl = new URL(trimmedTarget).toString();
+    } catch {
+      console.error('[Sports API] Invalid absolute URL skipped:', redactUrlForLogs(trimmedTarget));
+      return [];
+    }
+  } else {
+    const resolved = resolveSportsApiBaseUrl({
+      savedBaseUrl: cfg.baseUrl,
+      env: process.env as Record<string, string | undefined>,
+      isProduction: process.env.NODE_ENV === 'production',
+    });
+    if (!resolved.ok) {
+      console.warn(`[Sports API] Skipping relative endpoint "${trimmedTarget}": ${resolved.error}`);
+      return [];
+    }
+    try {
+      targetUrl = new URL(
+        trimmedTarget.startsWith('/') ? trimmedTarget : `/${trimmedTarget}`,
+        resolved.baseUrl
+      ).toString();
+    } catch (err) {
+      console.error(
+        `[Sports API] Failed to construct URL from base="${resolved.baseUrl}" path="${trimmedTarget}":`,
+        err instanceof Error ? err.message : err
+      );
+      return [];
+    }
+  }
+
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'User-Agent': 'Mozilla/5.0 (compatible; SwariBetBot/1.0; +https://swaribet.shop)',
@@ -1876,7 +1943,7 @@ async function fetchSportScoreEndpoint(
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      const res = await fetch(`${cfg.baseUrl}${endpointPath}`, {
+      const res = await fetch(targetUrl, {
         headers,
         signal: AbortSignal.timeout(8500),
       });
@@ -1884,7 +1951,10 @@ async function fetchSportScoreEndpoint(
         await sleepMs(attempt === 0 ? 550 : 1250);
         continue;
       }
-      if (!res.ok) return [];
+      if (!res.ok) {
+        console.warn(`[Sports API] Upstream HTTP ${res.status} from ${redactUrlForLogs(targetUrl)}`);
+        return [];
+      }
       const json = (await res.json()) as
         | SportScoreRawMatch[]
         | { matches?: SportScoreRawMatch[]; response?: SportScoreRawMatch[]; data?: SportScoreRawMatch[] };
@@ -1893,11 +1963,15 @@ async function fetchSportScoreEndpoint(
       if (Array.isArray(json?.response)) return json.response;
       if (Array.isArray(json?.data)) return json.data;
       return [];
-    } catch {
+    } catch (err) {
       if (attempt < 2) {
         await sleepMs(400);
         continue;
       }
+      console.error(
+        `[Sports API] Request failed for ${redactUrlForLogs(targetUrl)}:`,
+        err instanceof Error ? err.message : err
+      );
       return [];
     }
   }
@@ -2221,9 +2295,17 @@ let sportScoreInFlight: Promise<{ matches: any[]; finishedMatches: any[]; footba
 let staleSportsbookSnapshot: { matches: any[]; finishedMatches: any[]; footballProvider: string } | null = null;
 
 function resolveSportsEndpointPath(template: string, sport: ServerSportId, dateIso?: string): string {
-  return template
-    .replace(/\{sport\}/g, encodeURIComponent(sport))
-    .replace(/\{date\}/g, encodeURIComponent(dateIso || getNairobiDateISO(0)));
+  const safeBase = 'https://placeholder.invalid';
+  const built = template.includes('live')
+    ? buildLiveMatchesRequestUrl({ baseUrl: safeBase, endpointTemplate: template, sport })
+    : buildFixturesRequestUrl({
+        baseUrl: safeBase,
+        endpointTemplate: template,
+        sport,
+        date: dateIso || getNairobiDateISO(0),
+      });
+  const parsed = new URL(built.url);
+  return `${parsed.pathname}${parsed.search}`;
 }
 
 async function getSportScoreFixturesForDay(
@@ -2232,24 +2314,54 @@ async function getSportScoreFixturesForDay(
   statusFilter?: 'upcoming' | 'live' | 'finished'
 ): Promise<SportScoreRawMatch[]> {
   const sportsCfg = getSportsConfig();
-  const isDefaultSportScore =
-    (sportsCfg.provider || 'sportscore') === 'sportscore' &&
-    sportsCfg.baseUrl.startsWith('https://sportscore.com');
+  if (!sportsCfg.baseUrl) {
+    return [];
+  }
   const fKey = `sportscore_fixtures_${sport}_${dateIso}_${statusFilter || 'all'}`;
   const hit = cache.get(fKey);
   if (hit && hit.expiresAt > Date.now()) {
     return hit.data as SportScoreRawMatch[];
   }
-  const endpointPath =
-    isDefaultSportScore && statusFilter
-      ? `/api/v1/fixtures?sport=${encodeURIComponent(sport)}&date=${encodeURIComponent(dateIso)}&status=${encodeURIComponent(statusFilter)}&limit=200`
-      : resolveSportsEndpointPath(sportsCfg.fixturesEndpoint, sport, dateIso);
-  const rows = await fetchSportScoreEndpoint(endpointPath, sportsCfg);
+  let targetUrl = '';
+  try {
+    targetUrl = buildFixturesRequestUrl({
+      baseUrl: sportsCfg.baseUrl,
+      endpointTemplate: sportsCfg.fixturesEndpoint,
+      sport,
+      date: dateIso,
+      limit: 500,
+      status: statusFilter,
+    }).url;
+  } catch (err) {
+    console.warn('[Sports API] Could not build fixtures URL:', err instanceof Error ? err.message : err);
+    return [];
+  }
+  const rows = await fetchSportScoreEndpoint(targetUrl, sportsCfg);
   if (rows.length > 0) {
     const ttlMs = statusFilter === 'live' ? 45_000 : statusFilter === 'upcoming' ? 2 * 60_000 : 5 * 60_000;
     cache.set(fKey, { expiresAt: Date.now() + ttlMs, data: rows });
   }
   return rows;
+}
+
+function isSameServerBaseUrl(candidateBaseUrl: string): boolean {
+  if (!candidateBaseUrl) return false;
+  try {
+    const candidateOrigin = new URL(candidateBaseUrl).origin;
+    const ownOrigins = [process.env.RENDER_EXTERNAL_URL, process.env.APP_URL]
+      .filter((v): v is string => Boolean(v && !String(v).includes('MY_APP_URL')))
+      .map((v) => {
+        try {
+          return new URL(v).origin;
+        } catch {
+          return '';
+        }
+      })
+      .filter(Boolean);
+    return ownOrigins.includes(candidateOrigin);
+  } catch {
+    return false;
+  }
 }
 
 function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: any[]; footballProvider: string }> {
@@ -2262,7 +2374,8 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
   const useCustomFeed =
     sportsCfg.provider === 'custom' &&
     Boolean(sportsCfg.baseUrl) &&
-    !sportsCfg.baseUrl.includes('sportscore.com');
+    !sportsCfg.baseUrl.includes('sportscore.com') &&
+    !isSameServerBaseUrl(sportsCfg.baseUrl);
 
   sportScoreInFlight = (async () => {
     try {
@@ -2287,15 +2400,22 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
 
       const activeFreeSources: string[] = [];
 
-      // Optional Admin-configured custom REST feed (never SportScore)
+      // Optional Admin-configured external custom REST feed (never SportScore or self-loop)
       if (useCustomFeed) {
         activeFreeSources.push('custom');
         for (const sport of SPORTSCORE_SPORTS) {
           const sportMap = dedupedBySport.get(sport)!;
-          const liveRows = await fetchSportScoreEndpoint(
-            resolveSportsEndpointPath(sportsCfg.liveEndpoint, sport),
-            sportsCfg
-          );
+          let liveUrl = '';
+          try {
+            liveUrl = buildLiveMatchesRequestUrl({
+              baseUrl: sportsCfg.baseUrl,
+              endpointTemplate: sportsCfg.liveEndpoint,
+              sport,
+            }).url;
+          } catch {
+            continue;
+          }
+          const liveRows = await fetchSportScoreEndpoint(liveUrl, sportsCfg);
           for (const raw of liveRows) {
             const mapped = mapSportScoreMatch(sport, raw);
             if (mapped) {
@@ -2307,9 +2427,11 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
 
       if (freeFeeds) {
         if (freeFeeds.sourceCounts.livescore > 0) activeFreeSources.push('livescore');
+        if (freeFeeds.sourceCounts.sportscore > 0) activeFreeSources.push('sportscore');
         if (freeFeeds.sourceCounts.espn > 0) activeFreeSources.push('espn');
         if (freeFeeds.sourceCounts.openligadb > 0) activeFreeSources.push('openligadb');
         if (freeFeeds.sourceCounts.thesportsdb > 0) activeFreeSources.push('thesportsdb');
+        if (freeFeeds.sourceCounts.openfootball > 0) activeFreeSources.push('openfootball');
 
         const recordFreeOutcome = (ev: FreeFeedNormalizedMatch) => {
           const endTimeMs = ev.startTimeMs + getSportDurationMs(ev.sport);
@@ -2376,7 +2498,7 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
           }
 
           if (matchedExisting) {
-            // Upgrade existing fixture with real bookmaker odds & missing crests/live scores
+            // Upgrade existing fixture with real bookmaker odds, SportScore match details & missing crests/live scores
             if (ev.realOdds) {
               const fallback = deterministicFallbackOdds(`${ev.sport}-${ev.homeTeam}-${ev.awayTeam}`);
               const drawOdds =
@@ -2403,6 +2525,15 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
             if (!matchedExisting.item.awayLogo && ev.awayLogo) {
               matchedExisting.item.awayLogo = ev.awayLogo;
             }
+            if (!matchedExisting.item.leagueLogo && ev.leagueLogo) {
+              matchedExisting.item.leagueLogo = ev.leagueLogo;
+            }
+            if (!matchedExisting.item.detailPath && ev.detailPath) {
+              matchedExisting.item.detailPath = ev.detailPath;
+            }
+            if (!matchedExisting.item.competitionSlug && ev.competitionSlug) {
+              matchedExisting.item.competitionSlug = ev.competitionSlug;
+            }
             if (ev.isLive && !matchedExisting.item.isLive) {
               matchedExisting.item.isLive = true;
               matchedExisting.item.kickoff = 'Live';
@@ -2413,7 +2544,7 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
             continue;
           }
 
-          // Brand-new real worldwide match from ESPN / OpenLigaDB / TheSportsDB
+          // Brand-new real worldwide match from LiveScore / SportScore / ESPN / OpenLigaDB / TheSportsDB / OpenFootball
           const fallback = deterministicFallbackOdds(`${ev.sport}-${ev.homeTeam}-${ev.awayTeam}`);
           const o1 = ev.realOdds?.o1 ?? fallback.o1;
           const o2 = ev.realOdds?.o2 ?? fallback.o2;
@@ -2442,6 +2573,8 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
               league: ev.league,
               country: ev.country,
               leagueLogo: ev.leagueLogo,
+              competitionSlug: ev.competitionSlug,
+              detailPath: ev.detailPath,
               homeTeam: ev.homeTeam,
               awayTeam: ev.awayTeam,
               homeLogo: ev.homeLogo,
@@ -3034,6 +3167,33 @@ function parseFootballMatchDetailsHtml(html: string, matchPath: string) {
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
+
+  // CORS handling for API endpoints (supports Render HTTPS frontends, Firebase Hosting, and configured origins)
+  app.use('/api', (req, res, next) => {
+    const reqOrigin = extractRequestOrigin(req.headers);
+    const allowedOrigin = resolveAllowedCorsOrigin({
+      origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+      env: process.env as Record<string, string | undefined>,
+      requestOrigin: reqOrigin,
+      firebaseProjectId: getPrimaryProjectInfo().projectId,
+    });
+    res.setHeader('Vary', 'Origin');
+    if (allowedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Requested-With, X-Api-Key'
+      );
+      res.setHeader('Access-Control-Max-Age', '86400');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
   // Explicitly block any direct web access to private server credentials or local data directories
   app.use((req, res, next) => {
     let p = (req.path || '').toLowerCase();
@@ -13820,7 +13980,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           liveEndpoint: sanitizeApiPath(rawSports.liveEndpoint, '/api/v1/{sport}/live'),
           fixturesEndpoint: sanitizeApiPath(
             rawSports.fixturesEndpoint,
-            '/api/v1/fixtures?sport={sport}&date={date}'
+            '/api/v1/fixtures?sport={sport}&date={date}&limit=500'
           ),
         }
       : adminIntegrationsStore.sports;
@@ -13889,18 +14049,59 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
 
   app.post('/api/admin/integrations/test-sports', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     const raw = (req.body || {}) as Record<string, unknown>;
-    const current = getSportsConfig();
-    const baseCheck = validateUserProvidedApiBaseUrl(String(raw.baseUrl || current.baseUrl));
-    if (!baseCheck.ok) {
-      res.status(400).json({ ok: false, error: baseCheck.error });
+    const current = getSportsConfig(req);
+    const explicitInput = typeof raw.baseUrl === 'string' ? raw.baseUrl.trim() : '';
+    if (explicitInput) {
+      const baseCheck = validateUserProvidedApiBaseUrl(explicitInput);
+      if (!baseCheck.ok) {
+        res.status(400).json({ ok: false, error: baseCheck.error });
+        return;
+      }
+    }
+
+    const requestOrigin = extractRequestOrigin(req.headers);
+    const resolvedBase = resolveSportsApiBaseUrl({
+      explicitBaseUrl: explicitInput,
+      savedBaseUrl: explicitInput ? '' : current.baseUrl,
+      env: process.env as Record<string, string | undefined>,
+      requestOrigin,
+      isProduction: process.env.NODE_ENV === 'production',
+    });
+
+    if (!resolvedBase.ok) {
+      console.warn('[Sports API Test] Configuration error:', resolvedBase.error);
+      res.status(400).json({ ok: false, error: resolvedBase.error });
       return;
     }
-    const baseUrl = baseCheck.url || current.baseUrl;
+
+    const baseUrl = resolvedBase.baseUrl;
     const apiKey =
       typeof raw.apiKey === 'string' && raw.apiKey.trim() ? raw.apiKey.trim().slice(0, 500) : current.apiKey;
     const apiKeyHeader = sanitizeHeaderName(raw.apiKeyHeader, current.apiKeyHeader);
     const fixturesEndpoint = sanitizeApiPath(raw.fixturesEndpoint, current.fixturesEndpoint);
-    const targetPath = resolveSportsEndpointPath(fixturesEndpoint, 'football', getNairobiDateISO(0));
+    const testDate = getNairobiDateISO(0);
+
+    let builtTarget: { url: string; pathname: string; searchParams: Record<string, string> };
+    try {
+      builtTarget = buildFixturesRequestUrl({
+        baseUrl,
+        endpointTemplate: fixturesEndpoint,
+        sport: 'football',
+        date: testDate,
+        limit: 500,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid fixtures endpoint configuration.';
+      console.warn('[Sports API Test] Failed to construct fixtures URL:', msg);
+      res.status(400).json({ ok: false, error: msg });
+      return;
+    }
+
+    const safeTargetLog = redactUrlForLogs(builtTarget.url);
+    const startedAt = Date.now();
+    console.info(
+      `[Sports API Test] Probing ${safeTargetLog} (baseSource=${resolvedBase.source}, provider=${String(raw.provider || current.provider)})`
+    );
 
     try {
       const headers: Record<string, string> = { Accept: 'application/json' };
@@ -13911,20 +14112,44 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           headers[apiKeyHeader] = apiKey;
         }
       }
-      const response = await fetch(`${baseUrl}${targetPath}`, {
+
+      const response = await fetch(builtTarget.url, {
         headers,
-        signal: AbortSignal.timeout(9000),
+        signal: AbortSignal.timeout(10000),
       });
+      const latencyMs = Date.now() - startedAt;
+
       if (!response.ok) {
+        const bodySnippet = (await response.text().catch(() => '')).slice(0, 200);
+        console.warn(
+          `[Sports API Test] HTTP ${response.status} from ${safeTargetLog} (${latencyMs}ms): ${bodySnippet}`
+        );
         res.status(502).json({
           ok: false,
-          error: `Sports API returned HTTP ${response.status} from ${baseUrl}.`,
+          error: `Sports API returned HTTP ${response.status} from ${safeTargetLog}.`,
+          testedUrl: safeTargetLog,
+          httpStatus: response.status,
         });
         return;
       }
-      const json = (await response.json()) as
+
+      const contentType = String(response.headers.get('content-type') || '');
+      const rawText = await response.text();
+      if (!contentType.includes('application/json') && rawText.trim().startsWith('<')) {
+        console.warn(
+          `[Sports API Test] Expected JSON but received HTML/text from ${safeTargetLog} (${latencyMs}ms).`
+        );
+        res.status(502).json({
+          ok: false,
+          error: `Sports API returned HTML instead of JSON from ${safeTargetLog}. Verify the backend route /api/v1/fixtures and SPORTS_API_BASE_URL.`,
+          testedUrl: safeTargetLog,
+        });
+        return;
+      }
+
+      const json = JSON.parse(rawText) as
         | unknown[]
-        | { matches?: unknown[]; response?: unknown[]; data?: unknown[] };
+        | { ok?: boolean; count?: number; matches?: unknown[]; response?: unknown[]; data?: unknown[] };
       const count = Array.isArray(json)
         ? json.length
         : Array.isArray(json?.matches)
@@ -13933,16 +14158,30 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         ? json.response.length
         : Array.isArray(json?.data)
         ? json.data.length
+        : typeof json?.count === 'number'
+        ? json.count
         : 0;
+
+      console.info(
+        `[Sports API Test] Success ${safeTargetLog} -> ${count} football fixture(s) (${latencyMs}ms).`
+      );
       res.json({
         ok: true,
-        message: `Connected to ${baseUrl} · ${count} football fixture(s) returned today.`,
+        message: `Connected to ${baseUrl} · ${count} football fixture(s) returned for ${testDate} (${latencyMs}ms).`,
         count,
+        testedUrl: safeTargetLog,
+        sport: builtTarget.searchParams.sport || 'football',
+        date: builtTarget.searchParams.date || testDate,
+        limit: Number(builtTarget.searchParams.limit || 500),
+        baseSource: resolvedBase.source,
       });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sports API test failed.';
+      console.error(`[Sports API Test] Connection failed for ${safeTargetLog}:`, msg);
       res.status(502).json({
         ok: false,
-        error: err instanceof Error ? `Connection failed: ${err.message}` : 'Sports API test failed.',
+        error: `Connection failed for ${safeTargetLog}: ${msg}`,
+        testedUrl: safeTargetLog,
       });
     }
   });
@@ -14235,8 +14474,15 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         return;
       }
 
-      const quotePath = merged.quotePath || '/';
-      const response = await fetch(`${baseUrl}${quotePath}`, {
+      if (!baseUrl) {
+        res.status(400).json({ ok: false, error: 'Enter a valid HTTPS Base URL for this payment gateway.' });
+        return;
+      }
+      const quoteUrl = new URL(
+        (merged.quotePath || '/').startsWith('/') ? merged.quotePath || '/' : `/${merged.quotePath}`,
+        baseUrl
+      ).toString();
+      const response = await fetch(quoteUrl, {
         headers: { Authorization: `Bearer ${authKey}`, 'X-Api-Key': apiKey, Accept: 'application/json' },
         signal: AbortSignal.timeout(9000),
       });
@@ -18554,61 +18800,460 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         count: filtered.length,
         matches: filtered,
       });
-    } catch {
+    } catch (err) {
+      console.error('[Sports API] /api/sportsbook/matches failed:', err instanceof Error ? err.message : err);
       res.status(500).json({ ok: false, error: 'Failed to load live sportsbook feed' });
+    }
+  });
+
+  app.get('/api/v1/fixtures', async (req, res) => {
+    const startedAt = Date.now();
+    try {
+      const sportParam = String(req.query.sport || 'football')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '')
+        .slice(0, 32) || 'football';
+      const rawDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+      if (rawDate && !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+        res.status(400).json({
+          ok: false,
+          error: 'Invalid date parameter. Expected YYYY-MM-DD.',
+        });
+        return;
+      }
+      const requestedDate = normalizeFixturesDate(rawDate, startedAt);
+      const todayEat = getNairobiDateString(0, startedAt);
+      const limit = clampFixturesLimit(req.query.limit, 500);
+      const statusParam = String(req.query.status || 'all').trim().toLowerCase();
+
+      const feed = await getLiveSportsbookMatches();
+      const now = Date.now();
+
+      const formatFixture = (m: any) => ({
+        ...m,
+        home: m.homeTeam,
+        away: m.awayTeam,
+        home_logo: m.homeLogo,
+        away_logo: m.awayLogo,
+        home_score: m.homeScore ?? null,
+        away_score: m.awayScore ?? null,
+        competition: m.league,
+        competition_logo: m.leagueLogo,
+        live_minute: m.liveMinute ?? null,
+        status: m.isFinished ? 'finished' : m.isLive ? 'live' : 'upcoming',
+        time:
+          typeof m.startTimeMs === 'number' && Number.isFinite(m.startTimeMs) && m.startTimeMs > 0
+            ? new Date(m.startTimeMs).toISOString()
+            : null,
+        date:
+          typeof m.startTimeMs === 'number' && Number.isFinite(m.startTimeMs) && m.startTimeMs > 0
+            ? getNairobiDateString(0, m.startTimeMs)
+            : requestedDate,
+      });
+
+      let rows: any[] = [];
+      if (statusParam === 'finished') {
+        const finishedList =
+          sportParam === 'football' || sportParam === 'all' ? feed.finishedMatches || [] : [];
+        rows = finishedList
+          .filter((m) => {
+            if (!rawDate) return true;
+            return m.startTimeMs > 0 ? getNairobiDateString(0, m.startTimeMs) === requestedDate : true;
+          })
+          .map((m) =>
+            formatFixture({
+              ...m,
+              sport: 'football',
+              isLive: false,
+              isFinished: true,
+            })
+          );
+      } else {
+        const freshAll = feed.matches.filter((m) => isFreshSportsbookMatch(m, now));
+        const sportFiltered =
+          sportParam === 'all' ? freshAll : freshAll.filter((m) => m.sport === sportParam);
+        const statusFiltered =
+          statusParam === 'live'
+            ? sportFiltered.filter((m) => Boolean(m.isLive))
+            : statusParam === 'upcoming'
+            ? sportFiltered.filter((m) => !m.isLive)
+            : sportFiltered;
+
+        rows = statusFiltered
+          .filter((m) => {
+            if (!rawDate) return true;
+            if (m.isLive && requestedDate === todayEat && statusParam !== 'upcoming') {
+              return true;
+            }
+            if (typeof m.startTimeMs !== 'number' || !Number.isFinite(m.startTimeMs) || m.startTimeMs <= 0) {
+              return false;
+            }
+            return getNairobiDateString(0, m.startTimeMs) === requestedDate;
+          })
+          .map(formatFixture);
+      }
+
+      // Historical or date-specific fallback via SportScore Historical API + OpenFootball public-domain datasets
+      if (rawDate && (requestedDate < todayEat || rows.length === 0)) {
+        const targetSport = sportParam === 'all' ? 'football' : sportParam;
+        const sportsCfg = getSportsConfig(req);
+        const [scHistRows, ofHistRows] = await Promise.all([
+          fetchSportScoreFixturesByDate({
+            sport: targetSport,
+            date: requestedDate,
+            limit,
+            status: statusParam === 'all' ? undefined : statusParam,
+            apiKey: sportsCfg.apiKey,
+            apiKeyHeader: sportsCfg.apiKeyHeader,
+          }).catch(() => []),
+          sportParam === 'football' || sportParam === 'all'
+            ? fetchOpenFootballFixturesForDate(requestedDate).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+
+        const existingKeys = new Set(
+          rows.map((r) => `${String(r.homeTeam || '').toLowerCase()}::${String(r.awayTeam || '').toLowerCase()}`)
+        );
+
+        for (const ev of scHistRows) {
+          const home = String(ev?.home || '').trim();
+          const away = String(ev?.away || '').trim();
+          if (!home || !away) continue;
+          const pairKey = `${home.toLowerCase()}::${away.toLowerCase()}`;
+          if (existingKeys.has(pairKey)) continue;
+          const st = String(ev?.status || '').toLowerCase().trim() || 'upcoming';
+          if (statusParam !== 'all') {
+            if (statusParam === 'finished' && !['finished', 'ended', 'ft', 'aet', 'pen'].includes(st)) continue;
+            if (statusParam === 'live' && st !== 'live') continue;
+            if (statusParam === 'upcoming' && (st === 'live' || ['finished', 'ended', 'ft', 'aet', 'pen'].includes(st))) continue;
+          }
+          existingKeys.add(pairKey);
+          const startMs = ev?.time ? Date.parse(String(ev.time)) : NaN;
+          rows.push({
+            id: `sc-${targetSport}-${(ev?.url || `${home}-${away}-${requestedDate}`).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64)}`,
+            sport: targetSport,
+            league: String(ev?.competition || targetSport.toUpperCase()),
+            country: String(ev?.country || 'International'),
+            leagueLogo: safeHttpUrl(ev?.competition_logo),
+            detailPath: typeof ev?.url === 'string' && ev.url.startsWith('/') ? ev.url : undefined,
+            homeTeam: home,
+            awayTeam: away,
+            home,
+            away,
+            homeLogo: safeHttpUrl(ev?.home_logo),
+            awayLogo: safeHttpUrl(ev?.away_logo),
+            home_logo: safeHttpUrl(ev?.home_logo),
+            away_logo: safeHttpUrl(ev?.away_logo),
+            homeScore: parseScoreNumber(ev?.home_score),
+            awayScore: parseScoreNumber(ev?.away_score),
+            home_score: parseScoreNumber(ev?.home_score) ?? null,
+            away_score: parseScoreNumber(ev?.away_score) ?? null,
+            competition: String(ev?.competition || targetSport.toUpperCase()),
+            competition_logo: safeHttpUrl(ev?.competition_logo),
+            liveMinute: ev?.live_minute ? `${String(ev.live_minute)}'` : st === 'finished' ? 'FT' : undefined,
+            live_minute: ev?.live_minute ?? null,
+            status: ['finished', 'ended', 'ft', 'aet', 'pen'].includes(st) ? 'finished' : st === 'live' ? 'live' : 'upcoming',
+            isLive: st === 'live',
+            isFinished: ['finished', 'ended', 'ft', 'aet', 'pen'].includes(st),
+            startTimeMs: Number.isFinite(startMs) ? startMs : 0,
+            startTimeLabel: Number.isFinite(startMs) ? formatNairobiDateTime(startMs) : requestedDate,
+            time: Number.isFinite(startMs) ? new Date(startMs).toISOString() : ev?.time || null,
+            date: requestedDate,
+            source: 'sportscore',
+          });
+        }
+
+        for (const ofm of ofHistRows) {
+          const pairKey = `${ofm.homeTeam.toLowerCase()}::${ofm.awayTeam.toLowerCase()}`;
+          if (existingKeys.has(pairKey)) continue;
+          if (statusParam === 'live') continue; // OpenFootball is not a live-score feed
+          if (statusParam === 'finished' && !ofm.isFinished) continue;
+          if (statusParam === 'upcoming' && ofm.isFinished) continue;
+          existingKeys.add(pairKey);
+          rows.push({
+            id: ofm.id,
+            sport: 'football',
+            league: ofm.league,
+            country: ofm.country,
+            round: ofm.round,
+            homeTeam: ofm.homeTeam,
+            awayTeam: ofm.awayTeam,
+            home: ofm.homeTeam,
+            away: ofm.awayTeam,
+            homeScore: ofm.homeScore,
+            awayScore: ofm.awayScore,
+            home_score: ofm.homeScore ?? null,
+            away_score: ofm.awayScore ?? null,
+            competition: ofm.league,
+            status: ofm.isFinished ? 'finished' : 'upcoming',
+            statusText: ofm.isFinished ? 'FT' : ofm.round,
+            isLive: false,
+            isFinished: ofm.isFinished,
+            startTimeMs: ofm.startTimeMs,
+            startTimeLabel: formatNairobiDateTime(ofm.startTimeMs),
+            time: new Date(ofm.startTimeMs).toISOString(),
+            date: ofm.date,
+            source: 'openfootball',
+          });
+        }
+      }
+
+      const limited = rows.slice(0, limit);
+      res.json({
+        ok: true,
+        sport: sportParam,
+        date: requestedDate,
+        limit,
+        status: statusParam,
+        count: limited.length,
+        totalAvailable: rows.length,
+        updatedAt: new Date(now).toISOString(),
+        eatNowLabel: `${formatNairobiDateTime(now)} EAT`,
+        provider: feed.footballProvider || 'free-feeds',
+        attribution: [SPORTSCORE_ATTRIBUTION, OPENFOOTBALL_ATTRIBUTION],
+        sportScoreQuota: getSportScoreQuotaStatus(),
+        matches: limited,
+        data: limited,
+      });
+    } catch (err) {
+      console.error('[Sports API] GET /api/v1/fixtures failed:', err instanceof Error ? err.stack || err.message : err);
+      res.status(500).json({
+        ok: false,
+        error: 'Failed to load fixtures.',
+      });
+    }
+  });
+
+  app.get('/api/v1/openfootball/fixtures', async (req, res) => {
+    try {
+      const leagueParam = String(req.query.league || 'en.1').trim().toLowerCase();
+      const rawDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+      if (rawDate && !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+        res.status(400).json({ ok: false, error: 'Invalid date parameter. Expected YYYY-MM-DD.' });
+        return;
+      }
+      const seasonParam = String(
+        req.query.season ||
+          resolveOpenFootballSeasonsForDate(rawDate || getNairobiDateString(0))[0]
+      ).trim();
+      const limit = clampFixturesLimit(req.query.limit, 500);
+      const includeStandings = String(req.query.includeStandings || '').toLowerCase() === 'true';
+
+      const dataset = await fetchOpenFootballSeasonDataset(seasonParam, leagueParam);
+      if (!dataset) {
+        res.status(404).json({
+          ok: false,
+          error: `OpenFootball dataset not found for season "${seasonParam}" and league "${leagueParam}".`,
+          availableLeagues: OPENFOOTBALL_LEAGUES,
+        });
+        return;
+      }
+
+      const filtered = rawDate
+        ? dataset.matches.filter((m) => m.date === rawDate)
+        : dataset.matches;
+
+      res.json({
+        ok: true,
+        source: 'openfootball',
+        season: dataset.season,
+        league: dataset.leagueCode,
+        leagueName: dataset.leagueName,
+        country: dataset.country,
+        count: Math.min(limit, filtered.length),
+        totalMatchesInSeason: dataset.matches.length,
+        matches: filtered.slice(0, limit),
+        ...(includeStandings ? { standings: computeStandingsFromOpenFootball(dataset.matches) } : {}),
+        attribution: OPENFOOTBALL_ATTRIBUTION,
+      });
+    } catch (err) {
+      console.error('[OpenFootball API] Failed:', err instanceof Error ? err.message : err);
+      res.status(500).json({ ok: false, error: 'Failed to load OpenFootball dataset.' });
+    }
+  });
+
+  app.get('/api/v1/:sport/live', async (req, res) => {
+    try {
+      const sportParam = String(req.params.sport || 'football')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]/g, '')
+        .slice(0, 32) || 'football';
+      const limit = clampFixturesLimit(req.query.limit, 200);
+      const feed = await getLiveSportsbookMatches();
+      const now = Date.now();
+      const liveMatches = feed.matches
+        .filter(
+          (m) =>
+            isFreshSportsbookMatch(m, now) &&
+            Boolean(m.isLive) &&
+            (sportParam === 'all' || m.sport === sportParam)
+        )
+        .slice(0, limit)
+        .map((m) => ({
+          ...m,
+          home: m.homeTeam,
+          away: m.awayTeam,
+          home_logo: m.homeLogo,
+          away_logo: m.awayLogo,
+          home_score: m.homeScore ?? null,
+          away_score: m.awayScore ?? null,
+          competition: m.league,
+          live_minute: m.liveMinute ?? null,
+          status: 'live',
+          time:
+            typeof m.startTimeMs === 'number' && Number.isFinite(m.startTimeMs) && m.startTimeMs > 0
+              ? new Date(m.startTimeMs).toISOString()
+              : null,
+        }));
+
+      res.json({
+        ok: true,
+        sport: sportParam,
+        limit,
+        count: liveMatches.length,
+        updatedAt: new Date(now).toISOString(),
+        provider: feed.footballProvider || 'free-feeds',
+        attribution: [SPORTSCORE_ATTRIBUTION],
+        matches: liveMatches,
+        data: liveMatches,
+      });
+    } catch (err) {
+      console.error('[Sports API] GET /api/v1/:sport/live failed:', err instanceof Error ? err.message : err);
+      res.status(500).json({ ok: false, error: 'Failed to load live fixtures.' });
     }
   });
 
   app.get('/api/sportsbook/football/hub', async (_req, res) => {
     try {
-      const feed = await getLiveSportsbookMatches();
+      const [feed, hubHtml] = await Promise.all([
+        getLiveSportsbookMatches(),
+        fetchSportScoreCachedHtml('/football', 15 * 60_000).catch(() => null),
+      ]);
       const now = Date.now();
       const footballOpen = feed.matches.filter(
         (m) => m.sport === 'football' && isFreshSportsbookMatch(m, now)
       );
-      const leagueCounts = new Map<string, { name: string; country: string; logo?: string; count: number }>();
-      for (const m of footballOpen) {
-        const key = `${m.league || 'Football'}`;
-        const prev = leagueCounts.get(key);
-        if (prev) {
-          prev.count += 1;
-        } else {
-          leagueCounts.set(key, {
-            name: key,
-            country: m.country || 'World',
-            logo: m.leagueLogo,
-            count: 1,
-          });
-        }
-      }
-      const topLeagues = Array.from(leagueCounts.values())
-        .sort((a, b) => b.count - a.count)
-        .slice(0, 16)
-        .map((l) => ({ name: l.name, country: l.country, logo: l.logo, path: '' }));
+
+      const scHub = hubHtml
+        ? parseFootballHubHtml(hubHtml)
+        : { topCompetitions: [], topLeagues: [], topScorers: [] };
+
+      const currentSeason = resolveOpenFootballSeasonsForDate(getNairobiDateString(0))[0];
+      const openFootballEntries = OPENFOOTBALL_LEAGUES.slice(0, 8).map((l) => ({
+        name: `${l.league} (OpenFootball ${currentSeason})`,
+        country: l.country,
+        logo: undefined as string | undefined,
+        path: `openfootball:${currentSeason}:${l.code}`,
+      }));
+
+      const seenPaths = new Set<string>();
+      const dedupeLinks = (list: Array<{ name: string; path: string; logo?: string; country?: string }>) =>
+        list.filter((item) => {
+          if (!item.path || seenPaths.has(item.path)) return false;
+          seenPaths.add(item.path);
+          return true;
+        });
+
+      const topLeagues = dedupeLinks([...scHub.topLeagues, ...openFootballEntries]).slice(0, 20);
+      const topCompetitions = dedupeLinks([...scHub.topCompetitions]).slice(0, 16);
 
       res.json({
         ok: true,
-        topCompetitions: topLeagues,
+        topCompetitions,
         topLeagues,
-        topScorers: [],
+        topScorers: scHub.topScorers.slice(0, 20),
         recentResults: feed.finishedMatches || [],
         counts: {
           live: footballOpen.filter((m) => m.isLive).length,
           scheduled: footballOpen.filter((m) => !m.isLive).length,
           finished: (feed.finishedMatches || []).length,
         },
+        attribution: [SPORTSCORE_ATTRIBUTION, OPENFOOTBALL_ATTRIBUTION],
       });
     } catch {
       res.status(500).json({ ok: false, error: 'Failed to load football hub' });
     }
   });
 
-  app.get('/api/sportsbook/standings', async (_req, res) => {
-    res.status(410).json({ ok: false, error: 'SportScore standings feed has been removed.' });
+  app.get('/api/sportsbook/standings', async (req, res) => {
+    try {
+      const rawPath = String(req.query.path || '').trim();
+      if (!rawPath) {
+        res.status(400).json({ ok: false, error: 'Competition path is required.' });
+        return;
+      }
+
+      // OpenFootball public-domain seasonal standings: openfootball:<season>:<leagueCode>
+      const ofMatch = /^openfootball:(\d{4}(?:-\d{2})?):([a-z]{2,4}(?:\.[a-z0-9]+)?)$/i.exec(rawPath);
+      if (ofMatch) {
+        const [, season, leagueCode] = ofMatch;
+        const dataset = await fetchOpenFootballSeasonDataset(season, leagueCode);
+        if (!dataset) {
+          res.status(404).json({ ok: false, error: 'OpenFootball season standings unavailable.' });
+          return;
+        }
+        res.json({
+          ok: true,
+          competitionName: dataset.leagueName,
+          path: rawPath,
+          standings: computeStandingsFromOpenFootball(dataset.matches),
+          topScorers: [],
+          source: 'openfootball',
+          attribution: OPENFOOTBALL_ATTRIBUTION,
+        });
+        return;
+      }
+
+      // SportScore competition standings + player statistics (top scorers)
+      if (!/^\/football\/competition\/[a-z0-9\-_.]+\/[a-z0-9\-_.]+(?:\/[a-z0-9\-_.]+)?\/?$/i.test(rawPath)) {
+        res.status(400).json({ ok: false, error: 'Invalid competition standings path.' });
+        return;
+      }
+      const html = await fetchSportScoreCachedHtml(rawPath, 15 * 60_000);
+      if (!html) {
+        res.status(502).json({ ok: false, error: 'SportScore standings feed temporarily unavailable.' });
+        return;
+      }
+      const parsed = parseCompetitionStandingsHtml(html, rawPath);
+      res.json({
+        ok: true,
+        competitionName: parsed.competitionName,
+        path: rawPath,
+        standings: parsed.standings,
+        topScorers: parsed.topScorers,
+        source: 'sportscore',
+        attribution: SPORTSCORE_ATTRIBUTION,
+      });
+    } catch (err) {
+      console.error('[Sports API] GET /api/sportsbook/standings failed:', err instanceof Error ? err.message : err);
+      res.status(500).json({ ok: false, error: 'Failed to load competition standings.' });
+    }
   });
 
-  app.get('/api/sportsbook/match-details', async (_req, res) => {
-    res.status(410).json({ ok: false, error: 'SportScore match details feed has been removed.' });
+  app.get('/api/sportsbook/match-details', async (req, res) => {
+    try {
+      const rawPath = String(req.query.path || '').trim();
+      if (!rawPath || !/^\/[a-z\-_]+\/match\/[a-z0-9\-_.]+(?:\/[a-z0-9\-_.]+)?\/?$/i.test(rawPath)) {
+        res.status(400).json({ ok: false, error: 'Invalid match details path.' });
+        return;
+      }
+      const html = await fetchSportScoreCachedHtml(rawPath, 2 * 60_000);
+      if (!html) {
+        res.status(502).json({ ok: false, error: 'Match details unavailable right now.' });
+        return;
+      }
+      const details = parseFootballMatchDetailsHtml(html, rawPath);
+      res.json({
+        ...details,
+        source: 'sportscore',
+        attribution: SPORTSCORE_ATTRIBUTION,
+      });
+    } catch (err) {
+      console.error('[Sports API] GET /api/sportsbook/match-details failed:', err instanceof Error ? err.message : err);
+      res.status(500).json({ ok: false, error: 'Failed to load match details.' });
+    }
   });
 
   // Dynamic Web App Manifest so Admin Name & App Logo update installed PWAs
@@ -20444,6 +21089,10 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         },
       })
     );
+    // Ensure unmatched /api/* endpoints always return JSON 404 rather than HTML SPA fallback
+    app.all('/api/*', (req, res) => {
+      res.status(404).json({ ok: false, error: `API route not found: ${req.method} ${req.path}` });
+    });
     app.get('*', async (req, res) => {
       res.set({
         'Content-Type': 'text/html; charset=utf-8',
@@ -20470,6 +21119,9 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       appType: 'custom',
     });
     app.use(vite.middlewares);
+    app.all('/api/*', (req, res) => {
+      res.status(404).json({ ok: false, error: `API route not found: ${req.method} ${req.path}` });
+    });
     app.get('*', async (req, res, next) => {
       const url = req.originalUrl;
       if (url.startsWith('/api/')) {

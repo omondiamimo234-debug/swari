@@ -22,6 +22,7 @@ import {
   SportId,
   WalletTransaction,
 } from '../types/sportsbook';
+import { buildApiUrl } from '../utils/apiConfig';
 import { formatNairobiKickoff, getLocalTicketMeta } from '../utils/betMetadata';
 import { safeParseJson } from '../utils/safeFetch';
 import { TeamCrest } from './TeamCrest';
@@ -111,7 +112,7 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
     }
     let cancelled = false;
     setStandingsLoading(true);
-    fetch(`/api/sportsbook/standings?path=${encodeURIComponent(activePath)}`)
+    fetch(buildApiUrl('/api/sportsbook/standings', { path: activePath }))
       .then((res) => safeParseJson<FootballStandingsResponse>(res))
       .then((json) => {
         if (!cancelled && json?.ok) {
@@ -495,6 +496,30 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                   ))}
                 </div>
               )}
+              <div className="px-4 py-2 border-t border-slate-200 dark:border-[#30445F] bg-slate-50/70 dark:bg-[#14243A]/70 text-[11px] text-slate-500 dark:text-[#AAB6C8] flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Scores powered by{' '}
+                  <a
+                    href="https://sportscore.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#00B8FF] hover:underline font-semibold"
+                  >
+                    SportScore
+                  </a>
+                </span>
+                <span>
+                  Seasonal fixtures via{' '}
+                  <a
+                    href="https://github.com/openfootball/football.json"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#00B8FF] hover:underline font-semibold"
+                  >
+                    OpenFootball
+                  </a>
+                </span>
+              </div>
             </div>
           )}
 
@@ -583,6 +608,34 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                     </table>
                   </div>
                 )}
+                <div className="pt-2 border-t border-slate-100 dark:border-[#30445F]/70 text-[11px] text-slate-500 dark:text-[#AAB6C8]">
+                  {standingsData?.source === 'openfootball' ? (
+                    <span>
+                      Computed from{' '}
+                      <a
+                        href="https://github.com/openfootball/football.json"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#00B8FF] hover:underline font-semibold"
+                      >
+                        OpenFootball
+                      </a>{' '}
+                      public-domain dataset (non-live seasonal records)
+                    </span>
+                  ) : (
+                    <span>
+                      Standings &amp; player stats powered by{' '}
+                      <a
+                        href="https://sportscore.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#00B8FF] hover:underline font-semibold"
+                      >
+                        SportScore
+                      </a>
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-4 flex flex-col gap-3">
@@ -629,6 +682,17 @@ export const MyBetsView: React.FC<MyBetsViewProps> = ({
                       ))}
                   </div>
                 )}
+                <div className="pt-2 border-t border-slate-100 dark:border-[#30445F]/70 text-[10px] text-slate-500 dark:text-[#AAB6C8]">
+                  Player statistics powered by{' '}
+                  <a
+                    href="https://sportscore.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[#00B8FF] hover:underline font-semibold"
+                  >
+                    SportScore
+                  </a>
+                </div>
               </div>
             </div>
           )}

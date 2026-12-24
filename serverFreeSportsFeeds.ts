@@ -1,11 +1,19 @@
 /**
  * Free-Forever Worldwide Real Sports Feeds Aggregator
- * Sources (100% free, zero paid API keys):
+ * Sources:
  *  1. LiveScore Public API (prod-public-api.livescore.com) — Live + 3-day Football, Basketball, Ice Hockey, Cricket (EAT UTC+3)
- *  2. ESPN Public Scoreboard API (site.api.espn.com) — Football (worldwide + top leagues + real bookmaker odds), Basketball (NBA/WNBA/NCAA), Tennis (ATP/WTA), Rugby, Cricket, Ice Hockey (NHL), Baseball (MLB), American Football (NFL/NCAAF), Volleyball, MMA (UFC)
- *  3. OpenLigaDB Public API (api.openligadb.de) — Bundesliga 1, 2, 3 & DFB Pokal
- *  4. TheSportsDB Public Free API (thesportsdb.com/api/v1/json/123) — Worldwide upcoming leagues & daily multi-sport events
+ *  2. SportScore API (sportscore.com) — Live scores, historical fixtures, standings, player stats & match details (~10,000 req/24h per IP, with attribution)
+ *  3. ESPN Public Scoreboard API (site.api.espn.com) — Worldwide sports + real bookmaker odds
+ *  4. OpenLigaDB Public API (api.openligadb.de) — Bundesliga 1, 2, 3 & DFB Pokal
+ *  5. TheSportsDB Public Free API (thesportsdb.com/api/v1/json/123) — Worldwide upcoming leagues & daily multi-sport events
+ *  6. OpenFootball Public Domain Datasets (openfootball/football.json) — Seasonal & historical fixtures (zero API key, not a live-score feed)
  */
+import {
+  fetchOpenFootballFeedWindow,
+  fetchSportScoreFixturesByDate,
+  fetchSportScoreLiveBySport,
+  type SportScoreApiMatchRaw,
+} from './serverOpenFootballAndSportScore';
 
 export type FreeFeedSportId =
   | 'football'
@@ -34,10 +42,12 @@ export interface FreeFeedOdds {
 export interface FreeFeedNormalizedMatch {
   id: string;
   sport: FreeFeedSportId;
-  source: 'livescore' | 'espn' | 'openligadb' | 'thesportsdb';
+  source: 'livescore' | 'sportscore' | 'espn' | 'openligadb' | 'thesportsdb' | 'openfootball';
   league: string;
   country: string;
   leagueLogo?: string;
+  competitionSlug?: string;
+  detailPath?: string;
   homeTeam: string;
   awayTeam: string;
   homeLogo?: string;
@@ -63,9 +73,11 @@ export interface FreeFeedBatchResult {
   finishedFootball: FreeFeedNormalizedMatch[];
   sourceCounts: {
     livescore: number;
+    sportscore: number;
     espn: number;
     openligadb: number;
     thesportsdb: number;
+    openfootball: number;
   };
 }
 
@@ -1063,6 +1075,203 @@ async function fetchTheSportsDbFeeds(): Promise<FreeFeedNormalizedMatch[]> {
   return active;
 }
 
+/* ===========================
+   5. SportScore Public API (~10k req/24h per IP, with attribution)
+   =========================== */
+function normalizeSportScoreRawMatch(
+  ev: SportScoreApiMatchRaw,
+  sport: FreeFeedSportId,
+  nowMs: number
+): FreeFeedNormalizedMatch | null {
+  const homeTeam = String(ev?.home || '').trim();
+  const awayTeam = String(ev?.away || '').trim();
+  if (!homeTeam || !awayTeam) return null;
+
+  const status = String(ev?.status || '').toLowerCase().trim();
+  const statusText = String(ev?.status_text || '').trim();
+  if (
+    status === 'cancelled' ||
+    status === 'canceled' ||
+    status === 'postponed' ||
+    status === 'delayed' ||
+    status === 'abandoned' ||
+    status === 'suspended'
+  ) {
+    return null;
+  }
+
+  const isFinished =
+    status === 'finished' ||
+    status === 'ended' ||
+    status === 'ft' ||
+    status === 'aet' ||
+    status === 'pen';
+  const isLive = !isFinished && status === 'live';
+
+  let startTimeMs = ev?.time ? Date.parse(String(ev.time)) : NaN;
+  if (!Number.isFinite(startTimeMs) || startTimeMs <= 0) {
+    if (isLive) {
+      const minNum = parseInt(String(ev?.live_minute || '25'), 10);
+      const elapsed = Number.isFinite(minNum) && minNum > 0 ? minNum : 25;
+      startTimeMs = nowMs - elapsed * 60_000;
+    } else {
+      return null;
+    }
+  }
+
+  const maxLiveAgeMs = sport === 'cricket' ? 48 * 3600_000 : 4 * 3600_000;
+  if (isLive && nowMs - startTimeMs > maxLiveAgeMs) return null;
+  if (!isLive && !isFinished && (startTimeMs < nowMs || startTimeMs > nowMs + 7 * 86_400_000)) {
+    return null;
+  }
+
+  const homeScore = isLive || isFinished ? parseOptionalInt(ev?.home_score) : undefined;
+  const awayScore = isLive || isFinished ? parseOptionalInt(ev?.away_score) : undefined;
+  const liveMinStr =
+    ev?.live_minute !== null && ev?.live_minute !== undefined && String(ev.live_minute).trim() !== ''
+      ? `${String(ev.live_minute).trim()}'`
+      : undefined;
+
+  const detailPath =
+    typeof ev?.url === 'string' && /^\/[a-z]+\/match\/[a-z0-9\-_]+\/[a-z0-9]+\/?$/i.test(ev.url.trim())
+      ? ev.url.trim()
+      : undefined;
+
+  const league = String(ev?.competition || sport.toUpperCase()).trim();
+  const slugId = (ev?.url || `${sport}-${homeTeam}-${awayTeam}-${ev?.time || ''}`)
+    .replace(/[^a-zA-Z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .slice(0, 72);
+
+  return {
+    id: `sc-${sport}-${slugId}`,
+    sport,
+    source: 'sportscore',
+    league,
+    country: String(ev?.country || 'International').trim() || 'International',
+    leagueLogo: safeHttpsLogo(ev?.competition_logo),
+    competitionSlug: typeof ev?.competition_slug === 'string' ? ev.competition_slug.slice(0, 80) : undefined,
+    detailPath,
+    homeTeam,
+    awayTeam,
+    homeLogo: safeHttpsLogo(ev?.home_logo),
+    awayLogo: safeHttpsLogo(ev?.away_logo),
+    startTimeMs,
+    isLive,
+    isFinished,
+    liveMinute: isLive ? liveMinStr || statusText || 'Live' : isFinished ? 'FT' : undefined,
+    statusText: statusText || (isFinished ? 'FT' : undefined),
+    homeScore,
+    awayScore,
+    popular: Boolean(ev?.competition_popular) || POPULAR_LIVESCORE_COMPETITIONS.has(league.toLowerCase()),
+  };
+}
+
+async function fetchSportScoreFeeds(): Promise<{
+  active: FreeFeedNormalizedMatch[];
+  finishedFootball: FreeFeedNormalizedMatch[];
+}> {
+  const active: FreeFeedNormalizedMatch[] = [];
+  const finishedFootball: FreeFeedNormalizedMatch[] = [];
+  const now = Date.now();
+  const seen = new Set<string>();
+  const apiKey = String(process.env.SPORTSCORE_API_KEY || '').trim();
+  const todayIso = formatIsoDateNairobi(0);
+  const tomorrowIso = formatIsoDateNairobi(1);
+
+  const liveSports: FreeFeedSportId[] = ['football', 'basketball', 'tennis', 'hockey', 'cricket'];
+  const fixtureQueries: Array<{ sport: FreeFeedSportId; date: string; limit: number }> = [
+    { sport: 'football', date: todayIso, limit: 250 },
+    { sport: 'football', date: tomorrowIso, limit: 200 },
+    { sport: 'basketball', date: todayIso, limit: 120 },
+    { sport: 'hockey', date: todayIso, limit: 100 },
+  ];
+
+  const [liveBatches, fixtureBatches] = await Promise.all([
+    Promise.all(
+      liveSports.map(async (sport) => ({
+        sport,
+        rows: await fetchSportScoreLiveBySport({ sport, apiKey }).catch(() => []),
+      }))
+    ),
+    Promise.all(
+      fixtureQueries.map(async (q) => ({
+        sport: q.sport,
+        rows: await fetchSportScoreFixturesByDate({
+          sport: q.sport,
+          date: q.date,
+          limit: q.limit,
+          apiKey,
+        }).catch(() => []),
+      }))
+    ),
+  ]);
+
+  for (const batch of [...liveBatches, ...fixtureBatches]) {
+    for (const raw of batch.rows) {
+      const mapped = normalizeSportScoreRawMatch(raw, batch.sport, now);
+      if (!mapped || seen.has(mapped.id)) continue;
+      seen.add(mapped.id);
+      if (mapped.isFinished) {
+        if (mapped.sport === 'football' && mapped.homeScore !== undefined && mapped.awayScore !== undefined) {
+          finishedFootball.push(mapped);
+        }
+      } else {
+        active.push(mapped);
+      }
+    }
+  }
+
+  return { active, finishedFootball };
+}
+
+/* ===========================
+   6. OpenFootball Public Domain Datasets (non-live seasonal & historical fixtures)
+   =========================== */
+async function fetchOpenFootballFeeds(): Promise<{
+  active: FreeFeedNormalizedMatch[];
+  finishedFootball: FreeFeedNormalizedMatch[];
+}> {
+  const now = Date.now();
+  const { upcoming, recentFinished } = await fetchOpenFootballFeedWindow(now);
+  const active: FreeFeedNormalizedMatch[] = upcoming.map((m) => ({
+    id: m.id,
+    sport: 'football',
+    source: 'openfootball',
+    league: m.league,
+    country: m.country,
+    homeTeam: m.homeTeam,
+    awayTeam: m.awayTeam,
+    startTimeMs: m.startTimeMs,
+    isLive: false,
+    isFinished: false,
+    statusText: m.round,
+    popular: m.popular,
+  }));
+
+  const finishedFootball: FreeFeedNormalizedMatch[] = recentFinished
+    .filter((m) => m.homeScore !== undefined && m.awayScore !== undefined)
+    .map((m) => ({
+      id: m.id,
+      sport: 'football',
+      source: 'openfootball',
+      league: m.league,
+      country: m.country,
+      homeTeam: m.homeTeam,
+      awayTeam: m.awayTeam,
+      startTimeMs: m.startTimeMs,
+      isLive: false,
+      isFinished: true,
+      liveMinute: 'FT',
+      statusText: 'FT',
+      homeScore: m.homeScore,
+      awayScore: m.awayScore,
+      popular: m.popular,
+    }));
+
+  return { active, finishedFootball };
+}
+
 let cachedFreeFeeds: { expiresAt: number; data: FreeFeedBatchResult } | null = null;
 
 export async function fetchAllFreeForeverWorldwideFeeds(): Promise<FreeFeedBatchResult> {
@@ -1070,22 +1279,39 @@ export async function fetchAllFreeForeverWorldwideFeeds(): Promise<FreeFeedBatch
     return cachedFreeFeeds.data;
   }
 
-  const [lsRes, espnRes, oldbRes, tsdbActive] = await Promise.all([
+  const [lsRes, scRes, espnRes, oldbRes, tsdbActive, ofRes] = await Promise.all([
     fetchLiveScoreFeeds().catch(() => ({ active: [], finishedFootball: [] })),
+    fetchSportScoreFeeds().catch(() => ({ active: [], finishedFootball: [] })),
     fetchEspnWorldwideFeeds().catch(() => ({ active: [], finishedFootball: [] })),
     fetchOpenLigaDbFeeds().catch(() => ({ active: [], finishedFootball: [] })),
     fetchTheSportsDbFeeds().catch(() => []),
+    fetchOpenFootballFeeds().catch(() => ({ active: [], finishedFootball: [] })),
   ]);
 
-  // Put LiveScore first (rich live scores/statuses), then ESPN (real bookmaker odds enrich matching LiveScore fixtures), then OpenLigaDB & TheSportsDB
+  // Put LiveScore & SportScore first (live scores, detail paths & logos), then ESPN (real bookmaker odds enrich matching fixtures), then OpenLigaDB, TheSportsDB & OpenFootball
   const data: FreeFeedBatchResult = {
-    activeMatches: [...lsRes.active, ...espnRes.active, ...oldbRes.active, ...tsdbActive],
-    finishedFootball: [...lsRes.finishedFootball, ...espnRes.finishedFootball, ...oldbRes.finishedFootball],
+    activeMatches: [
+      ...lsRes.active,
+      ...scRes.active,
+      ...espnRes.active,
+      ...oldbRes.active,
+      ...tsdbActive,
+      ...ofRes.active,
+    ],
+    finishedFootball: [
+      ...scRes.finishedFootball,
+      ...lsRes.finishedFootball,
+      ...espnRes.finishedFootball,
+      ...oldbRes.finishedFootball,
+      ...ofRes.finishedFootball,
+    ],
     sourceCounts: {
       livescore: lsRes.active.length,
+      sportscore: scRes.active.length,
       espn: espnRes.active.length,
       openligadb: oldbRes.active.length,
       thesportsdb: tsdbActive.length,
+      openfootball: ofRes.active.length,
     },
   };
 

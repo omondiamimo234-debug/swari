@@ -98,6 +98,8 @@ export const ScratchCardArena: React.FC<ScratchCardArenaProps> = ({
   const lastPtRef = useRef<{ x: number; y: number } | null>(null);
   const lockRef = useRef(false);
 
+  const isRoyalCrown = game.id === 'royal-crown-scratch';
+
   const paintFoilOverlay = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -106,30 +108,41 @@ export const ScratchCardArena: React.FC<ScratchCardArenaProps> = ({
 
     ctx.globalCompositeOperation = 'source-over';
     const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-    grad.addColorStop(0, '#94A3B8');
-    grad.addColorStop(0.35, '#CBD5E1');
-    grad.addColorStop(0.65, '#64748B');
-    grad.addColorStop(1, '#94A3B8');
+    if (isRoyalCrown) {
+      grad.addColorStop(0, '#B45309');
+      grad.addColorStop(0.32, '#FDE047');
+      grad.addColorStop(0.62, '#D97706');
+      grad.addColorStop(1, '#FACC15');
+    } else {
+      grad.addColorStop(0, '#047857');
+      grad.addColorStop(0.32, '#E2E8F0');
+      grad.addColorStop(0.65, '#94A3B8');
+      grad.addColorStop(1, '#10B981');
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Subtle metallic pattern
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    // Subtle metallic cross-hatch sheen
+    ctx.strokeStyle = isRoyalCrown ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.24)';
     ctx.lineWidth = 2;
-    for (let x = -canvas.height; x < canvas.width + canvas.height; x += 26) {
+    for (let x = -canvas.height; x < canvas.width + canvas.height; x += 24) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x + canvas.height, canvas.height);
       ctx.stroke();
     }
 
-    ctx.fillStyle = '#071426';
-    ctx.font = 'bold 20px system-ui, sans-serif';
+    ctx.fillStyle = isRoyalCrown ? '#451A03' : '#062018';
+    ctx.font = '900 20px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('SCRATCH HERE WITH FINGER OR MOUSE', canvas.width / 2, canvas.height / 2 - 6);
-    ctx.font = '600 13px system-ui, sans-serif';
+    ctx.fillText(
+      isRoyalCrown ? 'ROYAL 24K GOLD FOIL · SCRATCH HERE' : 'SAFARI PLATINUM FOIL · SCRATCH HERE',
+      canvas.width / 2,
+      canvas.height / 2 - 6
+    );
+    ctx.font = '700 13px system-ui, sans-serif';
     ctx.fillText('MATCH 3 SYMBOLS TO WIN UP TO 100×', canvas.width / 2, canvas.height / 2 + 20);
-  }, []);
+  }, [isRoyalCrown]);
 
   const finalizeReveal = useCallback(() => {
     if (revealed || !cardPurchased) return;
@@ -320,14 +333,20 @@ export const ScratchCardArena: React.FC<ScratchCardArenaProps> = ({
   };
 
   return (
-    <div className="rounded-2xl border border-[#30445F] bg-gradient-to-br from-[#14243A] via-[#071426] to-[#101F33] p-4 sm:p-6 shadow-2xl flex flex-col gap-5">
+    <div
+      className={`rounded-2xl border p-4 sm:p-6 shadow-2xl flex flex-col gap-5 ${
+        isRoyalCrown
+          ? 'border-amber-400/45 bg-gradient-to-br from-[#451A03] via-[#1C0F07] to-[#090D16]'
+          : 'border-emerald-400/40 bg-gradient-to-br from-[#064E3B] via-[#071D17] to-[#06120F]'
+      }`}
+    >
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
-          <Ticket className="w-5 h-5 text-[#A3F500]" />
+          <Ticket className={`w-5 h-5 ${isRoyalCrown ? 'text-amber-300' : 'text-[#A3F500]'}`} />
           <div>
             <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
-            <p className="text-xs text-[#AAB6C8] mt-1">
-              Touch or drag across the silver foil · Match any 3 symbols for Instant Wins
+            <p className="text-xs text-slate-300 mt-1">
+              Touch or drag across the {isRoyalCrown ? '24K gold' : 'emerald platinum'} foil · Match any 3 symbols for Instant Wins
             </p>
           </div>
         </div>

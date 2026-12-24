@@ -346,6 +346,81 @@ const SLOT_THEMES: Record<string, SlotThemeConfig> = {
       { id: 'sun', label: 'Amber Gem', glyph: '♦', visualKind: 'gem', bg: '#78350F', color: '#FBBF24', payout3: 1.1, payout4: 2.2, payout5: 5.0 },
     ],
   },
+  cherry3: {
+    backdrop: 'from-[#7F1D1D] via-[#450A0A] to-[#090D16]',
+    frameBorder: 'border-rose-400/50',
+    titleColor: 'text-rose-300',
+    supportsMultipliers: false,
+    symbols: [
+      { id: 'seven', label: 'Triple 777', glyph: '777', visualKind: 'seven', bg: '#991B1B', color: '#FEF08A', payout3: 6.0, payout4: 18, payout5: 50, isWild: true },
+      { id: 'cherry', label: 'Ruby Cherries', glyph: 'C', visualKind: 'cherry', bg: '#881337', color: '#FDA4AF', payout3: 4.0, payout4: 10, payout5: 25 },
+      { id: 'bell', label: 'Gold Bell', glyph: 'B', visualKind: 'bell', bg: '#78350F', color: '#FACC15', payout3: 3.0, payout4: 7.5, payout5: 18 },
+      { id: 'bar', label: 'Double BAR', glyph: 'BAR', visualKind: 'bar', bg: '#451A03', color: '#FDE047', payout3: 2.2, payout4: 5.0, payout5: 12 },
+      { id: 'melon', label: 'Watermelon', glyph: 'W', visualKind: 'watermelon', bg: '#064E3B', color: '#34D399', payout3: 1.5, payout4: 3.5, payout5: 8.5 },
+      { id: 'lemon', label: 'Golden Lemon', glyph: 'L', visualKind: 'lemon', bg: '#713F12', color: '#FDE047', payout3: 1.1, payout4: 2.5, payout5: 6.0 },
+      { id: 'grape', label: 'Sweet Grape', glyph: 'G', visualKind: 'grape', bg: '#581C87', color: '#C084FC', payout3: 1.0, payout4: 2.0, payout5: 4.5 },
+    ],
+  },
+  cocktail: {
+    backdrop: 'from-[#065F46] via-[#78350F] to-[#090D16]',
+    frameBorder: 'border-amber-400/50',
+    titleColor: 'text-amber-300',
+    supportsMultipliers: false,
+    symbols: [
+      { id: 'melon', label: 'Cocktail Melon', glyph: 'W', visualKind: 'watermelon', bg: '#047857', color: '#6EE7B7', payout3: 5.5, payout4: 14, payout5: 38, isWild: true },
+      { id: 'cherry', label: 'Bar Cherry', glyph: 'C', visualKind: 'cherry', bg: '#9F1239', color: '#FB7185', payout3: 4.0, payout4: 10, payout5: 25 },
+      { id: 'lemon', label: 'Citrus Lemon', glyph: 'L', visualKind: 'lemon', bg: '#854D0E', color: '#FEF08A', payout3: 3.0, payout4: 7.5, payout5: 18 },
+      { id: 'apple', label: 'Crisp Apple', glyph: 'A', visualKind: 'apple', bg: '#991B1B', color: '#FCA5A5', payout3: 2.2, payout4: 5.0, payout5: 12 },
+      { id: 'grape', label: 'Island Grape', glyph: 'G', visualKind: 'grape', bg: '#6B21A8', color: '#D8B4FE', payout3: 1.5, payout4: 3.5, payout5: 8.0 },
+      { id: 'bell', label: 'Tiki Bell', glyph: 'B', visualKind: 'bell', bg: '#78350F', color: '#FBBF24', payout3: 1.1, payout4: 2.5, payout5: 6.0 },
+      { id: 'star', label: 'Sunset Star', glyph: '★', visualKind: 'star', bg: '#9A3412', color: '#FDBA74', payout3: 1.0, payout4: 2.0, payout5: 4.5, isScatter: true },
+    ],
+  },
+  diamond: {
+    backdrop: 'from-[#0C4A6E] via-[#1E1B4B] to-[#020617]',
+    frameBorder: 'border-cyan-400/50',
+    titleColor: 'text-cyan-300',
+    supportsMultipliers: true,
+    symbols: [
+      { id: 'diamond', label: 'Prism Diamond', glyph: '♦', visualKind: 'gem', bg: '#0369A1', color: '#38BDF8', payout3: 5.0, payout4: 14, payout5: 36, isWild: true },
+      { id: 'seven', label: 'Neon 777', glyph: '777', visualKind: 'seven', bg: '#312E81', color: '#7DD3FC', payout3: 3.5, payout4: 9.0, payout5: 24 },
+      { id: 'star', label: 'Nova Star', glyph: '★', visualKind: 'star', bg: '#1E3A8A', color: '#E0F2FE', payout3: 2.8, payout4: 7.0, payout5: 18, isScatter: true },
+      { id: 'emerald', label: 'Mint Prism', glyph: '♦', visualKind: 'gem', bg: '#065F46', color: '#34D399', payout3: 2.0, payout4: 4.5, payout5: 11 },
+      { id: 'amethyst', label: 'Violet Shard', glyph: '♦', visualKind: 'gem', bg: '#4C1D95', color: '#C084FC', payout3: 1.4, payout4: 3.2, payout5: 7.5 },
+      { id: 'bar', label: 'Chrome BAR', glyph: 'BAR', visualKind: 'bar', bg: '#0F172A', color: '#94A3B8', payout3: 1.1, payout4: 2.4, payout5: 5.5 },
+      { id: 'ruby', label: 'Laser Ruby', glyph: '♦', visualKind: 'gem', bg: '#881337', color: '#FB7185', payout3: 0.9, payout4: 1.9, payout5: 4.2 },
+    ],
+  },
+  pharaoh: {
+    backdrop: 'from-[#78350F] via-[#1C1917] to-[#090D16]',
+    frameBorder: 'border-amber-400/50',
+    titleColor: 'text-amber-300',
+    supportsMultipliers: false,
+    symbols: [
+      { id: 'pharaoh', label: 'Pharaoh Crown', glyph: 'C', visualKind: 'crown', bg: '#78350F', color: '#FEF08A', payout3: 5.5, payout4: 15, payout5: 40, isWild: true },
+      { id: 'book', label: 'Gold Scroll', glyph: 'B', visualKind: 'book', bg: '#713F12', color: '#FACC15', payout3: 4.2, payout4: 11, payout5: 28, isScatter: true },
+      { id: 'ankh', label: 'Ra Sun Bolt', glyph: '⚡', visualKind: 'bolt', bg: '#451A03', color: '#FBBF24', payout3: 3.2, payout4: 8.0, payout5: 20 },
+      { id: 'scarab', label: 'Scarab Emerald', glyph: '♦', visualKind: 'gem', bg: '#065F46', color: '#34D399', payout3: 2.2, payout4: 5.5, payout5: 13 },
+      { id: 'ace', label: 'Ace A', glyph: 'A', visualKind: 'card', bg: '#292524', color: '#FDE68A', payout3: 1.5, payout4: 3.5, payout5: 8.5 },
+      { id: 'king', label: 'King K', glyph: 'K', visualKind: 'card', bg: '#292524', color: '#FCD34D', payout3: 1.1, payout4: 2.5, payout5: 6.0 },
+      { id: 'queen', label: 'Queen Q', glyph: 'Q', visualKind: 'card', bg: '#292524', color: '#D6D3D1', payout3: 1.1, payout4: 2.2, payout5: 5.0 },
+    ],
+  },
+  crownfire: {
+    backdrop: 'from-[#831843] via-[#4C0519] to-[#090D16]',
+    frameBorder: 'border-pink-400/50',
+    titleColor: 'text-amber-300',
+    supportsMultipliers: false,
+    symbols: [
+      { id: 'crown', label: 'Royal Crown', glyph: 'C', visualKind: 'crown', bg: '#831843', color: '#FDE047', payout3: 5.5, payout4: 15, payout5: 40, isWild: true },
+      { id: 'seven', label: 'Fire 777', glyph: '777', visualKind: 'seven', bg: '#991B1B', color: '#FACC15', payout3: 4.2, payout4: 11, payout5: 28 },
+      { id: 'star', label: 'Crown Star', glyph: '★', visualKind: 'star', bg: '#701A75', color: '#F472B6', payout3: 3.2, payout4: 8.0, payout5: 20, isScatter: true },
+      { id: 'cherry', label: 'Flame Cherry', glyph: 'C', visualKind: 'cherry', bg: '#881337', color: '#FDA4AF', payout3: 2.2, payout4: 5.5, payout5: 13 },
+      { id: 'melon', label: 'Melon Slice', glyph: 'W', visualKind: 'watermelon', bg: '#064E3B', color: '#34D399', payout3: 1.5, payout4: 3.5, payout5: 8.5 },
+      { id: 'grape', label: 'Royal Grape', glyph: 'G', visualKind: 'grape', bg: '#581C87', color: '#C084FC', payout3: 1.1, payout4: 2.5, payout5: 6.0 },
+      { id: 'lemon', label: 'Gold Lemon', glyph: 'L', visualKind: 'lemon', bg: '#713F12', color: '#FEF08A', payout3: 1.1, payout4: 2.2, payout5: 5.0 },
+    ],
+  },
 };
 
 SLOT_THEMES.fire = SLOT_THEMES.fruit;
@@ -898,67 +973,142 @@ export const SlotMachineArena: React.FC<SlotMachineArenaProps> = ({
           </div>
         )}
 
-        {/* 5x3 Animated 3D Drum Reel Window */}
-        <div className="relative rounded-xl bg-[#060A12]/92 border-2 border-amber-300/25 p-2.5 sm:p-4 shadow-[inset_0_16px_30px_rgba(0,0,0,0.85),inset_0_-16px_30px_rgba(0,0,0,0.85),0_14px_35px_rgba(0,0,0,0.55)] overflow-hidden">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-5 z-10 bg-gradient-to-b from-black/75 to-transparent"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-5 z-10 bg-gradient-to-t from-black/75 to-transparent"
-          />
-          {lastWin >= stake * 4 && !isSpinning && (
-            <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20 px-4 py-1 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 font-black text-xs tracking-wider shadow-xl animate-win-pop">
-              {lastWin >= stake * 15 ? 'MEGA WIN!' : 'BIG WIN!'} · {unitLabel} {lastWin.toLocaleString()}
-            </div>
-          )}
-          <div className="grid grid-cols-5 gap-2 sm:gap-3">
-            {grid.map((column, colIdx) => {
-              const colSpinning = spinningCols[colIdx];
-              return (
-                <div
-                  key={colIdx}
-                  className={`flex flex-col gap-2 sm:gap-3 rounded-xl p-1 sm:p-1.5 bg-slate-950/75 border transition-colors overflow-hidden ${
-                    colSpinning ? 'border-amber-400/60' : 'border-white/5'
+        {/* 5x3 Animated 3D Casino Cabinet Reel Window */}
+        <div className="relative rounded-2xl border-4 border-amber-400/35 bg-gradient-to-b from-[#1A202C] via-[#0B111E] to-[#050810] p-2 sm:p-3.5 shadow-[inset_0_0_24px_rgba(255,176,32,0.14),0_20px_44px_rgba(0,0,0,0.65)]">
+          {/* Cabinet Top Chasing LED Bezel */}
+          <div className="flex items-center justify-between px-3 pb-2">
+            <div className="flex items-center gap-1.5">
+              {Array.from({ length: 7 }, (_, b) => (
+                <span
+                  key={b}
+                  className={`w-2 h-2 rounded-full ${
+                    isSpinning
+                      ? b % 2 === 0
+                        ? 'bg-[#A3F500] animate-ping'
+                        : 'bg-[#FFB020] animate-pulse'
+                      : b % 2 === 0
+                      ? 'bg-amber-400/70'
+                      : 'bg-white/25'
                   }`}
+                />
+              ))}
+            </div>
+            <span className="text-[10px] font-mono font-black tracking-[0.2em] uppercase text-amber-300/90">
+              {theme.supportsMultipliers ? 'MULTIPLIER CASCADE CABINET' : '5-LINE VEGAS DRUM REELS'}
+            </span>
+            <div className="flex items-center gap-1.5">
+              {Array.from({ length: 7 }, (_, b) => (
+                <span
+                  key={b}
+                  className={`w-2 h-2 rounded-full ${
+                    isSpinning
+                      ? b % 2 === 1
+                        ? 'bg-[#A3F500] animate-ping'
+                        : 'bg-[#FFB020] animate-pulse'
+                      : b % 2 === 1
+                      ? 'bg-amber-400/70'
+                      : 'bg-white/25'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-stretch gap-2">
+            {/* Left Payline Indicator Pips */}
+            <div className="hidden sm:flex flex-col justify-around py-3 px-0.5 shrink-0">
+              {PAYLINES.map((pl, idx) => (
+                <span
+                  key={pl.name}
+                  title={pl.name}
+                  style={{ borderColor: pl.color, color: pl.color }}
+                  className="w-6 h-5 rounded border bg-black/75 font-mono text-[9px] font-black flex items-center justify-center shadow"
                 >
-                  {column.map((sym, rowIdx) => {
-                    const isWin = winningCells.has(`${colIdx}-${rowIdx}`);
-                    return (
-                      <div
-                        key={`${colIdx}-${rowIdx}-${colSpinning ? 'spin' : sym.id}`}
-                        style={{
-                          background: `radial-gradient(circle at 35% 25%, ${sym.bg}, #0B0F17 95%)`,
-                        }}
-                        className={`relative h-16 sm:h-24 rounded-lg flex flex-col items-center justify-center select-none border ${
-                          colSpinning
-                            ? 'animate-slot-scroll opacity-90 border-white/10'
-                            : isWin
-                            ? 'animate-slot-drop border-amber-400 ring-2 ring-amber-400/70 scale-[1.03] shadow-lg shadow-amber-500/30'
-                            : 'animate-slot-drop border-white/10'
-                        }`}
-                      >
-                        <SlotEmblemSvg sym={sym} sizeClass="w-8 h-8 sm:w-11 sm:h-11" />
-                        <span className="hidden sm:block text-[9px] font-semibold text-white/75 mt-1 truncate max-w-[90%]">
-                          {sym.label.split(' ')[0]}
-                        </span>
-                        {sym.isWild && (
-                          <span className="absolute top-1 right-1 text-[8px] font-black bg-[#FFB020] text-[#071426] px-1 rounded">
-                            WILD
-                          </span>
-                        )}
-                        {sym.isScatter && (
-                          <span className="absolute top-1 right-1 text-[8px] font-black bg-[#00B8FF] text-[#071426] px-1 rounded">
-                            SCAT
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
+                  L{idx + 1}
+                </span>
+              ))}
+            </div>
+
+            <div className="relative flex-1 rounded-xl bg-[#050810] border-2 border-amber-300/30 p-2 sm:p-3.5 shadow-[inset_0_18px_30px_rgba(0,0,0,0.9),inset_0_-18px_30px_rgba(0,0,0,0.9)] overflow-hidden">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-5 z-10 bg-gradient-to-b from-black/80 to-transparent"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-5 z-10 bg-gradient-to-t from-black/80 to-transparent"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-tr from-transparent via-white/[0.04] to-white/[0.08]"
+              />
+              {lastWin >= stake * 4 && !isSpinning && (
+                <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20 px-4 py-1 rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 font-black text-xs tracking-wider shadow-xl animate-win-pop">
+                  {lastWin >= stake * 15 ? 'MEGA WIN!' : 'BIG WIN!'} · {unitLabel} {lastWin.toLocaleString()}
                 </div>
-              );
-            })}
+              )}
+              <div className="grid grid-cols-5 gap-2 sm:gap-3">
+                {grid.map((column, colIdx) => {
+                  const colSpinning = spinningCols[colIdx];
+                  return (
+                    <div
+                      key={colIdx}
+                      className={`flex flex-col gap-2 sm:gap-3 rounded-xl p-1 sm:p-1.5 bg-slate-950/85 border transition-colors overflow-hidden ${
+                        colSpinning ? 'border-amber-400/70' : 'border-white/10'
+                      }`}
+                    >
+                      {column.map((sym, rowIdx) => {
+                        const isWin = winningCells.has(`${colIdx}-${rowIdx}`);
+                        return (
+                          <div
+                            key={`${colIdx}-${rowIdx}-${colSpinning ? 'spin' : sym.id}`}
+                            style={{
+                              background: `radial-gradient(circle at 35% 25%, ${sym.bg}, #0B0F17 95%)`,
+                            }}
+                            className={`relative h-16 sm:h-24 rounded-lg flex flex-col items-center justify-center select-none border ${
+                              colSpinning
+                                ? 'animate-slot-scroll opacity-90 border-white/10'
+                                : isWin
+                                ? 'animate-slot-drop border-amber-400 ring-2 ring-amber-400/70 scale-[1.03] shadow-lg shadow-amber-500/30'
+                                : 'animate-slot-drop border-white/10'
+                            }`}
+                          >
+                            <SlotEmblemSvg sym={sym} sizeClass="w-8 h-8 sm:w-11 sm:h-11" />
+                            <span className="hidden sm:block text-[9px] font-semibold text-white/75 mt-1 truncate max-w-[90%]">
+                              {sym.label.split(' ')[0]}
+                            </span>
+                            {sym.isWild && (
+                              <span className="absolute top-1 right-1 text-[8px] font-black bg-[#FFB020] text-[#071426] px-1 rounded">
+                                WILD
+                              </span>
+                            )}
+                            {sym.isScatter && (
+                              <span className="absolute top-1 right-1 text-[8px] font-black bg-[#00B8FF] text-[#071426] px-1 rounded">
+                                SCAT
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right Payline Indicator Pips */}
+            <div className="hidden sm:flex flex-col justify-around py-3 px-0.5 shrink-0">
+              {PAYLINES.map((pl, idx) => (
+                <span
+                  key={pl.name}
+                  title={pl.name}
+                  style={{ borderColor: pl.color, color: pl.color }}
+                  className="w-6 h-5 rounded border bg-black/75 font-mono text-[9px] font-black flex items-center justify-center shadow"
+                >
+                  L{idx + 1}
+                </span>
+              ))}
+            </div>
           </div>
         </div>
 

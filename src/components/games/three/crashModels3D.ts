@@ -1297,6 +1297,8 @@ export function createCrashModel3D(
       return buildPropPlane3D('#0F172A', '#1E3A5F', '#38BDF8', 'AVX-77', false, maxAnisotropy);
     case 'aviarush':
       return buildPropPlane3D('#1E3A8A', '#1D4ED8', '#FACC15', 'RUSH-1', false, maxAnisotropy);
+    case 'sky-king-aviator':
+      return buildPropPlane3D('#0369A1', '#F59E0B', '#FEF08A', 'SKY-K', true, maxAnisotropy);
     case 'jetx':
       return buildRealFighterJet3D(0xf97316, 'JX-22', maxAnisotropy);
     case 'jetx3': {
@@ -1321,6 +1323,8 @@ export function createCrashModel3D(
         },
       };
     }
+    case 'space-xyz':
+      return buildRealFighterJet3D(0xa855f7, 'ORB-X', maxAnisotropy);
     case 'avionix-1':
       return buildRealAvionix3D(maxAnisotropy);
     case 'spaceman':
@@ -1331,6 +1335,8 @@ export function createCrashModel3D(
       return buildRealRocket3D('#E2E8F0', '#10B981', 'PEP-V', maxAnisotropy);
     case 'bazooka':
       return buildRealRocket3D('#334155', '#EF4444', 'BZK-8', maxAnisotropy);
+    case 'crash-rocket-x':
+      return buildRealRocket3D('#9A3412', '#F59E0B', 'RKX-1', maxAnisotropy);
     case 'balloon':
       return buildRealBalloon3D(maxAnisotropy);
     case 'footballx':

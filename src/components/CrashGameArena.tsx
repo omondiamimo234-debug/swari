@@ -1440,7 +1440,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
               className="text-right font-mono tabular-nums cursor-pointer hover:opacity-90 transition-opacity"
               title={
                 walletMode === 'demo'
-                  ? 'Demo Practice Balance (No Withdrawals Allowed)'
+                  ? 'Demo Practice Balance'
                   : 'Open Real KES Wallet'
               }
             >
@@ -1772,32 +1772,6 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
           })}
         </div>
       </div>
-
-      {walletMode === 'demo' && (
-        <div className="rounded-xl border border-[#FFB020]/45 bg-[#FFB020]/10 px-4 py-2.5 text-xs font-bold text-[#FFB020] flex flex-wrap items-center justify-between gap-2">
-          <span>
-            Demo Mode Active · Playing {game.title} with practice chips (No withdrawals allowed on Demo balance)
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              const hasOpenBet =
-                hasLocalP1 || hasLocalP2 || panel1.queuedForNextRound || panel2.queuedForNextRound;
-              if (hasOpenBet) {
-                setStatusMessage('Finish or cancel active flight bets before switching to Real Money.');
-                return;
-              }
-              setWalletMode('real');
-              if (typeof window !== 'undefined') {
-                window.sessionStorage.setItem(WALLET_MODE_KEY, 'real');
-              }
-            }}
-            className="px-3 py-1 rounded-lg bg-[#A3F500] hover:bg-[#b5ff1f] text-[#071426] text-[11px] font-black cursor-pointer"
-          >
-            Switch to Real Money
-          </button>
-        </div>
-      )}
 
       {/* Main Arena + Left Live Bets Panel */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">

@@ -105,6 +105,84 @@ const PlayingCardView: React.FC<{ card?: Card; faceDown?: boolean }> = ({ card, 
   );
 };
 
+interface TableVisualSkin {
+  railBorder: string;
+  feltBg: string;
+  arcBorder: string;
+  arcLabel: string;
+  plaqueText: string;
+  badgeColor: string;
+  shoeAccent: string;
+}
+
+const TABLE_SKINS: Record<string, TableVisualSkin> = {
+  'blackjack-nairobi': {
+    railBorder: 'border-[#4A2511]',
+    feltBg: 'radial-gradient(ellipse at 50% 20%, rgba(16,130,82,0.72) 0%, rgba(7,58,36,0.94) 68%, rgba(4,28,18,0.98) 100%)',
+    arcBorder: 'border-amber-300/35',
+    arcLabel: 'BLACKJACK PAYS 3 TO 2 · DEALER STANDS ON ALL 17 · NAIROBI VIP',
+    plaqueText: 'text-amber-200',
+    badgeColor: '#FFB020',
+    shoeAccent: 'border-amber-400/45',
+  },
+  'single-deck-blackjack': {
+    railBorder: 'border-[#271C19]',
+    feltBg: 'radial-gradient(ellipse at 50% 20%, rgba(14,104,142,0.74) 0%, rgba(8,48,74,0.95) 68%, rgba(4,24,42,0.98) 100%)',
+    arcBorder: 'border-sky-300/35',
+    arcLabel: 'SINGLE DECK 21 · BLACKJACK PAYS 3 TO 2 · INSURANCE 2 TO 1',
+    plaqueText: 'text-sky-200',
+    badgeColor: '#38BDF8',
+    shoeAccent: 'border-sky-400/50',
+  },
+  'european-21-blackjack': {
+    railBorder: 'border-[#3E2414]',
+    feltBg: 'radial-gradient(ellipse at 50% 20%, rgba(6,95,70,0.78) 0%, rgba(6,44,36,0.95) 70%, rgba(3,22,18,0.98) 100%)',
+    arcBorder: 'border-emerald-300/40',
+    arcLabel: 'EUROPEAN 21 · NO HOLE CARD · DEALER STANDS ON ALL 17',
+    plaqueText: 'text-emerald-200',
+    badgeColor: '#10B981',
+    shoeAccent: 'border-emerald-400/45',
+  },
+  'speed-baccarat': {
+    railBorder: 'border-[#451A1A]',
+    feltBg: 'radial-gradient(ellipse at 50% 22%, rgba(136,19,55,0.68) 0%, rgba(62,12,28,0.94) 68%, rgba(28,5,14,0.98) 100%)',
+    arcBorder: 'border-rose-300/35',
+    arcLabel: 'SPEED BACCARAT · TIE PAYS 8 TO 1 · NATURAL 8 & 9 STANDS',
+    plaqueText: 'text-amber-200',
+    badgeColor: '#F43F5E',
+    shoeAccent: 'border-rose-400/45',
+  },
+  'mini-punto-banco': {
+    railBorder: 'border-[#2E1A47]',
+    feltBg: 'radial-gradient(ellipse at 50% 22%, rgba(67,56,202,0.66) 0%, rgba(30,27,75,0.94) 68%, rgba(15,12,42,0.98) 100%)',
+    arcBorder: 'border-amber-300/40',
+    arcLabel: 'MINI PUNTO BANCO · PUNTO 1:1 · BANCO 0.95:1 · EGALITE 8:1',
+    plaqueText: 'text-amber-200',
+    badgeColor: '#A855F7',
+    shoeAccent: 'border-indigo-400/45',
+  },
+  'dragon-tiger': {
+    railBorder: 'border-[#451A03]',
+    feltBg: 'radial-gradient(ellipse at 50% 22%, rgba(153,27,27,0.68) 0%, rgba(55,14,14,0.94) 68%, rgba(22,6,6,0.98) 100%)',
+    arcBorder: 'border-amber-400/45',
+    arcLabel: 'DRAGON VS TIGER · HIGH CARD WINS · TIE PAYS 11 TO 1',
+    plaqueText: 'text-amber-300',
+    badgeColor: '#EF4444',
+    shoeAccent: 'border-amber-400/50',
+  },
+};
+
+const ClayChipStack: React.FC<{ amount: number; unitLabel: string }> = ({ amount, unitLabel }) => (
+  <div className="flex flex-col items-center gap-1 animate-chip-place select-none">
+    <div className="relative w-12 h-12 rounded-full border-[4px] border-dashed border-amber-300 bg-gradient-to-br from-rose-600 via-rose-700 to-rose-900 shadow-[0_6px_0_#4c0519,0_10px_20px_rgba(0,0,0,0.65)] flex items-center justify-center">
+      <div className="w-8 h-8 rounded-full border border-white/50 bg-[#071426]/85 flex flex-col items-center justify-center leading-none">
+        <span className="font-mono text-[9px] font-black text-amber-300">{amount}</span>
+        <span className="text-[6px] font-bold text-slate-300">{unitLabel}</span>
+      </div>
+    </div>
+  </div>
+);
+
 interface PersistedBlackjackState {
   activeBet: number;
   bjPhase: 'player' | 'dealer';
@@ -130,6 +208,9 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
   const stageBg = (customImageUrl || '').trim() || game.imageUrl;
   const isBlackjack = game.engine === 'blackjack';
   const isDragonTiger = game.themeKey === 'dragontiger';
+  const tableSkin =
+    TABLE_SKINS[game.id] ||
+    TABLE_SKINS[isBlackjack ? 'blackjack-nairobi' : isDragonTiger ? 'dragon-tiger' : 'speed-baccarat'];
 
   const savedBj = isBlackjack
     ? readActiveGameState<PersistedBlackjackState>(userId, game.id)
@@ -828,140 +909,206 @@ export const CardTableArena: React.FC<CardTableArenaProps> = ({
         </button>
       </div>
 
-      {/* Felt Play Surface */}
+      {/* Realistic Casino Felt Play Surface with Mahogany/Leather Rail, Chip Rack & Card Shoe */}
       {isBlackjack ? (
         <div
-          style={{
-            background:
-              'radial-gradient(ellipse at 50% 25%, rgba(16,120,76,0.58) 0%, rgba(8,52,33,0.92) 70%, rgba(5,26,18,0.96) 100%)',
-          }}
-          className="rounded-2xl border-2 border-amber-400/35 p-5 sm:p-7 flex flex-col items-center gap-6 shadow-[inset_0_0_45px_rgba(0,0,0,0.65),0_14px_30px_rgba(0,0,0,0.45)]"
+          className={`relative rounded-[28px] border-[10px] ${tableSkin.railBorder} shadow-[0_24px_48px_rgba(0,0,0,0.75),inset_0_0_0_2px_rgba(255,215,128,0.22)] overflow-hidden`}
         >
-          {/* Dealer Zone */}
-          <div className="flex flex-col items-center gap-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-emerald-200">
-              Dealer {dealerHand.length > 0 ? `· ${dealerEval.total}` : ''}
-            </div>
-            <div className="flex items-center justify-center gap-2.5 min-h-[112px]">
-              {dealerHand.length === 0 ? (
-                <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-dashed border-emerald-400/30 flex items-center justify-center text-xs text-emerald-200/50">
-                  Dealer
-                </div>
-              ) : (
-                dealerHand.map((card, i) => (
-                  <PlayingCardView key={i} card={card} faceDown={i === 1 && hideHoleCard} />
-                ))
-              )}
-            </div>
-          </div>
+          <div
+            style={{ background: tableSkin.feltBg }}
+            className="relative p-5 sm:p-8 flex flex-col items-center gap-5 shadow-[inset_0_0_60px_rgba(0,0,0,0.72)]"
+          >
+            {/* Overhead Studio Felt Chandelier Sheen */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 -left-1/4 w-1/2 bg-gradient-to-r from-transparent via-white/5 to-transparent animate-felt-shimmer"
+            />
 
-          {/* Center Table Plaque */}
-          <div className="px-4 py-1 rounded-full border border-amber-400/30 bg-black/25 text-[11px] font-bold tracking-widest text-amber-200 uppercase">
-            BLACKJACK PAYS 3 TO 2 · KES VIP TABLE
-          </div>
+            {/* Top Table Hardware: Chip Bank Rack & Acrylic Dealer Shoe */}
+            <div className="w-full flex items-start justify-between gap-3">
+              <div className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-black/45 border border-white/15 shadow-inner">
+                {['bg-rose-600', 'bg-sky-600', 'bg-emerald-600', 'bg-amber-500', 'bg-slate-800'].map((c, idx) => (
+                  <span
+                    key={idx}
+                    className={`w-4 h-4 rounded-full border-2 border-dashed border-white/70 ${c} shadow`}
+                  />
+                ))}
+                <span className="ml-1.5 text-[9px] font-mono uppercase tracking-wider text-amber-200/80">
+                  VIP Bank
+                </span>
+              </div>
 
-          {/* Player Zone */}
-          <div className="flex flex-col items-center gap-2">
-            <div className="flex items-center justify-center gap-2.5 min-h-[112px]">
-              {playerHand.length === 0 ? (
-                <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-dashed border-emerald-400/30 flex items-center justify-center text-xs text-emerald-200/50">
-                  Your Hand
+              {/* Dealer Zone */}
+              <div className="flex-1 flex flex-col items-center gap-2">
+                <div className="px-3 py-0.5 rounded-full bg-black/35 border border-white/10 text-xs font-bold uppercase tracking-wider text-emerald-100">
+                  Dealer {dealerHand.length > 0 ? `· ${dealerEval.total}` : ''}
                 </div>
-              ) : (
-                playerHand.map((card, i) => <PlayingCardView key={i} card={card} />)
-              )}
+                <div className="flex items-center justify-center gap-2.5 min-h-[112px]">
+                  {dealerHand.length === 0 ? (
+                    <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-dashed border-white/25 bg-black/15 flex items-center justify-center text-xs text-white/55">
+                      Dealer
+                    </div>
+                  ) : (
+                    dealerHand.map((card, i) => (
+                      <PlayingCardView key={i} card={card} faceDown={i === 1 && hideHoleCard} />
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Realistic Acrylic Card Shoe */}
+              <div
+                className={`hidden sm:flex flex-col items-center justify-center px-3 py-2 rounded-lg bg-slate-950/70 border ${tableSkin.shoeAccent} shadow-lg -rotate-6`}
+              >
+                <div className="w-10 h-14 rounded border border-white/30 bg-gradient-to-br from-slate-700 to-slate-900 shadow-inner flex items-center justify-center">
+                  <Shield className="w-4 h-4 text-amber-300/80" />
+                </div>
+                <span className="text-[8px] font-mono uppercase text-slate-300 mt-1">Shoe</span>
+              </div>
             </div>
-            <div className="text-xs font-bold uppercase tracking-wider text-white">
-              Your Hand{' '}
-              {playerHand.length > 0
-                ? `· ${playerEval.total}${playerEval.soft ? ' (Soft)' : ''}`
-                : ''}
+
+            {/* Curved Printed Felt Rule Arc Plaque */}
+            <div
+              className={`w-full max-w-xl rounded-[999px] border ${tableSkin.arcBorder} bg-black/25 px-4 py-1.5 text-center text-[10px] sm:text-[11px] font-black tracking-[0.16em] uppercase ${tableSkin.plaqueText} shadow-inner`}
+            >
+              {tableSkin.arcLabel}
+            </div>
+
+            {/* Player Betting Spot + Active Clay Chip Stack */}
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-5 w-full">
+              <div className="flex flex-col items-center gap-2">
+                <div className="flex items-center justify-center gap-2.5 min-h-[112px]">
+                  {playerHand.length === 0 ? (
+                    <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-dashed border-white/25 bg-black/15 flex items-center justify-center text-xs text-white/55">
+                      Your Hand
+                    </div>
+                  ) : (
+                    playerHand.map((card, i) => <PlayingCardView key={i} card={card} />)
+                  )}
+                </div>
+                <div className="px-3 py-0.5 rounded-full bg-black/35 border border-white/10 text-xs font-bold uppercase tracking-wider text-white">
+                  Your Hand{' '}
+                  {playerHand.length > 0
+                    ? `· ${playerEval.total}${playerEval.soft ? ' (Soft)' : ''}`
+                    : ''}
+                </div>
+              </div>
+
+              {/* Painted Felt Betting Circle with Interactive Chip Stack */}
+              <div className="flex flex-col items-center gap-1">
+                <div className="w-20 h-20 rounded-full border-2 border-dashed border-amber-300/60 bg-black/25 shadow-[inset_0_0_16px_rgba(0,0,0,0.65)] flex items-center justify-center">
+                  <ClayChipStack
+                    amount={bjPhase === 'player' || bjPhase === 'dealer' ? activeBet : stake}
+                    unitLabel={unitLabel}
+                  />
+                </div>
+                <span className="text-[9px] font-mono uppercase tracking-wider text-amber-200/80">
+                  {bjPhase === 'player' || bjPhase === 'dealer' ? 'Active Bet' : 'Bet Box'}
+                </span>
+              </div>
             </div>
           </div>
         </div>
       ) : (
         <div
-          style={{
-            background:
-              'radial-gradient(ellipse at 50% 25%, rgba(16,120,76,0.58) 0%, rgba(8,52,33,0.92) 70%, rgba(5,26,18,0.96) 100%)',
-          }}
-          className="rounded-2xl border-2 border-amber-400/35 p-5 sm:p-7 flex flex-col gap-6 shadow-[inset_0_0_45px_rgba(0,0,0,0.65),0_14px_30px_rgba(0,0,0,0.45)]"
+          className={`relative rounded-[28px] border-[10px] ${tableSkin.railBorder} shadow-[0_24px_48px_rgba(0,0,0,0.75),inset_0_0_0_2px_rgba(255,215,128,0.22)] overflow-hidden`}
         >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-center">
-            <div className="flex flex-col items-center gap-2">
-              <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                {isDragonTiger ? 'DRAGON' : 'PLAYER'}{' '}
-                {sideAHand.length > 0
-                  ? `· ${isDragonTiger ? sideAHand[0].rank : calcBaccaratScore(sideAHand)}`
-                  : ''}
+          <div
+            style={{ background: tableSkin.feltBg }}
+            className="relative p-5 sm:p-7 flex flex-col gap-5 shadow-[inset_0_0_60px_rgba(0,0,0,0.72)]"
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 -left-1/4 w-1/2 bg-gradient-to-r from-transparent via-white/5 to-transparent animate-felt-shimmer"
+            />
+
+            <div
+              className={`w-full max-w-xl mx-auto rounded-full border ${tableSkin.arcBorder} bg-black/25 px-4 py-1 text-center text-[10px] font-black tracking-[0.16em] uppercase ${tableSkin.plaqueText}`}
+            >
+              {tableSkin.arcLabel}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-center">
+              <div className="flex flex-col items-center gap-2 rounded-2xl border border-sky-300/20 bg-black/20 p-4">
+                <div className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                  {isDragonTiger ? 'DRAGON' : 'PLAYER'}{' '}
+                  {sideAHand.length > 0
+                    ? `· ${isDragonTiger ? sideAHand[0].rank : calcBaccaratScore(sideAHand)}`
+                    : ''}
+                </div>
+                <div className="flex items-center justify-center gap-2 min-h-[112px]">
+                  {sideAHand.length === 0 ? (
+                    <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-dashed border-sky-400/35 bg-black/15 flex items-center justify-center text-xs text-sky-200/55">
+                      {isDragonTiger ? 'Dragon' : 'Player'}
+                    </div>
+                  ) : (
+                    sideAHand.map((c, i) => <PlayingCardView key={i} card={c} />)
+                  )}
+                </div>
               </div>
-              <div className="flex items-center justify-center gap-2 min-h-[112px]">
-                {sideAHand.length === 0 ? (
-                  <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-dashed border-sky-400/30 flex items-center justify-center text-xs text-sky-200/50">
-                    {isDragonTiger ? 'Dragon' : 'Player'}
-                  </div>
-                ) : (
-                  sideAHand.map((c, i) => <PlayingCardView key={i} card={c} />)
-                )}
+
+              <div className="flex flex-col items-center gap-2 rounded-2xl border border-rose-300/20 bg-black/20 p-4">
+                <div className="text-xs font-bold uppercase tracking-wider text-rose-300">
+                  {isDragonTiger ? 'TIGER' : 'BANKER'}{' '}
+                  {sideBHand.length > 0
+                    ? `· ${isDragonTiger ? sideBHand[0].rank : calcBaccaratScore(sideBHand)}`
+                    : ''}
+                </div>
+                <div className="flex items-center justify-center gap-2 min-h-[112px]">
+                  {sideBHand.length === 0 ? (
+                    <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-dashed border-rose-400/35 bg-black/15 flex items-center justify-center text-xs text-rose-200/55">
+                      {isDragonTiger ? 'Tiger' : 'Banker'}
+                    </div>
+                  ) : (
+                    sideBHand.map((c, i) => <PlayingCardView key={i} card={c} />)
+                  )}
+                </div>
               </div>
             </div>
 
-            <div className="flex flex-col items-center gap-2">
-              <div className="text-xs font-bold uppercase tracking-wider text-rose-300">
-                {isDragonTiger ? 'TIGER' : 'BANKER'}{' '}
-                {sideBHand.length > 0
-                  ? `· ${isDragonTiger ? sideBHand[0].rank : calcBaccaratScore(sideBHand)}`
-                  : ''}
-              </div>
-              <div className="flex items-center justify-center gap-2 min-h-[112px]">
-                {sideBHand.length === 0 ? (
-                  <div className="w-16 h-24 sm:w-20 sm:h-28 rounded-xl border-2 border-dashed border-rose-400/30 flex items-center justify-center text-xs text-rose-200/50">
-                    {isDragonTiger ? 'Tiger' : 'Banker'}
-                  </div>
-                ) : (
-                  sideBHand.map((c, i) => <PlayingCardView key={i} card={c} />)
-                )}
-              </div>
+            <div className="grid grid-cols-3 gap-2.5 max-w-lg mx-auto w-full">
+              {(
+                [
+                  {
+                    id: 'sideA',
+                    label: isDragonTiger ? 'Dragon (1:1)' : 'Player (1:1)',
+                    activeCls: 'bg-[#00B8FF] border-[#00B8FF] text-[#071426] shadow-lg shadow-[#00B8FF]/25',
+                  },
+                  {
+                    id: 'tie',
+                    label: isDragonTiger ? 'Tie (11:1)' : 'Tie (8:1)',
+                    activeCls: 'bg-[#A3F500] border-[#A3F500] text-[#071426] shadow-lg shadow-[#A3F500]/25',
+                  },
+                  {
+                    id: 'sideB',
+                    label: isDragonTiger ? 'Tiger (1:1)' : 'Banker (0.95:1)',
+                    activeCls: 'bg-[#FFB020] border-[#FFB020] text-[#071426] shadow-lg shadow-[#FFB020]/25',
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={baccDealing}
+                  onClick={() => {
+                    casinoAudio.chip();
+                    setBaccPick(opt.id);
+                  }}
+                  className={`relative py-3 px-2 rounded-xl border-2 text-xs font-extrabold cursor-pointer disabled:opacity-60 transition-transform active:scale-95 ${
+                    baccPick === opt.id
+                      ? opt.activeCls
+                      : 'bg-black/45 border-white/20 text-[#AAB6C8] hover:border-[#A3F500]/60'
+                  }`}
+                >
+                  {opt.label}
+                  {baccPick === opt.id && (
+                    <span className="ml-1.5 inline-flex w-4 h-4 rounded-full bg-[#071426] text-amber-300 text-[9px] font-black items-center justify-center animate-chip-place">
+                      ●
+                    </span>
+                  )}
+                </button>
+              ))}
             </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2 max-w-lg mx-auto w-full">
-            {(
-              [
-                {
-                  id: 'sideA',
-                  label: isDragonTiger ? 'Dragon (1:1)' : 'Player (1:1)',
-                  activeCls: 'bg-[#00B8FF] border-[#00B8FF] text-[#071426]',
-                },
-                {
-                  id: 'tie',
-                  label: isDragonTiger ? 'Tie (11:1)' : 'Tie (8:1)',
-                  activeCls: 'bg-[#A3F500] border-[#A3F500] text-[#071426]',
-                },
-                {
-                  id: 'sideB',
-                  label: isDragonTiger ? 'Tiger (1:1)' : 'Banker (0.95:1)',
-                  activeCls: 'bg-[#FFB020] border-[#FFB020] text-[#071426]',
-                },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                disabled={baccDealing}
-                onClick={() => {
-                  casinoAudio.chip();
-                  setBaccPick(opt.id);
-                }}
-                className={`py-2.5 px-2 rounded-xl border text-xs font-extrabold cursor-pointer disabled:opacity-60 ${
-                  baccPick === opt.id
-                    ? opt.activeCls
-                    : 'bg-[#071426]/80 border-[#30445F] text-[#AAB6C8] hover:border-[#A3F500]/50'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
           </div>
         </div>
       )}

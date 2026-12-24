@@ -44,6 +44,23 @@ const CardFace: React.FC<{ card: HiLoCard; large?: boolean }> = ({ card, large }
   );
 };
 
+const HILO_THEMES: Record<string, { shell: string; felt: string; rail: string; shoe: string; accent: string }> = {
+  'royal-hilo-pro': {
+    shell: 'from-[#0C4A6E] via-[#0F172A] to-[#1E1B4B]',
+    felt: 'bg-[radial-gradient(ellipse_at_center,#0E4C75_0%,#082B47_70%,#041729_100%)]',
+    rail: 'border-[#5C3A21]',
+    shoe: 'from-sky-800 to-indigo-950 border-amber-300/60',
+    accent: 'text-sky-300',
+  },
+  'hi-lo-streak': {
+    shell: 'from-[#064E3B] via-[#071D17] to-[#04120F]',
+    felt: 'bg-[radial-gradient(ellipse_at_center,#0F5C41_0%,#063827_70%,#031F16_100%)]',
+    rail: 'border-[#6D3B1E]',
+    shoe: 'from-emerald-800 to-teal-950 border-amber-200/60',
+    accent: 'text-[#A3F500]',
+  },
+};
+
 export const HiLoArena: React.FC<HiLoArenaProps> = ({
   game,
   customImageUrl,
@@ -57,6 +74,7 @@ export const HiLoArena: React.FC<HiLoArenaProps> = ({
 }) => {
   const unitLabel = walletMode === 'demo' ? 'DEMO' : 'KSh';
   const stageBg = (customImageUrl || '').trim() || game.imageUrl;
+  const hiloSkin = HILO_THEMES[game.id] || HILO_THEMES['hi-lo-streak'];
 
   const [stake, setStake] = useState<number>(Math.max(game.minBet, 50));
   const [roundId, setRoundId] = useState<string | null>(null);
@@ -217,7 +235,7 @@ export const HiLoArena: React.FC<HiLoArenaProps> = ({
   const loProb = Math.max(8, Math.round(((val - 2) / 13) * 100));
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-[#30445F] bg-gradient-to-br from-[#14243A] via-[#071426] to-[#101F33] p-4 sm:p-6 shadow-2xl">
+    <div className={`relative overflow-hidden rounded-2xl border border-amber-500/30 bg-gradient-to-br ${hiloSkin.shell} p-4 sm:p-6 shadow-2xl`}>
       {stageBg && (
         <img
           src={stageBg}
@@ -229,10 +247,10 @@ export const HiLoArena: React.FC<HiLoArenaProps> = ({
       <div className="relative z-10 flex flex-col gap-5">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2.5">
-            <Layers className="w-5 h-5 text-[#A3F500]" />
+            <Layers className={`w-5 h-5 ${hiloSkin.accent}`} />
             <div>
               <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
-              <div className="text-[11px] text-[#AAB6C8] mt-1">
+              <div className="text-[11px] text-slate-300 mt-1">
                 CSPRNG 52-Card Shoe · Build Multiplier Streaks &amp; Cash Out Anytime
               </div>
             </div>
@@ -245,30 +263,54 @@ export const HiLoArena: React.FC<HiLoArenaProps> = ({
               setMuted(next);
             }}
             aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
-            className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#101F33] border border-[#30445F] text-white cursor-pointer"
+            className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-black/40 border border-white/15 text-white cursor-pointer"
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
         </div>
 
-        <div className="rounded-2xl border border-[#30445F] bg-[#071426]/90 p-5 sm:p-6 flex flex-col items-center gap-5">
-          <div className="flex items-center gap-6 flex-wrap justify-center">
+        {/* Realistic Felt Hi-Lo Table */}
+        <div className={`relative overflow-hidden rounded-[28px] border-[8px] ${hiloSkin.rail} ${hiloSkin.felt} p-5 sm:p-6 flex flex-col items-center gap-5 shadow-[inset_0_0_50px_rgba(0,0,0,0.65),0_20px_45px_rgba(0,0,0,0.6)]`}>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-[20px] border border-amber-300/25 animate-felt-shimmer"
+          />
+          <div className="px-4 py-1 rounded-full bg-black/45 border border-amber-300/35 text-[10px] font-black tracking-[0.2em] uppercase text-amber-200 relative z-10">
+            ACE HIGH (14) · SAME RANK PUSHES MULTIPLIER · 2 LOW
+          </div>
+
+          <div className="flex items-center gap-6 flex-wrap justify-center relative z-10">
+            {/* Facedown Dealer Shoe Stack */}
+            <div className="hidden sm:flex flex-col items-center gap-2">
+              <div className="relative w-24 h-36">
+                <div className={`absolute inset-0 translate-x-1.5 -translate-y-1.5 rounded-xl border-2 bg-gradient-to-br ${hiloSkin.shoe} shadow`} />
+                <div className={`absolute inset-0 translate-x-0.5 -translate-y-0.5 rounded-xl border-2 bg-gradient-to-br ${hiloSkin.shoe} shadow`} />
+                <div className={`relative w-full h-full rounded-xl border-2 bg-gradient-to-br ${hiloSkin.shoe} flex flex-col items-center justify-center shadow-xl`}>
+                  <div className="w-16 h-28 rounded-lg border border-amber-200/35 flex flex-col items-center justify-center">
+                    <span className="text-[10px] font-black tracking-widest text-amber-200">SWARI</span>
+                    <span className="text-[8px] font-mono text-white/60 mt-1">SHOE 52</span>
+                  </div>
+                </div>
+              </div>
+              <span className="text-[10px] font-mono text-amber-200/75 uppercase">Dealer Shoe</span>
+            </div>
+
             <div className="flex flex-col items-center gap-2">
               {currentCard ? (
                 <CardFace card={currentCard} large />
               ) : (
-                <div className="w-28 h-40 sm:w-32 sm:h-44 rounded-xl border-2 border-dashed border-[#30445F] bg-[#101F33]/60 flex flex-col items-center justify-center text-xs text-[#7B8FA8] font-bold text-center px-3">
+                <div className="w-28 h-40 sm:w-32 sm:h-44 rounded-xl border-2 border-dashed border-amber-300/40 bg-black/35 flex flex-col items-center justify-center text-xs text-amber-100/80 font-bold text-center px-3">
                   Tap Deal Hand to Start
                 </div>
               )}
-              <span className="text-[11px] font-mono text-[#AAB6C8]">
+              <span className="text-[11px] font-mono text-amber-100">
                 {currentCard ? `Active Card: ${currentCard.label}` : '2 Low · Ace High'}
               </span>
             </div>
 
             <div className="flex flex-col gap-2 min-w-[190px]">
-              <div className="rounded-xl bg-[#101F33] border border-[#30445F] p-3 text-center">
-                <div className="text-[11px] text-[#AAB6C8]">Current Multiplier</div>
+              <div className="rounded-xl bg-black/45 border border-white/15 p-3 text-center">
+                <div className="text-[11px] text-slate-300">Current Multiplier</div>
                 <div className="font-mono text-3xl font-black text-[#A3F500]">
                   {multiplier.toFixed(2)}x
                 </div>
@@ -276,9 +318,17 @@ export const HiLoArena: React.FC<HiLoArenaProps> = ({
                   Potential: {unitLabel} {Math.round(stake * multiplier).toLocaleString()}
                 </div>
               </div>
-              <div className="rounded-xl bg-[#101F33] border border-[#30445F] px-3 py-2 flex items-center justify-between text-xs">
-                <span className="text-[#AAB6C8]">Streak</span>
-                <span className="font-mono font-bold text-white">{streak} cards</span>
+              <div className="rounded-xl bg-black/45 border border-white/15 px-3 py-2 flex items-center justify-between text-xs">
+                <span className="text-slate-300">Streak / Bet</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-bold text-white">{streak} cards</span>
+                  <span
+                    key={`hilo-chip-${stake}`}
+                    className="px-2 py-0.5 rounded-full border border-dashed border-amber-100 bg-amber-400 text-[#071426] font-mono text-[10px] font-black animate-chip-place"
+                  >
+                    {stake}
+                  </span>
+                </div>
               </div>
             </div>
           </div>

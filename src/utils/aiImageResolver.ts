@@ -26,6 +26,7 @@ export function resolveAiImage(pathOrFilename: string): string {
   const entry = CDN_MAP[filename];
   if (entry?.url) return entry.url;
   if (entry?.localUrl) return entry.localUrl;
+  if (raw.startsWith('/src/assets/') || raw.startsWith('/images/')) return raw;
   return filename ? `/images/ai/${filename}` : raw;
 }
 

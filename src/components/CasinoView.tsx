@@ -321,7 +321,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
             <div className="rounded-xl bg-[#071426]/85 border border-[#FFB020]/45 px-3.5 py-2 shadow-lg flex items-center gap-2.5">
               <div>
                 <div className="text-[10px] uppercase tracking-wider text-[#FFB020] font-bold">
-                  Free Demo Chips · No Withdrawals
+                  Free Demo Chips
                 </div>
                 <div className="font-mono text-sm font-black text-white tabular-nums">
                   {demoBalanceDisplay.toLocaleString()} DEMO

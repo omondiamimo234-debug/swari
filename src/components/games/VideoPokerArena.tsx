@@ -35,6 +35,42 @@ const PAYTABLE = [
   { name: 'Jacks or Better', mult: 1 },
 ];
 
+interface PokerThemeSkin {
+  cabinetBg: string;
+  feltBg: string;
+  railBorder: string;
+  deckBack: string;
+  plaqueText: string;
+  accentText: string;
+}
+
+const POKER_THEMES: Record<string, PokerThemeSkin> = {
+  'deuces-wild-poker': {
+    cabinetBg: 'from-[#2E1065] via-[#0F172A] to-[#064E3B]',
+    feltBg: 'bg-[radial-gradient(ellipse_at_center,#2E1065_0%,#140B2D_70%,#070514_100%)]',
+    railBorder: 'border-[#5C3A21]',
+    deckBack: 'from-violet-700 to-indigo-950 border-violet-300/60',
+    plaqueText: 'DEUCES WILD · ALL 2s GLOW WILD',
+    accentText: 'text-violet-300',
+  },
+  'aces-and-faces-poker': {
+    cabinetBg: 'from-[#7F1D1D] via-[#1E0B10] to-[#090D16]',
+    feltBg: 'bg-[radial-gradient(ellipse_at_center,#7F1D1D_0%,#450A0A_70%,#1B0406_100%)]',
+    railBorder: 'border-[#78350F]',
+    deckBack: 'from-rose-800 to-red-950 border-amber-300/60',
+    plaqueText: 'ACES & FACES VIP · ROYAL BONUS',
+    accentText: 'text-amber-300',
+  },
+  'jacks-or-better': {
+    cabinetBg: 'from-[#064E3B] via-[#0A251D] to-[#06120F]',
+    feltBg: 'bg-[radial-gradient(ellipse_at_center,#0F5C41_0%,#063827_70%,#031F16_100%)]',
+    railBorder: 'border-[#6D3B1E]',
+    deckBack: 'from-emerald-800 to-teal-950 border-amber-200/60',
+    plaqueText: 'JACKS OR BETTER · 5-CARD DRAW',
+    accentText: 'text-[#A3F500]',
+  },
+};
+
 export const VideoPokerArena: React.FC<VideoPokerArenaProps> = ({
   game,
   customImageUrl,
@@ -48,6 +84,9 @@ export const VideoPokerArena: React.FC<VideoPokerArenaProps> = ({
 }) => {
   const unitLabel = walletMode === 'demo' ? 'DEMO' : 'KSh';
   const stageBg = (customImageUrl || '').trim() || game.imageUrl;
+  const pokerSkin = POKER_THEMES[game.id] || POKER_THEMES['jacks-or-better'];
+  const isDeucesWild = game.id === 'deuces-wild-poker';
+  const isAcesFaces = game.id === 'aces-and-faces-poker';
 
   const [stake, setStake] = useState<number>(Math.max(game.minBet, 50));
   const [phase, setPhase] = useState<'idle' | 'holding' | 'settled'>('idle');
@@ -190,7 +229,7 @@ export const VideoPokerArena: React.FC<VideoPokerArenaProps> = ({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-[#30445F] bg-gradient-to-br from-[#14243A] via-[#071426] to-[#101F33] p-4 sm:p-6 shadow-2xl">
+    <div className={`relative overflow-hidden rounded-2xl border border-amber-500/30 bg-gradient-to-br ${pokerSkin.cabinetBg} p-4 sm:p-6 shadow-2xl`}>
       {stageBg && (
         <img
           src={stageBg}
@@ -205,8 +244,8 @@ export const VideoPokerArena: React.FC<VideoPokerArenaProps> = ({
             <Award className="w-5 h-5 text-[#FFB020]" />
             <div>
               <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
-              <div className="text-[11px] text-[#AAB6C8] mt-1">
-                5-Card Draw Video Poker · Hold Winning Cards &amp; Draw
+              <div className={`text-[11px] mt-1 font-semibold ${pokerSkin.accentText}`}>
+                {pokerSkin.plaqueText} · Hold Winning Cards &amp; Draw
               </div>
             </div>
           </div>
@@ -218,7 +257,7 @@ export const VideoPokerArena: React.FC<VideoPokerArenaProps> = ({
               setMuted(next);
             }}
             aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
-            className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[#101F33] border border-[#30445F] text-white cursor-pointer"
+            className="p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-black/40 border border-white/15 text-white cursor-pointer"
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
@@ -233,8 +272,8 @@ export const VideoPokerArena: React.FC<VideoPokerArenaProps> = ({
                 key={row.name}
                 className={`rounded-lg border px-2 py-1.5 text-center transition-colors ${
                   isMatch
-                    ? 'bg-[#A3F500]/20 border-[#A3F500] text-[#A3F500]'
-                    : 'bg-[#071426]/85 border-[#30445F] text-[#AAB6C8]'
+                    ? 'bg-[#A3F500]/25 border-[#A3F500] text-[#A3F500] shadow-lg'
+                    : 'bg-black/45 border-white/15 text-slate-200'
                 }`}
               >
                 <div className="text-[10px] font-bold truncate">{row.name}</div>
@@ -244,19 +283,50 @@ export const VideoPokerArena: React.FC<VideoPokerArenaProps> = ({
           })}
         </div>
 
-        {/* 5-Card Interactive Felt */}
-        <div className="rounded-2xl border border-[#30445F] bg-[#071426]/90 p-4 sm:p-6 flex flex-col items-center gap-4">
-          {handName && (
-            <div className="px-3.5 py-1 rounded-full bg-[#101F33] border border-[#FFB020]/50 text-xs font-black text-[#FFB020]">
-              {handName}
-            </div>
-          )}
+        {/* Realistic Mahogany & Felt Poker Table */}
+        <div className={`relative overflow-hidden rounded-[28px] border-[8px] ${pokerSkin.railBorder} ${pokerSkin.feltBg} p-4 sm:p-6 flex flex-col items-center gap-4 shadow-[inset_0_0_50px_rgba(0,0,0,0.65),0_20px_45px_rgba(0,0,0,0.6)]`}>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 rounded-[20px] border border-amber-300/25 animate-felt-shimmer"
+          />
 
-          <div className="grid grid-cols-5 gap-2 sm:gap-4 w-full max-w-2xl">
+          {/* Table Header Row: Dealer Deck Stack + Plaque + Clay Stake Chip */}
+          <div className="w-full flex items-center justify-between gap-3 relative z-10">
+            <div className="hidden sm:flex items-center gap-2">
+              <div className="relative w-9 h-12">
+                <div className={`absolute inset-0 translate-x-1 -translate-y-1 rounded-md border bg-gradient-to-br ${pokerSkin.deckBack}`} />
+                <div className={`relative w-full h-full rounded-md border bg-gradient-to-br ${pokerSkin.deckBack} flex items-center justify-center shadow`}>
+                  <span className="text-[8px] font-black text-amber-200 tracking-wider">52</span>
+                </div>
+              </div>
+              <span className="text-[10px] font-mono text-amber-200/80 uppercase tracking-widest">
+                CSPRNG Deck
+              </span>
+            </div>
+
+            <div className="mx-auto px-4 py-1 rounded-full bg-black/45 border border-amber-300/35 text-[11px] font-black text-amber-200 tracking-wider uppercase">
+              {handName || pokerSkin.plaqueText}
+            </div>
+
+            <div className="hidden sm:flex items-center gap-2">
+              <div
+                key={`chip-${stake}`}
+                className="w-10 h-10 rounded-full border-[3px] border-dashed border-amber-100 bg-gradient-to-br from-amber-400 to-amber-700 text-[#071426] font-mono text-[10px] font-black flex items-center justify-center shadow-lg animate-chip-place"
+              >
+                {stake}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-5 gap-2 sm:gap-4 w-full max-w-2xl relative z-10">
             {Array.from({ length: 5 }, (_, idx) => {
               const card = hand[idx];
               const isHeld = held.has(idx);
               const isRed = card ? card.suit === '♥' || card.suit === '♦' : false;
+              const isWildDeuce = Boolean(card && isDeucesWild && card.rank === '2');
+              const isHighBonus = Boolean(
+                card && isAcesFaces && ['A', 'K', 'Q', 'J'].includes(card.rank)
+              );
               return (
                 <button
                   key={idx}
@@ -266,14 +336,26 @@ export const VideoPokerArena: React.FC<VideoPokerArenaProps> = ({
                   className={`relative aspect-[2/3] rounded-xl border-2 flex flex-col justify-between p-1.5 sm:p-2.5 transition-all cursor-pointer select-none ${
                     card
                       ? isHeld
-                        ? 'bg-gradient-to-br from-white via-amber-50 to-amber-100 border-[#A3F500] ring-2 ring-[#A3F500]/50 -translate-y-1.5 shadow-xl'
-                        : 'bg-gradient-to-br from-white via-slate-50 to-slate-200 border-slate-200 hover:-translate-y-0.5 shadow-lg'
-                      : 'bg-[#101F33] border-[#30445F]'
+                        ? 'bg-gradient-to-br from-white via-amber-50 to-amber-100 border-[#A3F500] ring-2 ring-[#A3F500]/60 -translate-y-2 shadow-2xl animate-card-3d-deal'
+                        : isWildDeuce
+                        ? 'bg-gradient-to-br from-violet-50 via-white to-violet-100 border-violet-400 hover:-translate-y-0.5 shadow-xl animate-card-3d-deal'
+                        : 'bg-gradient-to-br from-white via-slate-50 to-slate-200 border-slate-200 hover:-translate-y-0.5 shadow-lg animate-card-3d-deal'
+                      : `bg-gradient-to-br ${pokerSkin.deckBack} opacity-85`
                   }`}
                 >
                   {isHeld && (
                     <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded bg-[#A3F500] text-[#071426] text-[9px] font-black tracking-wider shadow">
                       HOLD
+                    </span>
+                  )}
+                  {isWildDeuce && !isHeld && (
+                    <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-violet-500 text-white text-[8px] font-black tracking-wider shadow">
+                      WILD
+                    </span>
+                  )}
+                  {isHighBonus && !isHeld && (
+                    <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[8px] font-black tracking-wider shadow">
+                      FACE
                     </span>
                   )}
                   {card ? (
@@ -289,8 +371,8 @@ export const VideoPokerArena: React.FC<VideoPokerArenaProps> = ({
                       </div>
                     </>
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[10px] font-bold text-[#7B8FA8]">
-                      POKER
+                    <div className="w-full h-full rounded-lg border border-white/25 flex items-center justify-center text-[10px] font-black tracking-widest text-amber-200/80">
+                      SWARI
                     </div>
                   )}
                 </button>
@@ -298,7 +380,7 @@ export const VideoPokerArena: React.FC<VideoPokerArenaProps> = ({
             })}
           </div>
 
-          <div className="text-[11px] text-[#AAB6C8]">
+          <div className="text-[11px] text-amber-100/80 relative z-10 text-center">
             {phase === 'holding'
               ? 'Tap cards you want to KEEP (HOLD), then tap DRAW.'
               : 'Press DEAL HAND to receive 5 cards from a CSPRNG shuffled deck.'}

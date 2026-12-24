@@ -95,6 +95,33 @@ const WHEEL_SEGMENTS = [
   { val: 2, color: '#0284C7', text: '#FFFFFF' },
 ];
 
+const WHEEL_OF_WEALTH_SEGMENTS = [
+  { val: 1.1, color: '#1E293B', text: '#FDE68A' },
+  { val: 2, color: '#065F46', text: '#FFFFFF' },
+  { val: 1.1, color: '#1E293B', text: '#FDE68A' },
+  { val: 4, color: '#B45309', text: '#FEF08A' },
+  { val: 1.1, color: '#1E293B', text: '#FDE68A' },
+  { val: 2, color: '#065F46', text: '#FFFFFF' },
+  { val: 8, color: '#991B1B', text: '#FEF08A' },
+  { val: 1.1, color: '#1E293B', text: '#FDE68A' },
+  { val: 2, color: '#065F46', text: '#FFFFFF' },
+  { val: 4, color: '#B45309', text: '#FEF08A' },
+  { val: 1.1, color: '#1E293B', text: '#FDE68A' },
+  { val: 12, color: '#78350F', text: '#FACC15' },
+  { val: 1.1, color: '#1E293B', text: '#FDE68A' },
+  { val: 2, color: '#065F46', text: '#FFFFFF' },
+  { val: 1.1, color: '#1E293B', text: '#FDE68A' },
+  { val: 4, color: '#B45309', text: '#FEF08A' },
+  { val: 2, color: '#065F46', text: '#FFFFFF' },
+  { val: 8, color: '#991B1B', text: '#FEF08A' },
+  { val: 1.1, color: '#1E293B', text: '#FDE68A' },
+  { val: 2, color: '#065F46', text: '#FFFFFF' },
+  { val: 4, color: '#B45309', text: '#FEF08A' },
+  { val: 1.1, color: '#1E293B', text: '#FDE68A' },
+  { val: 20, color: '#FACC15', text: '#451A03' },
+  { val: 2, color: '#065F46', text: '#FFFFFF' },
+];
+
 export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
   game,
   userId = null,
@@ -110,6 +137,11 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
 }) => {
   const unitLabel = walletMode === 'demo' ? 'DEMO' : 'KSh';
   const stageBg = (customImageUrl || '').trim() || game.imageUrl;
+  const isGoldPlinko = game.id === 'golden-plinko-turbo';
+  const isTurboMines = game.id === 'turbo-mines-25';
+  const isWheelOfWealth = game.id === 'wheel-of-wealth';
+  const isHighRollerLimbo = game.id === 'high-roller-limbo';
+  const activeWheelSegments = isWheelOfWealth ? WHEEL_OF_WEALTH_SEGMENTS : WHEEL_SEGMENTS;
   const savedMines =
     game.engine === 'mines'
       ? readActiveGameState<PersistedMinesState>(userId, game.id)
@@ -265,8 +297,13 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
     ctx.clearRect(0, 0, W, H);
 
     const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, '#071426');
-    bg.addColorStop(1, '#101F33');
+    if (isGoldPlinko) {
+      bg.addColorStop(0, '#022C22');
+      bg.addColorStop(1, '#064E3B');
+    } else {
+      bg.addColorStop(0, '#071426');
+      bg.addColorStop(1, '#101F33');
+    }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
@@ -278,8 +315,8 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       for (let p = 0; p < pinsInRow; p += 1) {
         const px = startX + p * 30;
         const pegGrad = ctx.createRadialGradient(px - 1, y - 1, 1, px, y, 4.5);
-        pegGrad.addColorStop(0, '#FFFFFF');
-        pegGrad.addColorStop(1, '#475569');
+        pegGrad.addColorStop(0, isGoldPlinko ? '#FEF08A' : '#FFFFFF');
+        pegGrad.addColorStop(1, isGoldPlinko ? '#B45309' : '#475569');
         ctx.fillStyle = pegGrad;
         ctx.beginPath();
         ctx.arc(px, y, 4.2, 0, Math.PI * 2);
@@ -314,12 +351,18 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       const ballX = W / 2 + (droppingBall.colOffset - droppingBall.row / 2) * 30;
       const ballY = 14 + droppingBall.row * 22;
       ctx.save();
-      ctx.shadowColor = '#EC4899';
+      ctx.shadowColor = isGoldPlinko ? '#FACC15' : '#EC4899';
       ctx.shadowBlur = 16;
       const ballGrad = ctx.createRadialGradient(ballX - 2, ballY - 2, 1, ballX, ballY, 9);
-      ballGrad.addColorStop(0, '#FEF08A');
-      ballGrad.addColorStop(0.6, '#EC4899');
-      ballGrad.addColorStop(1, '#9D174D');
+      if (isGoldPlinko) {
+        ballGrad.addColorStop(0, '#FFFFFF');
+        ballGrad.addColorStop(0.55, '#FACC15');
+        ballGrad.addColorStop(1, '#B45309');
+      } else {
+        ballGrad.addColorStop(0, '#FEF08A');
+        ballGrad.addColorStop(0.6, '#EC4899');
+        ballGrad.addColorStop(1, '#9D174D');
+      }
       ctx.fillStyle = ballGrad;
       ctx.beginPath();
       ctx.arc(ballX, ballY, 8.5, 0, Math.PI * 2);
@@ -329,7 +372,7 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
       ctx.stroke();
       ctx.restore();
     }
-  }, [game.engine, plinkoRisk, droppingBall]);
+  }, [game.engine, plinkoRisk, droppingBall, isGoldPlinko]);
 
   // HTML5 Canvas Winwheel renderer (zarocknz/javascript-winwheel MIT physics wheel)
   useEffect(() => {
@@ -348,10 +391,10 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
     ctx.translate(cx, cy);
     ctx.rotate(((wheelAngle - 90) * Math.PI) / 180);
 
-    const n = WHEEL_SEGMENTS.length;
+    const n = activeWheelSegments.length;
     const arc = (Math.PI * 2) / n;
     for (let i = 0; i < n; i += 1) {
-      const seg = WHEEL_SEGMENTS[i];
+      const seg = activeWheelSegments[i];
       const start = i * arc - arc / 2;
       const end = start + arc;
       ctx.beginPath();
@@ -375,30 +418,40 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
     }
     ctx.restore();
 
-    // Outer metallic rim & center hub
+    // Outer metallic/mahogany rim + stud pegs
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.strokeStyle = '#FFB020';
-    ctx.lineWidth = 5;
+    ctx.strokeStyle = isWheelOfWealth ? '#78350F' : '#FFB020';
+    ctx.lineWidth = isWheelOfWealth ? 8 : 5;
     ctx.stroke();
+
+    if (isWheelOfWealth) {
+      for (let i = 0; i < 24; i += 1) {
+        const a = ((i * 15 + wheelAngle) * Math.PI) / 180;
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 2.3, 0, Math.PI * 2);
+        ctx.fillStyle = '#FEF08A';
+        ctx.fill();
+      }
+    }
 
     ctx.beginPath();
     ctx.arc(cx, cy, 24, 0, Math.PI * 2);
     ctx.fillStyle = '#071426';
     ctx.fill();
-    ctx.strokeStyle = '#A3F500';
+    ctx.strokeStyle = isWheelOfWealth ? '#FACC15' : '#A3F500';
     ctx.lineWidth = 3;
     ctx.stroke();
 
     // Top pointer pin
-    ctx.fillStyle = '#A3F500';
+    ctx.fillStyle = isWheelOfWealth ? '#FACC15' : '#A3F500';
     ctx.beginPath();
     ctx.moveTo(cx - 10, 4);
     ctx.lineTo(cx + 10, 4);
     ctx.lineTo(cx, 22);
     ctx.closePath();
     ctx.fill();
-  }, [game.engine, wheelAngle]);
+  }, [game.engine, wheelAngle, activeWheelSegments, isWheelOfWealth]);
 
   const checkAndDebit = (amt: number, label: string): boolean => {
     if (walletMode === 'real' && !isLoggedIn) {
@@ -740,11 +793,11 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
 
     const rawSeg = Number(serverRes.outcome?.segmentIndex);
     const segIdx =
-      Number.isInteger(rawSeg) && rawSeg >= 0 && rawSeg < WHEEL_SEGMENTS.length
+      Number.isInteger(rawSeg) && rawSeg >= 0 && rawSeg < activeWheelSegments.length
         ? rawSeg
-        : Math.floor(Math.random() * WHEEL_SEGMENTS.length);
-    const winningSeg = WHEEL_SEGMENTS[segIdx];
-    const segAngle = 360 / WHEEL_SEGMENTS.length;
+        : Math.floor(Math.random() * activeWheelSegments.length);
+    const winningSeg = activeWheelSegments[segIdx];
+    const segAngle = 360 / activeWheelSegments.length;
     const targetMod = (360 - segIdx * segAngle) % 360;
 
     const startA = wheelAngleRef.current;
@@ -954,7 +1007,19 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-[#30445F] bg-gradient-to-br from-[#14243A] via-[#071426] to-[#101F33] p-4 sm:p-6 shadow-2xl">
+    <div
+      className={`relative overflow-hidden rounded-2xl border p-4 sm:p-6 shadow-2xl ${
+        isTurboMines
+          ? 'border-rose-500/40 bg-gradient-to-br from-[#1F1218] via-[#0F172A] to-[#111827]'
+          : isGoldPlinko
+          ? 'border-amber-400/45 bg-gradient-to-br from-[#064E3B] via-[#071D17] to-[#090D16]'
+          : isWheelOfWealth
+          ? 'border-amber-400/45 bg-gradient-to-br from-[#451A03] via-[#1C1208] to-[#090D16]'
+          : isHighRollerLimbo
+          ? 'border-amber-400/40 bg-gradient-to-br from-[#1E1B4B] via-[#0F172A] to-[#312E81]'
+          : 'border-[#30445F] bg-gradient-to-br from-[#14243A] via-[#071426] to-[#101F33]'
+      }`}
+    >
       {/* Living Animated Casino Stage Backdrop */}
       {stageBg && (
         <img
@@ -1112,7 +1177,9 @@ export const InstantGamesArena: React.FC<InstantGamesArenaProps> = ({
                         : showAll
                         ? 'bg-[#101F33]/75 border-[#30445F] text-[#A3F500]/40'
                         : minesActive
-                        ? 'bg-gradient-to-b from-[#172A42] to-[#101F33] hover:from-[#1E3552] hover:to-[#14243A] border-[#30445F] hover:border-[#A3F500]/70 hover:-translate-y-0.5'
+                        ? isTurboMines
+                          ? 'bg-gradient-to-b from-[#331824] to-[#1A0D14] hover:from-[#4C1D31] hover:to-[#27101A] border-rose-500/45 hover:border-amber-400 hover:-translate-y-0.5'
+                          : 'bg-gradient-to-b from-[#172A42] to-[#101F33] hover:from-[#1E3552] hover:to-[#14243A] border-[#30445F] hover:border-[#A3F500]/70 hover:-translate-y-0.5'
                         : 'bg-[#101F33]/90 border-[#30445F] opacity-75'
                     }`}
                   >

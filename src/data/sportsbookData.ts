@@ -41,6 +41,12 @@ export const ASSETS = {
   coverVirtualWorldCup: resolveAiImage('casino_virtual_worldcup_1797534848771.jpg'),
   coverTurboLeague: resolveAiImage('casino_turbo_league_1797534850523.jpg'),
   coverPickABox: resolveAiImage('casino_pick_a_box_1797534849252.jpg'),
+  coverCherry777: resolveAiImage('/src/assets/images/cherry_777_slot_1798107276987.jpg'),
+  coverVideoPoker: resolveAiImage('/src/assets/images/video_poker_cabinet_1798107274763.jpg'),
+  coverRoyalScratch: resolveAiImage('/src/assets/images/royal_scratch_card_1798107276984.jpg'),
+  coverFrenchRoulette: resolveAiImage('/src/assets/images/french_emerald_roulette_1798107277887.jpg'),
+  coverSingleDeckBj: resolveAiImage('/src/assets/images/single_deck_blackjack_table_1798107278135.jpg'),
+  coverKenoBalls: resolveAiImage('/src/assets/images/keno_lottery_balls_1798107277869.jpg'),
 };
 
 export const SPORTS_CATEGORIES: { id: SportId; label: string; count: number }[] = [
@@ -653,11 +659,9 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '1,000x',
     accentColor: '#00B8FF',
     tagline: 'Pick up to 10 lucky numbers from 1-80 as 20 CSPRNG balls drop live',
-    imageUrl: ASSETS.realisticMinesPlinko,
+    imageUrl: ASSETS.coverKenoBalls,
     featured: true,
-    themeKey: 'keno',
-    openSourceRepo: 'charliegdev/keno-server',
-    openSourceLicense: 'MIT',
+    themeKey: 'keno-neon',
   },
   {
     id: 'golden-coin-flip',
@@ -675,9 +679,7 @@ export const CASINO_GAMES: CasinoGame[] = [
     tagline: 'Fast 50/50 Heads or Tails spin with 3D metallic coin flip physics',
     imageUrl: ASSETS.coverMegaWheel,
     featured: true,
-    themeKey: 'coinflip',
-    openSourceRepo: 'ThatsLiamS/Coin-Flipper + abirbhattacharya82/Casino',
-    openSourceLicense: 'MIT',
+    themeKey: 'coinflip-gold',
   },
   {
     id: 'safari-scratch',
@@ -695,7 +697,7 @@ export const CASINO_GAMES: CasinoGame[] = [
     tagline: 'Interactive touch & mouse HTML5 foil scratch card — match 3 symbols',
     imageUrl: ASSETS.coverPickABox,
     featured: true,
-    themeKey: 'scratch',
+    themeKey: 'scratch-safari',
   },
   {
     id: 'royal-crown-scratch',
@@ -711,9 +713,9 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '100x',
     accentColor: '#FACC15',
     tagline: 'Golden foil instant-reveal scratch card with 3-match multipliers',
-    imageUrl: ASSETS.coverMegaWheel,
+    imageUrl: ASSETS.coverRoyalScratch,
     featured: true,
-    themeKey: 'scratch',
+    themeKey: 'scratch-gold',
   },
   {
     id: 'club-keno-vip',
@@ -729,9 +731,9 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '1,000x',
     accentColor: '#22C55E',
     tagline: 'Classic 80-number draw board with quick-pick & instant multi-spot hits',
-    imageUrl: ASSETS.realisticMinesPlinko,
+    imageUrl: ASSETS.coverKenoBalls,
     featured: true,
-    themeKey: 'keno',
+    themeKey: 'keno-vip',
   },
   {
     id: 'double-crown-flip',
@@ -747,8 +749,8 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '1.94x',
     accentColor: '#F59E0B',
     tagline: 'Instant Heads or Tails 3D gold coin duel with streak counter',
-    imageUrl: ASSETS.coverMegaWheel,
-    themeKey: 'coinflip',
+    imageUrl: ASSETS.coverPickABox,
+    themeKey: 'coinflip-platinum',
   },
   {
     id: 'golden-plinko-turbo',
@@ -1030,9 +1032,9 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '1,500x',
     accentColor: '#EF4444',
     tagline: 'Classic cherries, lemons, BARs & blazing 777 arcade slot reels',
-    imageUrl: ASSETS.coverSuperHot,
+    imageUrl: ASSETS.coverCherry777,
     featured: true,
-    themeKey: 'fruit',
+    themeKey: 'cherry3',
   },
   {
     id: 'neon-diamond-slots',
@@ -1050,7 +1052,7 @@ export const CASINO_GAMES: CasinoGame[] = [
     tagline: 'Glowing diamond wilds & triple cosmos paylines',
     imageUrl: ASSETS.coverStarburst,
     featured: true,
-    themeKey: 'starburst',
+    themeKey: 'diamond',
   },
   {
     id: 'fruit-cocktail-deluxe',
@@ -1067,7 +1069,7 @@ export const CASINO_GAMES: CasinoGame[] = [
     accentColor: '#F59E0B',
     tagline: 'Juicy watermelon, grapes & liberty bell 5-payline fruit cabinet',
     imageUrl: ASSETS.realisticFruits,
-    themeKey: 'fruit',
+    themeKey: 'cocktail',
   },
   {
     id: 'pharaohs-fortune',
@@ -1084,7 +1086,7 @@ export const CASINO_GAMES: CasinoGame[] = [
     accentColor: '#FACC15',
     tagline: 'Golden scarab gems, sun bolts & Book Wild pyramid reels',
     imageUrl: ASSETS.coverBookOfDead,
-    themeKey: 'book',
+    themeKey: 'pharaoh',
   },
   {
     id: 'crown-fruity-spins',
@@ -1100,8 +1102,8 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '1,200x',
     accentColor: '#EC4899',
     tagline: 'Royal crown wilds paired with sizzling classic fruit stacks',
-    imageUrl: ASSETS.coverSuperHot,
-    themeKey: 'fire',
+    imageUrl: ASSETS.coverCherry777,
+    themeKey: 'crownfire',
   },
 
   // ========================
@@ -1229,9 +1231,9 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '250x',
     accentColor: '#A3F500',
     tagline: 'Classic 5-card Draw Video Poker with Hold toggles & Royal Flush jackpots',
-    imageUrl: ASSETS.coverSpeedBaccarat,
+    imageUrl: ASSETS.coverVideoPoker,
     featured: true,
-    themeKey: 'videopoker',
+    themeKey: 'poker-jacks',
   },
   {
     id: 'french-vip-roulette',
@@ -1247,9 +1249,9 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '35x',
     accentColor: '#22C55E',
     tagline: 'Single-zero French roulette wheel with Dozens, Red/Black & Straight-Up chips',
-    imageUrl: ASSETS.coverRouletteBlackjack,
+    imageUrl: ASSETS.coverFrenchRoulette,
     featured: true,
-    themeKey: 'european',
+    themeKey: 'french',
   },
   {
     id: 'auto-turbo-roulette',
@@ -1265,8 +1267,8 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '500x',
     accentColor: '#F59E0B',
     tagline: 'High-speed electrified roulette spins with Rebet & 500x lucky numbers',
-    imageUrl: ASSETS.coverLightningRoulette,
-    themeKey: 'lightning',
+    imageUrl: ASSETS.coverFrenchRoulette,
+    themeKey: 'turbo-roulette',
   },
   {
     id: 'single-deck-blackjack',
@@ -1282,9 +1284,9 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '2.5x',
     accentColor: '#38BDF8',
     tagline: 'Classic 21 card table with Hit, Stand & Double Down on single deck rules',
-    imageUrl: ASSETS.coverVipBlackjack,
+    imageUrl: ASSETS.coverSingleDeckBj,
     featured: true,
-    themeKey: 'blackjack',
+    themeKey: 'single-deck',
   },
   {
     id: 'european-21-blackjack',
@@ -1300,8 +1302,8 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '2.5x',
     accentColor: '#10B981',
     tagline: 'Precision European Blackjack felt with instant CSPRNG shoe deals',
-    imageUrl: ASSETS.coverVipBlackjack,
-    themeKey: 'blackjack',
+    imageUrl: ASSETS.coverSingleDeckBj,
+    themeKey: 'european-21',
   },
   {
     id: 'mini-punto-banco',
@@ -1318,7 +1320,7 @@ export const CASINO_GAMES: CasinoGame[] = [
     accentColor: '#F43F5E',
     tagline: 'Fast Punto/Banco/Tie Baccarat deal paying 8:1 on Tie',
     imageUrl: ASSETS.coverSpeedBaccarat,
-    themeKey: 'baccarat',
+    themeKey: 'punto-banco',
   },
   {
     id: 'deuces-wild-poker',
@@ -1334,9 +1336,9 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '250x',
     accentColor: '#A855F7',
     tagline: '5-card Video Poker draw cabinet with interactive Hold & multi-hand payouts',
-    imageUrl: ASSETS.coverSpeedBaccarat,
+    imageUrl: ASSETS.coverVideoPoker,
     featured: true,
-    themeKey: 'videopoker',
+    themeKey: 'poker-deuces',
   },
   {
     id: 'aces-and-faces-poker',
@@ -1352,8 +1354,8 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '250x',
     accentColor: '#EAB308',
     tagline: 'High-card 5-card Draw Video Poker targeting Royal Flush & Four of a Kind',
-    imageUrl: ASSETS.coverVipBlackjack,
-    themeKey: 'videopoker',
+    imageUrl: ASSETS.coverVideoPoker,
+    themeKey: 'poker-aces',
   },
   {
     id: 'royal-hilo-pro',
@@ -1369,8 +1371,8 @@ export const CASINO_GAMES: CasinoGame[] = [
     maxMultiplier: '500x',
     accentColor: '#0EA5E9',
     tagline: 'Call Higher or Lower on each revealed card & lock streak multipliers',
-    imageUrl: ASSETS.coverDragonTiger,
-    themeKey: 'hilo',
+    imageUrl: ASSETS.coverSingleDeckBj,
+    themeKey: 'hilo-royal',
   },
 
   // ========================

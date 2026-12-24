@@ -252,15 +252,23 @@ export const KenoArena: React.FC<KenoArenaProps> = ({
     setMuted(next);
   };
 
+  const isClubVip = game.id === 'club-keno-vip';
+
   return (
-    <div className="rounded-2xl border border-[#30445F] bg-gradient-to-br from-[#14243A] via-[#071426] to-[#101F33] p-4 sm:p-6 shadow-2xl flex flex-col gap-5">
+    <div
+      className={`rounded-2xl border p-4 sm:p-6 shadow-2xl flex flex-col gap-5 ${
+        isClubVip
+          ? 'border-amber-400/40 bg-gradient-to-br from-[#064E3B] via-[#04231A] to-[#06120E]'
+          : 'border-sky-400/40 bg-gradient-to-br from-[#0C4A6E] via-[#071426] to-[#101F33]'
+      }`}
+    >
       {/* Header */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
-          <Sparkles className="w-5 h-5 text-[#00B8FF]" />
+          <Sparkles className={`w-5 h-5 ${isClubVip ? 'text-amber-300' : 'text-[#00B8FF]'}`} />
           <div>
             <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
-            <p className="text-xs text-[#AAB6C8] mt-1">
+            <p className="text-xs text-slate-300 mt-1">
               20 balls drawn from 1–80 · Pick 1–10 spots · Instant CSPRNG Payouts
             </p>
           </div>
@@ -275,7 +283,7 @@ export const KenoArena: React.FC<KenoArenaProps> = ({
             type="button"
             onClick={toggleMute}
             aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-[#101F33] border border-[#30445F] text-white flex items-center justify-center cursor-pointer"
+            className="min-w-[44px] min-h-[44px] rounded-xl bg-black/40 border border-white/15 text-white flex items-center justify-center cursor-pointer"
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
@@ -374,8 +382,42 @@ export const KenoArena: React.FC<KenoArenaProps> = ({
           </button>
         </div>
 
-        {/* 80-Number Grid */}
-        <div className="lg:col-span-8 rounded-xl bg-[#071426] border border-[#30445F] p-3 sm:p-4 flex flex-col gap-3">
+        {/* Live Glass Ball Chute + 80-Number Grid */}
+        <div
+          className={`lg:col-span-8 rounded-2xl border-[6px] p-3 sm:p-4 flex flex-col gap-3 shadow-inner ${
+            isClubVip
+              ? 'border-[#5C3A21] bg-[radial-gradient(ellipse_at_center,#064E3B_0%,#032B20_75%,#021A14_100%)]'
+              : 'border-[#30445F] bg-[#071426]'
+          }`}
+        >
+          {/* Animated Glass Lottery Ball Chute */}
+          <div className="rounded-xl border border-white/15 bg-black/45 px-3 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar min-h-[52px]">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-amber-200/80 shrink-0">
+              Ball Chute ({visibleDrawn.length}/20):
+            </span>
+            {visibleDrawn.length === 0 ? (
+              <span className="text-[11px] text-slate-400">
+                Select lucky spots below and tap Draw 20 Balls
+              </span>
+            ) : (
+              visibleDrawn.map((ball, idx) => {
+                const isHitBall = selectedSet.has(ball);
+                return (
+                  <span
+                    key={`${ball}-${idx}`}
+                    className={`w-8 h-8 rounded-full shrink-0 font-mono text-xs font-black flex items-center justify-center shadow-lg border animate-chip-place ${
+                      isHitBall
+                        ? 'border-lime-200 bg-[radial-gradient(circle_at_30%_30%,#ECFCCB,#A3F500_45%,#3F6212)] text-[#071426]'
+                        : 'border-amber-100 bg-[radial-gradient(circle_at_30%_30%,#FFFFFF,#FDE68A_45%,#B45309)] text-slate-950'
+                    }`}
+                  >
+                    {ball}
+                  </span>
+                );
+              })
+            )}
+          </div>
+
           <div className="grid grid-cols-8 sm:grid-cols-10 gap-1.5 sm:gap-2">
             {Array.from({ length: 80 }, (_, idx) => {
               const num = idx + 1;
@@ -392,10 +434,10 @@ export const KenoArena: React.FC<KenoArenaProps> = ({
                     isHit
                       ? 'bg-[#A3F500] border-[#A3F500] text-[#071426] shadow-[0_0_14px_rgba(163,245,0,0.6)] scale-105'
                       : isDrawn
-                      ? 'bg-[#FFB020]/25 border-[#FFB020] text-[#FFB020]'
+                      ? 'bg-[#FFB020]/30 border-[#FFB020] text-[#FEF08A]'
                       : isSelected
                       ? 'bg-[#00B8FF] border-[#00B8FF] text-[#071426]'
-                      : 'bg-[#101F33] border-[#30445F] text-[#AAB6C8] hover:border-[#00B8FF]/60 hover:text-white'
+                      : 'bg-black/40 border-white/15 text-slate-200 hover:border-[#00B8FF]/60 hover:text-white'
                   }`}
                 >
                   {num}

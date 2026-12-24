@@ -62,6 +62,43 @@ interface PlacedChip {
 
 const CHIP_VALUES = [20, 50, 100, 500, 1000];
 
+const ROULETTE_TABLE_SKINS: Record<
+  string,
+  { rail: string; felt: string; label: string; hasFrenchRacetrack: boolean }
+> = {
+  'french-vip-roulette': {
+    rail: 'border-[#4A2511]',
+    felt: 'radial-gradient(ellipse at 50% 45%, rgba(6,95,70,0.92) 0%, rgba(4,54,40,0.96) 75%, rgba(2,28,20,0.98) 100%)',
+    label: 'MONTE CARLO FRENCH SALON · LA PARTAGE FELT',
+    hasFrenchRacetrack: true,
+  },
+  'auto-turbo-roulette': {
+    rail: 'border-[#1E293B]',
+    felt: 'radial-gradient(ellipse at 50% 45%, rgba(15,35,62,0.92) 0%, rgba(7,20,38,0.97) 75%, rgba(4,10,20,0.99) 100%)',
+    label: 'AUTO TURBO SLINGSHOT · 500× BOOSTED STRAIGHT-UP',
+    hasFrenchRacetrack: false,
+  },
+  'lightning-roulette': {
+    rail: 'border-[#451A03]',
+    felt: 'radial-gradient(ellipse at 50% 45%, rgba(41,37,36,0.94) 0%, rgba(12,10,9,0.98) 80%)',
+    label: 'HIGH-VOLTAGE STUDIO · UP TO 500× LIGHTNING NUMBERS',
+    hasFrenchRacetrack: false,
+  },
+  'swari-roulette': {
+    rail: 'border-[#3E2414]',
+    felt: 'radial-gradient(ellipse at 50% 45%, rgba(10,92,58,0.9) 0%, rgba(6,48,32,0.96) 75%, rgba(3,24,16,0.98) 100%)',
+    label: 'SWARIBET VIP EUROPEAN SINGLE ZERO',
+    hasFrenchRacetrack: true,
+  },
+};
+
+const FRENCH_CALL_BETS: { id: string; label: string; numbers: number[] }[] = [
+  { id: 'voisins', label: 'Voisins du Zéro', numbers: [22, 18, 29, 7, 28, 12, 35, 3, 26, 0, 32, 15, 19, 4, 21, 2, 25] },
+  { id: 'tiers', label: 'Tiers du Cylindre', numbers: [27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33] },
+  { id: 'orphelins', label: 'Orphelins', numbers: [1, 20, 14, 31, 9, 17, 34, 6] },
+  { id: 'zero', label: 'Jeu Zéro', numbers: [12, 35, 3, 26, 0, 32, 15] },
+];
+
 export const RouletteArena: React.FC<RouletteArenaProps> = ({
   game,
   userId = null,
@@ -76,8 +113,9 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
   onLogin,
 }) => {
   const unitLabel = walletMode === 'demo' ? 'DEMO' : 'KSh';
-  const isLightning = game.themeKey === 'lightning';
+  const isLightning = game.themeKey === 'lightning' || game.themeKey === 'turbo-roulette';
   const stageBg = (customImageUrl || '').trim() || game.imageUrl;
+  const tableSkin = ROULETTE_TABLE_SKINS[game.id] || ROULETTE_TABLE_SKINS['swari-roulette'];
 
   const [selectedChip, setSelectedChip] = useState<number>(50);
   const [bets, setBets] = useState<Record<string, number>>({});
@@ -139,6 +177,24 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
       [target]: (prev[target] || 0) + selectedChip,
     }));
     setHistoryStack((prev) => [...prev, { target, amount: selectedChip }]);
+    setStatusMsg(null);
+  };
+
+  const addFrenchCallBet = (numbers: number[]) => {
+    if (spinning) return;
+    casinoAudio.chip();
+    setBets((prev) => {
+      const next = { ...prev };
+      for (const n of numbers) {
+        const key: BetTarget = `num:${n}`;
+        next[key] = (next[key] || 0) + selectedChip;
+      }
+      return next;
+    });
+    setHistoryStack((prev) => [
+      ...prev,
+      ...numbers.map((n) => ({ target: `num:${n}` as BetTarget, amount: selectedChip })),
+    ]);
     setStatusMsg(null);
   };
 
@@ -510,111 +566,141 @@ export const RouletteArena: React.FC<RouletteArenaProps> = ({
           )}
         </div>
 
-        {/* Interactive Roulette Felt */}
+        {/* Realistic Mahogany & Leather Roulette Felt Table */}
         <div className="xl:col-span-7 flex flex-col gap-3">
-          <div className="overflow-x-auto pb-1">
-            <div className="min-w-[500px] grid grid-cols-[44px_1fr] gap-1">
-              {/* Zero */}
-              <button
-                type="button"
-                onClick={() => addBet('num:0')}
-                className="relative rounded-l-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/50 text-white font-mono font-black text-base flex items-center justify-center cursor-pointer"
-              >
-                0
-                {bets['num:0'] ? (
-                  <span className="absolute bottom-1 right-1 px-1 rounded bg-amber-400 text-slate-950 text-[9px] font-black">
-                    {bets['num:0']}
-                  </span>
-                ) : null}
-              </button>
-
-              {/* 1 - 36 Grid */}
-              <div className="grid grid-rows-3 gap-1">
-                {feltRows.map((row, rIdx) => (
-                  <div key={rIdx} className="grid grid-cols-12 gap-1">
-                    {row.map((num) => {
-                      const col = getNumberColor(num);
-                      const betAmt = bets[`num:${num}`];
-                      const struck = lightningStrikes[num];
-                      const isWinner = winningNumber === num && !spinning;
-                      return (
-                        <button
-                          key={num}
-                          type="button"
-                          onClick={() => addBet(`num:${num}`)}
-                          className={`relative h-11 rounded border font-mono text-xs font-bold flex items-center justify-center cursor-pointer transition-transform ${
-                            isWinner ? 'ring-2 ring-amber-300 scale-105 z-10' : ''
-                          } ${
-                            col === 'red'
-                              ? 'bg-rose-700 hover:bg-rose-600 border-rose-400/40 text-white'
-                              : 'bg-slate-900 hover:bg-slate-800 border-slate-600/60 text-white'
-                          } ${struck ? 'ring-1 ring-amber-400' : ''}`}
-                        >
-                          {num}
-                          {betAmt ? (
-                            <span className="absolute -top-1 -right-1 px-1 rounded-full bg-amber-400 text-slate-950 text-[8px] font-black shadow">
-                              {betAmt}
-                            </span>
-                          ) : null}
-                        </button>
-                      );
-                    })}
+          <div
+            className={`rounded-[22px] border-[8px] ${tableSkin.rail} shadow-[0_18px_40px_rgba(0,0,0,0.65),inset_0_0_0_1px_rgba(255,215,128,0.22)] overflow-hidden`}
+          >
+            <div
+              style={{ background: tableSkin.felt }}
+              className="p-3 sm:p-4 shadow-[inset_0_0_40px_rgba(0,0,0,0.65)]"
+            >
+              <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
+                <span className="text-[10px] font-black tracking-[0.14em] text-amber-200/90 uppercase">
+                  {tableSkin.label}
+                </span>
+                {tableSkin.hasFrenchRacetrack && (
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {FRENCH_CALL_BETS.map((call) => (
+                      <button
+                        key={call.id}
+                        type="button"
+                        disabled={spinning}
+                        onClick={() => addFrenchCallBet(call.numbers)}
+                        className="px-2 py-1 rounded bg-black/40 hover:bg-amber-400/20 border border-amber-300/35 text-[10px] font-bold text-amber-200 cursor-pointer disabled:opacity-50"
+                      >
+                        {call.label}
+                      </button>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
-            </div>
 
-            {/* Dozens */}
-            <div className="min-w-[500px] pl-[48px] grid grid-cols-3 gap-1 mt-1">
-              {(
-                [
-                  { id: 'dozen1', label: '1st 12 (2:1)' },
-                  { id: 'dozen2', label: '2nd 12 (2:1)' },
-                  { id: 'dozen3', label: '3rd 12 (2:1)' },
-                ] as const
-              ).map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => addBet(d.id)}
-                  className="relative py-2 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/30 text-xs font-bold text-emerald-100 cursor-pointer"
-                >
-                  {d.label}
-                  {bets[d.id] ? (
-                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-mono text-[10px] font-black">
-                      {bets[d.id]}
-                    </span>
-                  ) : null}
-                </button>
-              ))}
-            </div>
+              <div className="overflow-x-auto pb-1">
+                <div className="min-w-[500px] grid grid-cols-[44px_1fr] gap-1">
+                  {/* Zero */}
+                  <button
+                    type="button"
+                    onClick={() => addBet('num:0')}
+                    className="relative rounded-l-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-300/50 text-white font-mono font-black text-base flex items-center justify-center cursor-pointer shadow-inner"
+                  >
+                    0
+                    {bets['num:0'] ? (
+                      <span className="absolute bottom-1 right-1 w-6 h-6 rounded-full border-2 border-dashed border-amber-200 bg-amber-500 text-slate-950 text-[8px] font-black flex items-center justify-center shadow-md animate-chip-place">
+                        {bets['num:0']}
+                      </span>
+                    ) : null}
+                  </button>
 
-            {/* Outside Even-Money Bets */}
-            <div className="min-w-[500px] pl-[48px] grid grid-cols-6 gap-1 mt-1">
-              {(
-                [
-                  { id: 'low', label: '1-18', cls: 'bg-emerald-950/80 border-emerald-500/30' },
-                  { id: 'even', label: 'EVEN', cls: 'bg-emerald-950/80 border-emerald-500/30' },
-                  { id: 'red', label: 'RED', cls: 'bg-rose-700 border-rose-400/50' },
-                  { id: 'black', label: 'BLACK', cls: 'bg-slate-900 border-slate-600' },
-                  { id: 'odd', label: 'ODD', cls: 'bg-emerald-950/80 border-emerald-500/30' },
-                  { id: 'high', label: '19-36', cls: 'bg-emerald-950/80 border-emerald-500/30' },
-                ] as const
-              ).map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => addBet(b.id)}
-                  className={`relative py-2.5 rounded border text-xs font-bold text-white cursor-pointer hover:brightness-110 ${b.cls}`}
-                >
-                  {b.label}
-                  {bets[b.id] ? (
-                    <span className="absolute -top-1.5 right-1 px-1 rounded bg-amber-400 text-slate-950 font-mono text-[9px] font-black">
-                      {bets[b.id]}
-                    </span>
-                  ) : null}
-                </button>
-              ))}
+                  {/* 1 - 36 Grid */}
+                  <div className="grid grid-rows-3 gap-1">
+                    {feltRows.map((row, rIdx) => (
+                      <div key={rIdx} className="grid grid-cols-12 gap-1">
+                        {row.map((num) => {
+                          const col = getNumberColor(num);
+                          const betAmt = bets[`num:${num}`];
+                          const struck = lightningStrikes[num];
+                          const isWinner = winningNumber === num && !spinning;
+                          return (
+                            <button
+                              key={num}
+                              type="button"
+                              onClick={() => addBet(`num:${num}`)}
+                              className={`relative h-11 rounded border font-mono text-xs font-bold flex items-center justify-center cursor-pointer transition-transform ${
+                                isWinner ? 'ring-2 ring-amber-300 scale-105 z-10' : ''
+                              } ${
+                                col === 'red'
+                                  ? 'bg-rose-700 hover:bg-rose-600 border-amber-200/35 text-white'
+                                  : 'bg-slate-900 hover:bg-slate-800 border-amber-200/30 text-white'
+                              } ${struck ? 'ring-1 ring-amber-400' : ''}`}
+                            >
+                              {num}
+                              {betAmt ? (
+                                <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full border border-dashed border-white bg-amber-400 text-slate-950 text-[7.5px] font-black shadow flex items-center justify-center animate-chip-place">
+                                  {betAmt}
+                                </span>
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Dozens */}
+                <div className="min-w-[500px] pl-[48px] grid grid-cols-3 gap-1 mt-1">
+                  {(
+                    [
+                      { id: 'dozen1', label: '1st 12 (2:1)' },
+                      { id: 'dozen2', label: '2nd 12 (2:1)' },
+                      { id: 'dozen3', label: '3rd 12 (2:1)' },
+                    ] as const
+                  ).map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => addBet(d.id)}
+                      className="relative py-2 rounded bg-black/35 hover:bg-black/50 border border-amber-200/30 text-xs font-bold text-amber-100 cursor-pointer"
+                    >
+                      {d.label}
+                      {bets[d.id] ? (
+                        <span className="ml-1.5 inline-flex px-1.5 py-0.5 rounded-full border border-dashed border-white bg-amber-400 text-slate-950 font-mono text-[9px] font-black animate-chip-place">
+                          {bets[d.id]}
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Outside Even-Money Bets */}
+                <div className="min-w-[500px] pl-[48px] grid grid-cols-6 gap-1 mt-1">
+                  {(
+                    [
+                      { id: 'low', label: '1-18', cls: 'bg-black/35 border-amber-200/30' },
+                      { id: 'even', label: 'EVEN', cls: 'bg-black/35 border-amber-200/30' },
+                      { id: 'red', label: 'RED', cls: 'bg-rose-700 border-amber-200/40' },
+                      { id: 'black', label: 'BLACK', cls: 'bg-slate-900 border-amber-200/35' },
+                      { id: 'odd', label: 'ODD', cls: 'bg-black/35 border-amber-200/30' },
+                      { id: 'high', label: '19-36', cls: 'bg-black/35 border-amber-200/30' },
+                    ] as const
+                  ).map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => addBet(b.id)}
+                      className={`relative py-2.5 rounded border text-xs font-bold text-white cursor-pointer hover:brightness-110 ${b.cls}`}
+                    >
+                      {b.label}
+                      {bets[b.id] ? (
+                        <span className="absolute -top-1.5 right-1 px-1 rounded-full border border-dashed border-white bg-amber-400 text-slate-950 font-mono text-[9px] font-black animate-chip-place">
+                          {bets[b.id]}
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
 

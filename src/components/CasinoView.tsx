@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -6,18 +6,15 @@ import {
   History,
   Lock,
   Play,
-  RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
-  Wallet,
   X,
 } from 'lucide-react';
 import { MOST_PLAYED_GAME_SLIDES } from '../data/featuredSlides';
 import { CASINO_GAMES, CASINO_PROVIDERS } from '../data/sportsbookData';
 import {
   CasinoCategory,
-  CasinoDemoWalletState,
   CasinoGame,
   CasinoHistoryItem,
   CasinoPublicConfig,
@@ -26,7 +23,6 @@ import {
   getCachedDemoState,
   getCachedPublicCasinoConfig,
   isGamePausedInConfig,
-  refillDemoWalletServer,
   subscribeDemoWallet,
   subscribePublicCasinoConfig,
 } from '../utils/casinoControlClient';
@@ -100,13 +96,9 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
   const [casinoConfig, setCasinoConfig] = useState<CasinoPublicConfig>(() =>
     getCachedPublicCasinoConfig()
   );
-  const [demoWallet, setDemoWallet] = useState<CasinoDemoWalletState | null>(
-    () => getCachedDemoState().wallet
-  );
   const [casinoHistory, setCasinoHistory] = useState<CasinoHistoryItem[]>(
     () => getCachedDemoState().history
   );
-  const [refillingDemo, setRefillingDemo] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
 
   useEffect(() => {
@@ -114,11 +106,38 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
   }, []);
 
   useEffect(() => {
-    return subscribeDemoWallet((w, h) => {
-      if (w) setDemoWallet(w);
+    return subscribeDemoWallet((_w, h) => {
       setCasinoHistory(h);
     });
   }, []);
+
+  const spotlightTrackRef = useRef<HTMLDivElement | null>(null);
+  const spotlightPausedRef = useRef(false);
+
+  const spotlightGames = useMemo(
+    () =>
+      [
+        'aviator',
+        'lucky-777-fruit',
+        'keno-80',
+        'jacks-or-better',
+        'safari-scratch',
+        'golden-coin-flip',
+        'hi-lo-streak',
+        'limbo',
+        'plinko',
+        'mines',
+        'mega-wheel',
+        'dice',
+        'swari-roulette',
+        'blackjack-nairobi',
+        'speed-baccarat',
+        'sweet-bonanza',
+      ]
+        .map((id) => CASINO_GAMES.find((g) => g.id === id))
+        .filter((g): g is CasinoGame => Boolean(g)),
+    []
+  );
 
   useEffect(() => {
     if (casinoHeroSlides.length <= 1) return;
@@ -127,6 +146,42 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
     }, 5200);
     return () => window.clearInterval(t);
   }, [casinoHeroSlides.length]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const prefersReduced =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+
+    const timer = window.setInterval(() => {
+      const el = spotlightTrackRef.current;
+      if (!el || spotlightPausedRef.current) return;
+      const maxScroll = el.scrollWidth - el.clientWidth;
+      if (maxScroll <= 8) return;
+      if (el.scrollLeft + 190 >= maxScroll - 4) {
+        el.scrollTo({ left: 0, behavior: 'smooth' });
+      } else {
+        el.scrollBy({ left: 190, behavior: 'smooth' });
+      }
+    }, 2400);
+
+    return () => window.clearInterval(timer);
+  }, [spotlightGames.length]);
+
+  const stepSpotlight = (dir: -1 | 1) => {
+    const el = spotlightTrackRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    if (maxScroll <= 4) return;
+    if (dir > 0 && el.scrollLeft + 220 >= maxScroll - 4) {
+      el.scrollTo({ left: 0, behavior: 'smooth' });
+    } else if (dir < 0 && el.scrollLeft <= 4) {
+      el.scrollTo({ left: maxScroll, behavior: 'smooth' });
+    } else {
+      el.scrollBy({ left: dir * 280, behavior: 'smooth' });
+    }
+  };
 
   const activeCasinoSlide = casinoHeroSlides[heroSlideIdx] || casinoHeroSlides[0];
 
@@ -162,16 +217,6 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
       return;
     }
     setActiveLocalGame(game);
-  };
-
-  const handleRefillDemo = async () => {
-    if (refillingDemo) return;
-    setRefillingDemo(true);
-    const res = await refillDemoWalletServer();
-    if (res.ok && res.wallet) {
-      setDemoWallet(res.wallet);
-    }
-    setRefillingDemo(false);
   };
 
   if (activeLocalGame) {
@@ -210,8 +255,6 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
       heroBgUrl &&
         (heroBgUrl.includes('/adaptive_video') || /\.(mp4|webm|mov|m3u8)(\?|$)/i.test(heroBgUrl))
     );
-
-  const demoBalanceDisplay = demoWallet?.balance ?? 10000;
 
   return (
     <div className="flex flex-col gap-5">
@@ -298,7 +341,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
             <p className="text-xs sm:text-sm text-[#AAB6C8] mt-1.5 drop-shadow-sm max-w-xl">
               {activeCasinoSlide
                 ? activeCasinoSlide.subtitle
-                : `All ${CASINO_GAMES.length} casino games run natively inside SwariBet with server CSPRNG, 10,000 DEMO free play & M-Pesa KES settlement.`}
+                : `All ${CASINO_GAMES.length} casino games run natively inside SwariBet with server CSPRNG & instant settlement.`}
             </p>
             {casinoHeroSlides.length > 1 && (
               <div className="flex items-center gap-1.5 mt-3">
@@ -316,140 +359,112 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
               </div>
             )}
           </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div className="rounded-xl bg-[#071426]/85 border border-[#FFB020]/45 px-3.5 py-2 shadow-lg flex items-center gap-2.5">
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-[#FFB020] font-bold">
-                  Free Demo Chips
-                </div>
-                <div className="font-mono text-sm font-black text-white tabular-nums">
-                  {demoBalanceDisplay.toLocaleString()} DEMO
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={refillingDemo}
-                onClick={() => void handleRefillDemo()}
-                title="Top up Demo Chips to 10,000"
-                className="p-1.5 rounded-lg bg-[#FFB020]/20 hover:bg-[#FFB020]/35 text-[#FFB020] cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${refillingDemo ? 'animate-spin' : ''}`} />
-              </button>
-            </div>
-
-            {isLoggedIn && (
-              <div className="rounded-xl bg-[#071426]/80 border border-[#30445F] px-3.5 py-2 shadow-lg">
-                <div className="text-[10px] uppercase tracking-wider text-[#AAB6C8]">
-                  Real KES Wallet
-                </div>
-                <div
-                  className={`font-mono text-sm sm:text-base font-black tabular-nums ${
-                    balance <= 0 ? 'text-[#EF4444]' : 'text-[#A3F500]'
-                  }`}
-                >
-                  KSh {balance.toLocaleString('en-KE', { minimumFractionDigits: 2 })}
-                </div>
-              </div>
-            )}
-            {onOpenWallet && (
-              <button
-                type="button"
-                onClick={isLoggedIn ? onOpenWallet : onLogin}
-                className="sb-btn-lime inline-flex items-center gap-2 rounded-xl px-4 py-3 text-xs font-black cursor-pointer shadow-lg whitespace-nowrap shrink-0"
-              >
-                <Wallet className="w-4 h-4" />
-                {isLoggedIn ? 'Deposit M-Pesa' : 'Sign In for KES'}
-              </button>
-            )}
-          </div>
         </div>
       </section>
 
-      {/* Flagship Studio Spotlight — All 16 Live Casino Types */}
-      <section aria-label="Featured live casino games" className="flex flex-col gap-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-          <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">
-            <span className="w-2 h-2 rounded-full bg-[#22C55E] animate-pulse" />
-            <span>LIVE CASINO FLOOR · ALL {CASINO_GAMES.length} REGISTERED GAMES</span>
+      {/* Flagship Studio Spotlight — Compact Auto-Sliding Single Row */}
+      <section
+        aria-label="Featured live casino games"
+        onMouseEnter={() => {
+          spotlightPausedRef.current = true;
+        }}
+        onMouseLeave={() => {
+          spotlightPausedRef.current = false;
+        }}
+        onTouchStart={() => {
+          spotlightPausedRef.current = true;
+        }}
+        onTouchEnd={() => {
+          spotlightPausedRef.current = false;
+        }}
+        className="flex flex-col gap-2"
+      >
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white min-w-0">
+            <span className="w-2 h-2 rounded-full bg-[#22C55E] animate-pulse shrink-0" />
+            <span className="truncate">LIVE CASINO FLOOR · ALL {CASINO_GAMES.length} REGISTERED GAMES</span>
           </div>
-          <span className="text-[11px] font-mono text-emerald-600 dark:text-[#22C55E] font-bold">
-            BCLB 42098 · Zero Disabled
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="hidden sm:inline text-[11px] font-mono text-emerald-600 dark:text-[#22C55E] font-bold">
+              BCLB 42098
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Scroll live games left"
+                onClick={() => stepSpotlight(-1)}
+                className="w-7 h-7 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] text-slate-700 dark:text-[#AAB6C8] hover:text-white hover:border-[#A3F500] flex items-center justify-center cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Scroll live games right"
+                onClick={() => stepSpotlight(1)}
+                className="w-7 h-7 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] text-slate-700 dark:text-[#AAB6C8] hover:text-white hover:border-[#A3F500] flex items-center justify-center cursor-pointer"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-          {[
-            'aviator',
-            'lucky-777-fruit',
-            'keno-80',
-            'jacks-or-better',
-            'safari-scratch',
-            'golden-coin-flip',
-            'hi-lo-streak',
-            'limbo',
-            'plinko',
-            'mines',
-            'mega-wheel',
-            'dice',
-            'swari-roulette',
-            'blackjack-nairobi',
-            'speed-baccarat',
-            'sweet-bonanza',
-          ]
-            .map((id) => CASINO_GAMES.find((g) => g.id === id))
-            .filter((g): g is CasinoGame => Boolean(g))
-            .map((fg, idx) => {
-              const disabled = isGamePausedInConfig(casinoConfig, fg.id);
-              return (
-                <button
-                  key={fg.id}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => launchGame(fg)}
-                  className={`group relative aspect-[16/10] rounded-xl overflow-hidden border border-slate-200 dark:border-[#30445F] transition-colors text-left bg-[#071426] ${
-                    disabled
-                      ? 'opacity-55 cursor-not-allowed'
-                      : 'hover:border-[#A3F500]/75 cursor-pointer'
-                  }`}
-                >
-                  <img
-                    src={(casinoGameImages?.[fg.id] || '').trim() || fg.imageUrl}
-                    alt={fg.title}
-                    referrerPolicy="no-referrer"
-                    style={{ animationDelay: `${-(idx * 3)}s` }}
-                    className="w-full h-full object-cover animate-cinema-kenburns transition-transform duration-500 group-hover:scale-110"
-                  />
-                  <div
-                    aria-hidden="true"
-                    style={{ animationDelay: `${-(idx * 1.1)}s` }}
-                    className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/15 to-transparent animate-cinema-sheen"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 bg-gradient-to-t from-[#071426]/95 via-[#071426]/30 to-transparent"
-                  />
-                  {!disabled && (
-                    <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#071426]/85 border border-[#22C55E]/60 text-[#22C55E] text-[9px] font-black uppercase inline-flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] animate-pulse" />
-                      LIVE
-                    </span>
-                  )}
-                  <div className="absolute inset-x-2 bottom-1.5 flex items-end justify-between gap-1">
-                    <div className="min-w-0">
-                      <div className="text-[9px] text-[#AAB6C8] truncate">{fg.provider}</div>
-                      <div className="text-[11px] font-extrabold text-white truncate leading-tight">
-                        {fg.title}
-                      </div>
+
+        <div
+          ref={spotlightTrackRef}
+          className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar snap-x snap-mandatory scroll-smooth pb-0.5"
+        >
+          {spotlightGames.map((fg, idx) => {
+            const disabled = isGamePausedInConfig(casinoConfig, fg.id);
+            return (
+              <button
+                key={fg.id}
+                type="button"
+                disabled={disabled}
+                onClick={() => launchGame(fg)}
+                className={`group relative w-[154px] sm:w-[174px] h-[90px] shrink-0 snap-start rounded-xl overflow-hidden border border-slate-200 dark:border-[#30445F] transition-colors text-left bg-[#071426] ${
+                  disabled
+                    ? 'opacity-55 cursor-not-allowed'
+                    : 'hover:border-[#A3F500]/75 cursor-pointer'
+                }`}
+              >
+                <img
+                  src={(casinoGameImages?.[fg.id] || '').trim() || fg.imageUrl}
+                  alt={fg.title}
+                  referrerPolicy="no-referrer"
+                  style={{ animationDelay: `${-(idx * 3)}s` }}
+                  className="w-full h-full object-cover animate-cinema-kenburns transition-transform duration-500 group-hover:scale-110"
+                />
+                <div
+                  aria-hidden="true"
+                  style={{ animationDelay: `${-(idx * 1.1)}s` }}
+                  className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/15 to-transparent animate-cinema-sheen"
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-gradient-to-t from-[#071426]/95 via-[#071426]/30 to-transparent"
+                />
+                {!disabled && (
+                  <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#071426]/85 border border-[#22C55E]/60 text-[#22C55E] text-[9px] font-black uppercase inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E] animate-pulse" />
+                    LIVE
+                  </span>
+                )}
+                <div className="absolute inset-x-2 bottom-1.5 flex items-end justify-between gap-1">
+                  <div className="min-w-0">
+                    <div className="text-[9px] text-[#AAB6C8] truncate">{fg.provider}</div>
+                    <div className="text-[11px] font-extrabold text-white truncate leading-tight">
+                      {fg.title}
                     </div>
-                    {disabled ? (
-                      <Lock className="w-3.5 h-3.5 text-[#EF4444] shrink-0 mb-0.5" />
-                    ) : (
-                      <Play className="w-3.5 h-3.5 text-[#A3F500] fill-current shrink-0 mb-0.5" />
-                    )}
                   </div>
-                </button>
-              );
-            })}
+                  {disabled ? (
+                    <Lock className="w-3.5 h-3.5 text-[#EF4444] shrink-0 mb-0.5" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5 text-[#A3F500] fill-current shrink-0 mb-0.5" />
+                  )}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </section>
 

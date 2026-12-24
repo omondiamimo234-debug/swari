@@ -158,7 +158,7 @@ export const CoinFlipArena: React.FC<CoinFlipArenaProps> = ({
             <div>
               <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
               <div className="text-[11px] text-[#AAB6C8] mt-1">
-                MIT Open-Source Flip Physics · 1.94x Instant Payout · {streak} Win Streak
+                3D Metallic Coin Flip · 1.94x Instant Payout · {streak} Win Streak
               </div>
             </div>
           </div>

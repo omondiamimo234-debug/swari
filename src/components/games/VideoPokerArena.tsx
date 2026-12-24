@@ -206,7 +206,7 @@ export const VideoPokerArena: React.FC<VideoPokerArenaProps> = ({
             <div>
               <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
               <div className="text-[11px] text-[#AAB6C8] mt-1">
-                MIT Jacks or Better Engine · Hold Winning Cards & Draw
+                5-Card Draw Video Poker · Hold Winning Cards &amp; Draw
               </div>
             </div>
           </div>

@@ -233,7 +233,7 @@ export const HiLoArena: React.FC<HiLoArenaProps> = ({
             <div>
               <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
               <div className="text-[11px] text-[#AAB6C8] mt-1">
-                MIT CSPRNG 52-Card Shoe · Build Multiplier Streaks & Cash Out Anytime
+                CSPRNG 52-Card Shoe · Build Multiplier Streaks &amp; Cash Out Anytime
               </div>
             </div>
           </div>

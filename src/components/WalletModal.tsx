@@ -1540,9 +1540,14 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 <p className="text-[11px] text-[#AAB6C8]">Cash out your winnings</p>
               </div>
             </div>
-            <span className="text-[11px] font-mono font-bold text-[#22C55E] px-2 py-0.5 rounded-lg bg-[#22C55E]/10 border border-[#22C55E]/30">
-              Real: KES {safeRealBalance.toLocaleString()}
-            </span>
+            <div className="flex flex-col items-end gap-1">
+              <span className="text-[11px] font-mono font-bold text-[#22C55E] px-2 py-0.5 rounded-lg bg-[#22C55E]/10 border border-[#22C55E]/30">
+                Real: KES {safeRealBalance.toLocaleString()}
+              </span>
+              <span className="text-[10px] text-[#AAB6C8]">
+                Demo chips cannot be withdrawn
+              </span>
+            </div>
           </div>
         </div>
 

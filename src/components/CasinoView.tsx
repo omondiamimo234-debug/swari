@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
-  FileCode2,
   Gamepad2,
   History,
   Lock,
@@ -14,7 +13,6 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { OPEN_SOURCE_CASINO_LICENSES } from '../data/casinoLicenses';
 import { MOST_PLAYED_GAME_SLIDES } from '../data/featuredSlides';
 import { CASINO_GAMES, CASINO_PROVIDERS } from '../data/sportsbookData';
 import {
@@ -110,7 +108,6 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
   );
   const [refillingDemo, setRefillingDemo] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
-  const [showLicensesModal, setShowLicensesModal] = useState(false);
 
   useEffect(() => {
     return subscribePublicCasinoConfig((cfg) => setCasinoConfig(cfg));
@@ -144,8 +141,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
         .includes(q);
     });
     return [...list].sort(
-      (a, b) => Number(Boolean(b.openSourceRepo)) - Number(Boolean(a.openSourceRepo)) ||
-        Number(Boolean(b.featured)) - Number(Boolean(a.featured))
+      (a, b) => Number(Boolean(b.featured)) - Number(Boolean(a.featured))
     );
   }, [category, provider, query]);
 
@@ -325,7 +321,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
             <div className="rounded-xl bg-[#071426]/85 border border-[#FFB020]/45 px-3.5 py-2 shadow-lg flex items-center gap-2.5">
               <div>
                 <div className="text-[10px] uppercase tracking-wider text-[#FFB020] font-bold">
-                  Free Demo Chips
+                  Free Demo Chips · No Withdrawals
                 </div>
                 <div className="font-mono text-sm font-black text-white tabular-nums">
                   {demoBalanceDisplay.toLocaleString()} DEMO
@@ -457,7 +453,7 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
         </div>
       </section>
 
-      {/* Filters, Search, Neon History & MIT Licenses Bar */}
+      {/* Filters, Search & Neon History Bar */}
       <div className="sb-card rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-3 sm:p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
@@ -485,14 +481,6 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
             >
               <History className="w-3.5 h-3.5 text-[#00B8FF]" />
               History ({casinoHistory.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowLicensesModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs font-bold text-slate-700 dark:text-white hover:border-[#FFB020] cursor-pointer"
-            >
-              <FileCode2 className="w-3.5 h-3.5 text-[#FFB020]" />
-              MIT Licenses
             </button>
           </div>
         </div>
@@ -721,51 +709,6 @@ export const CasinoView: React.FC<CasinoViewProps> = ({
                   );
                 })
               )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Open Source MIT Licenses Modal */}
-      {showLicensesModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
-        >
-          <div className="w-full max-w-3xl rounded-2xl border border-[#30445F] bg-[#101F33] text-white shadow-2xl overflow-hidden flex flex-col max-h-[84vh]">
-            <div className="px-5 py-4 border-b border-[#30445F] flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <FileCode2 className="w-5 h-5 text-[#FFB020]" />
-                <h2 className="text-base font-black">
-                  Open-Source Game Code &amp; Commercial Licenses ({OPEN_SOURCE_CASINO_LICENSES.length})
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowLicensesModal(false)}
-                className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 overflow-y-auto flex-1 grid grid-cols-1 md:grid-cols-2 gap-3">
-              {OPEN_SOURCE_CASINO_LICENSES.map((lic) => (
-                <div
-                  key={lic.id}
-                  className="rounded-xl border border-[#30445F] bg-[#071426] p-3.5 flex flex-col gap-1.5 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-black text-[#A3F500]">{lic.repo}</span>
-                    <span className="px-2 py-0.5 rounded bg-[#22C55E]/20 text-[#22C55E] font-mono text-[10px] font-bold">
-                      {lic.license}
-                    </span>
-                  </div>
-                  <div className="font-mono text-[11px] text-white break-all">{lic.url}</div>
-                  <div className="text-[11px] text-[#AAB6C8]">Author: {lic.author}</div>
-                  <div className="text-[11px] text-[#7B8FA8]">{lic.adaptedFor}</div>
-                </div>
-              ))}
             </div>
           </div>
         </div>

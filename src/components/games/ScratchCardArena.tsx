@@ -327,7 +327,7 @@ export const ScratchCardArena: React.FC<ScratchCardArenaProps> = ({
           <div>
             <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
             <p className="text-xs text-[#AAB6C8] mt-1">
-              Touch or drag across the silver foil · Match any 3 symbols · MIT ScratchCard Engine
+              Touch or drag across the silver foil · Match any 3 symbols for Instant Wins
             </p>
           </div>
         </div>

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Banknote,
   Check,
+  Coins,
   Fan,
   FileText,
   HelpCircle,
@@ -10,15 +11,17 @@ import {
   Home,
   Menu,
   Music,
+  RefreshCw,
   Share2,
   ShieldCheck,
   Star,
   UserRound,
   Volume2,
   VolumeX,
+  Wallet,
 } from 'lucide-react';
 import { CrashPanelState, useCrashBets } from '../context/CrashBetContext';
-import { CasinoGame, WalletLedgerEntry } from '../types/sportsbook';
+import { CasinoGame, CasinoWalletMode, WalletLedgerEntry } from '../types/sportsbook';
 import { isCasinoMuted, setCasinoMuted } from '../utils/casinoAudio';
 import {
   isCrashMusicEnabled,
@@ -39,7 +42,14 @@ import {
   pollServerCrashState,
   syncServerClock,
 } from '../utils/crashScheduleEngine';
-import { sendCrashPresence, ServerCrashLiveRoom } from '../utils/casinoControlClient';
+import {
+  getCachedDemoState,
+  refillDemoWalletServer,
+  sendCrashPresence,
+  sendDemoWalletDelta,
+  ServerCrashLiveRoom,
+  subscribeDemoWallet,
+} from '../utils/casinoControlClient';
 import { auth } from '../firebase';
 import { safeParseJson } from '../utils/safeFetch';
 import { buildRoundNumber, formatRoundTimeHHMMSS } from '../utils/provablyFair';
@@ -47,6 +57,8 @@ import { CrashChatPanel } from './games/CrashChatPanel';
 import { CrashFreeBetItem, CrashMenuModal, CrashMenuModalType } from './games/CrashMenuModal';
 import { CrashVisualStage } from './games/CrashVisualStage';
 import { ProvablyFairRoundModal } from './games/ProvablyFairRoundModal';
+
+const WALLET_MODE_KEY = 'swaribet_casino_wallet_mode';
 
 interface CrashGameArenaProps {
   game: CasinoGame;
@@ -208,8 +220,37 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
   onOpenWallet,
 }) => {
   const crashBets = useCrashBets();
+  const [localDemoBalance, setLocalDemoBalance] = useState<number>(
+    () => getCachedDemoState().wallet?.balance ?? 10000
+  );
+  const localDemoBalanceRef = useRef<number>(localDemoBalance);
+  localDemoBalanceRef.current = localDemoBalance;
+  const [refillingDemo, setRefillingDemo] = useState(false);
+
+  const [walletMode, setWalletMode] = useState<CasinoWalletMode>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = window.sessionStorage.getItem(WALLET_MODE_KEY);
+      if (saved === 'demo' || saved === 'real') return saved;
+    }
+    return isLoggedIn && balance > 0 ? 'real' : 'demo';
+  });
+
+  useEffect(() => {
+    return subscribeDemoWallet((w) => {
+      if (w) {
+        setLocalDemoBalance(w.balance);
+      }
+    });
+  }, []);
+
+  const effectiveBalance = walletMode === 'demo' ? localDemoBalance : balance;
+  const effectiveIsLoggedIn = walletMode === 'demo' ? true : isLoggedIn;
+
   const balanceRef = useRef<number>(balance);
   balanceRef.current = balance;
+  const effectiveBalanceRef = useRef<number>(effectiveBalance);
+  effectiveBalanceRef.current = effectiveBalance;
+
   const [snap, setSnap] = useState<CrashRoundSnapshot>(() => getCrashRoundSnapshot(game.id));
   const [liveRoom, setLiveRoom] = useState<ServerCrashLiveRoom | null>(() =>
     getCrashLiveRoomSnapshot(game.id)
@@ -256,6 +297,48 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
   } | null>(null);
   const [freeBets, setFreeBets] = useState<CrashFreeBetItem[]>([]);
   const [usingFreeBetId, setUsingFreeBetId] = useState<string | null>(null);
+
+  const handleDemoWalletDelta = useCallback(
+    (delta: number, label: string, multiplier?: number): boolean => {
+      if (delta < 0 && localDemoBalanceRef.current + delta < 0) {
+        return false;
+      }
+      const nextVal = Math.max(0, Math.round((localDemoBalanceRef.current + delta) * 100) / 100);
+      localDemoBalanceRef.current = nextVal;
+      setLocalDemoBalance(nextVal);
+      void sendDemoWalletDelta({
+        delta,
+        gameId: game.id,
+        gameTitle: game.title,
+        engine: 'crash',
+        label,
+        multiplier,
+      });
+      return true;
+    },
+    [game.id, game.title]
+  );
+
+  const handleEffectiveWalletDelta = useCallback(
+    (delta: number, label: string): boolean => {
+      if (walletMode === 'demo') {
+        return handleDemoWalletDelta(delta, label);
+      }
+      return onWalletDelta(delta, label);
+    },
+    [walletMode, handleDemoWalletDelta, onWalletDelta]
+  );
+
+  const handleRefillDemo = async () => {
+    if (refillingDemo) return;
+    setRefillingDemo(true);
+    const res = await refillDemoWalletServer();
+    if (res.ok && res.wallet) {
+      setLocalDemoBalance(res.wallet.balance);
+      setStatusMessage('Demo practice balance refilled to 10,000 DEMO.');
+    }
+    setRefillingDemo(false);
+  };
 
   const fetchFreeBets = useCallback(async () => {
     if (!isLoggedIn || !auth.currentUser) {
@@ -485,7 +568,12 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
       };
 
       if (crashBets) {
-        const msg = crashBets.tickAutoSettlement(game.id, game.title, onWalletDelta);
+        const msg = crashBets.tickAutoSettlement(
+          game.id,
+          game.title,
+          onWalletDelta,
+          handleDemoWalletDelta
+        );
         if (msg) setStatusMessage(msg);
       }
 
@@ -497,7 +585,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
       window.cancelAnimationFrame(rafId);
       stopCrashFlightLoop();
     };
-  }, [game.id, game.title, crashBets, onWalletDelta, muted]);
+  }, [game.id, game.title, crashBets, onWalletDelta, handleDemoWalletDelta, muted]);
 
   // Reactive panels pair from global CrashBetContext (persists when switching games!)
   const pair =
@@ -633,6 +721,10 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
   const playerHandle = isLoggedIn ? `swari_${String(10400 + (hashGameKey(game.id) % 88000)).slice(-5)}` : `guest_${String(65248)}`;
 
   const handleUseFreeBet = async (voucher: CrashFreeBetItem) => {
+    if (walletMode === 'demo') {
+      setStatusMessage('Switch to Real Money mode to place Free Bets.');
+      return;
+    }
     if (!crashBets || !isLoggedIn || !auth.currentUser) {
       setStatusMessage('Sign in to use your Free Bets.');
       return;
@@ -690,7 +782,9 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
     if (draftStr !== null && intent !== 'cashout' && intent !== 'cancel') {
       const parsed = Number(draftStr);
       if (!draftStr.trim() || !Number.isFinite(parsed) || parsed < effectiveMinStake) {
-        setStatusMessage(`Minimum bet is KSh ${effectiveMinStake}.`);
+        setStatusMessage(
+          `Minimum bet is ${effectiveMinStake} ${walletMode === 'demo' ? 'DEMO' : 'KSh'}.`
+        );
         return;
       }
       const cleanStake = Math.floor(parsed * 100) / 100;
@@ -702,15 +796,22 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
       currentPanel.freeBetVoucherId
         ? currentPanel.freeBetVoucherId
         : null;
+    const activeModeForPanel = currentPanel.walletMode || walletMode;
+    const activeBalanceForPanel =
+      activeModeForPanel === 'demo' ? localDemoBalanceRef.current : balanceRef.current;
+    const activeDeltaForPanel =
+      activeModeForPanel === 'demo' ? handleDemoWalletDelta : handleEffectiveWalletDelta;
+
     const msg = crashBets.placeOrCashout(
       game.id,
       game.title,
       game.minBet,
       which,
-      balanceRef.current,
-      isLoggedIn,
-      onWalletDelta,
-      intent
+      activeBalanceForPanel,
+      effectiveIsLoggedIn,
+      activeDeltaForPanel,
+      intent,
+      activeModeForPanel
     );
     if (refundVoucherId && auth.currentUser) {
       void (async () => {
@@ -756,6 +857,9 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
 
     const isAviator = game.id === 'aviator';
     const activeTab = panelTab[which];
+    const panelCurrency = (panel.walletMode || walletMode) === 'demo' ? 'DEMO' : 'KES';
+    const panelPrefix = (panel.walletMode || walletMode) === 'demo' ? '' : 'KSh ';
+    const panelSuffix = (panel.walletMode || walletMode) === 'demo' ? ' DEMO' : '';
 
     if (isAviator) {
       const stakeStep = panel.stake < 100 ? 10 : panel.stake < 500 ? 50 : 100;
@@ -801,7 +905,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
               )}
               {panel.cashedOutAt !== null && panel.lastWinAmount !== null && (
                 <span className="font-bold text-[#4ADE80]">
-                  +{panel.lastWinAmount.toLocaleString()} KES ({panel.cashedOutAt.toFixed(2)}×)
+                  +{panel.lastWinAmount.toLocaleString()} {panelCurrency} ({panel.cashedOutAt.toFixed(2)}×)
                 </span>
               )}
             </div>
@@ -922,7 +1026,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                     Cash Out
                   </span>
                   <span className="text-lg sm:text-xl font-black tabular-nums leading-tight mt-0.5">
-                    {potentialPayout.toLocaleString()}.00 <span className="text-xs font-bold">KES</span>
+                    {potentialPayout.toLocaleString()}.00 <span className="text-xs font-bold">{panelCurrency}</span>
                   </span>
                 </>
               ) : panel.queuedForNextRound ? (
@@ -934,14 +1038,14 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                 <>
                   <span className="text-base sm:text-lg font-black uppercase tracking-wide">Cancel</span>
                   <span className="text-xs font-mono font-bold tabular-nums opacity-90 mt-0.5">
-                    {panel.stake.toFixed(2)} KES
+                    {panel.stake.toFixed(2)} {panelCurrency}
                   </span>
                 </>
               ) : (
                 <>
                   <span className="text-base sm:text-lg font-black tracking-wide">Bet</span>
                   <span className="text-sm sm:text-base font-bold tabular-nums opacity-95 mt-0.5">
-                    {panel.stake.toFixed(2)} <span className="text-xs">KES</span>
+                    {panel.stake.toFixed(2)} <span className="text-xs">{panelCurrency}</span>
                   </span>
                   {isNextRoundMode && (
                     <span className="text-[10px] font-semibold uppercase tracking-wider opacity-85 mt-0.5">
@@ -1020,7 +1124,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
             </span>
           ) : panel.cashedOutAt !== null && panel.lastWinAmount !== null ? (
             <span className="text-[11px] font-mono font-bold text-emerald-400 tabular-nums">
-              +KSh {panel.lastWinAmount.toLocaleString()} ({panel.cashedOutAt.toFixed(2)}×)
+              +{panelPrefix}{panel.lastWinAmount.toLocaleString()}{panelSuffix} ({panel.cashedOutAt.toFixed(2)}×)
             </span>
           ) : (
             <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
@@ -1139,7 +1243,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
               <>
                 <span className="text-xs font-bold uppercase tracking-wider">Cash Out</span>
                 <span className="font-mono text-lg font-black tabular-nums mt-0.5">
-                  KSh {potentialPayout.toLocaleString()}
+                  {panelPrefix}{potentialPayout.toLocaleString()}{panelSuffix}
                 </span>
               </>
             ) : panel.queuedForNextRound ? (
@@ -1151,7 +1255,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
               <>
                 <span className="text-base font-black uppercase">Cancel</span>
                 <span className="text-xs opacity-90 font-mono tabular-nums">
-                  KSh {panel.stake.toLocaleString()}
+                  {panelPrefix}{panel.stake.toLocaleString()}{panelSuffix}
                 </span>
               </>
             ) : (
@@ -1159,8 +1263,8 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                 <span className="text-base font-black tracking-wide">BET</span>
                 <span className="text-xs opacity-95 font-mono font-bold tabular-nums mt-0.5">
                   {isNextRoundMode
-                    ? `Next Round · KSh ${panel.stake.toLocaleString()}`
-                    : `KSh ${panel.stake.toLocaleString()}`}
+                    ? `Next Round · ${panelPrefix}${panel.stake.toLocaleString()}${panelSuffix}`
+                    : `${panelPrefix}${panel.stake.toLocaleString()}${panelSuffix}`}
                 </span>
               </>
             )}
@@ -1241,35 +1345,118 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
                 }`}
               >
                 <span className="truncate max-w-[260px]">{statusMessage}</span>
-                {statusMessage.includes('Insufficient') && onOpenWallet && (
-                  <button
-                    type="button"
-                    onClick={onOpenWallet}
-                    className="underline text-[#A3F500] cursor-pointer shrink-0"
-                  >
-                    Deposit
-                  </button>
-                )}
+                {statusMessage.includes('Insufficient') &&
+                  (walletMode === 'demo' ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleRefillDemo()}
+                      className="underline text-[#FFB020] cursor-pointer shrink-0"
+                    >
+                      Refill Demo
+                    </button>
+                  ) : (
+                    onOpenWallet && (
+                      <button
+                        type="button"
+                        onClick={onOpenWallet}
+                        className="underline text-[#A3F500] cursor-pointer shrink-0"
+                      >
+                        Deposit
+                      </button>
+                    )
+                  ))}
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0" ref={menuRef}>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end" ref={menuRef}>
+            {/* Demo / Real Money Switcher */}
+            {(() => {
+              const hasOpenBet =
+                hasLocalP1 || hasLocalP2 || panel1.queuedForNextRound || panel2.queuedForNextRound;
+              const switchMode = (nextMode: CasinoWalletMode) => {
+                if (hasOpenBet) {
+                  setStatusMessage('Finish or cancel active flight bets before switching wallet mode.');
+                  return;
+                }
+                setWalletMode(nextMode);
+                setStatusMessage(null);
+                if (typeof window !== 'undefined') {
+                  window.sessionStorage.setItem(WALLET_MODE_KEY, nextMode);
+                }
+              };
+              return (
+                <div className="inline-flex rounded-lg bg-[#071426] border border-[#30445F] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => switchMode('demo')}
+                    className={`px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                      walletMode === 'demo'
+                        ? 'bg-[#FFB020] text-[#071426]'
+                        : 'text-[#AAB6C8] hover:text-white'
+                    }`}
+                  >
+                    <Coins className="w-3 h-3" />
+                    Demo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('real')}
+                    className={`px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                      walletMode === 'real'
+                        ? 'bg-[#A3F500] text-[#071426]'
+                        : 'text-[#AAB6C8] hover:text-white'
+                    }`}
+                  >
+                    <Wallet className="w-3 h-3" />
+                    Real
+                  </button>
+                </div>
+              );
+            })()}
+
+            {walletMode === 'demo' && (
+              <button
+                type="button"
+                disabled={refillingDemo}
+                onClick={() => void handleRefillDemo()}
+                title="Refill Demo practice chips to 10,000 DEMO"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#FFB020]/45 bg-[#FFB020]/15 hover:bg-[#FFB020]/25 text-[10px] font-bold text-[#FFB020] cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${refillingDemo ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Refill</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
-                if (onOpenWallet) onOpenWallet();
+                if (walletMode === 'demo') {
+                  void handleRefillDemo();
+                } else if (onOpenWallet) {
+                  onOpenWallet();
+                }
               }}
               className="text-right font-mono tabular-nums cursor-pointer hover:opacity-90 transition-opacity"
-              title="Open Wallet"
+              title={
+                walletMode === 'demo'
+                  ? 'Demo Practice Balance (No Withdrawals Allowed)'
+                  : 'Open Real KES Wallet'
+              }
             >
-              <span className="text-sm sm:text-base font-extrabold text-[#A3F500]">
-                {balance.toLocaleString('en-US', {
+              <span
+                className={`text-sm sm:text-base font-extrabold ${
+                  walletMode === 'demo' ? 'text-[#FFB020]' : 'text-[#A3F500]'
+                }`}
+              >
+                {effectiveBalance.toLocaleString('en-US', {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
                 })}
               </span>
-              <span className="ml-1 text-[11px] font-semibold text-[#AAB6C8]">KES</span>
+              <span className="ml-1 text-[11px] font-semibold text-[#AAB6C8]">
+                {walletMode === 'demo' ? 'DEMO' : 'KES'}
+              </span>
             </button>
 
             <button
@@ -1510,15 +1697,26 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
             }`}
           >
             <span>{statusMessage}</span>
-            {statusMessage.includes('Insufficient') && onOpenWallet && (
-              <button
-                type="button"
-                onClick={onOpenWallet}
-                className="underline text-[#4ADE80] cursor-pointer"
-              >
-                Deposit M-Pesa
-              </button>
-            )}
+            {statusMessage.includes('Insufficient') &&
+              (walletMode === 'demo' ? (
+                <button
+                  type="button"
+                  onClick={() => void handleRefillDemo()}
+                  className="underline text-[#FFB020] cursor-pointer"
+                >
+                  Refill Demo
+                </button>
+              ) : (
+                onOpenWallet && (
+                  <button
+                    type="button"
+                    onClick={onOpenWallet}
+                    className="underline text-[#4ADE80] cursor-pointer"
+                  >
+                    Deposit M-Pesa
+                  </button>
+                )
+              ))}
           </div>
         )}
 
@@ -1575,6 +1773,32 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
         </div>
       </div>
 
+      {walletMode === 'demo' && (
+        <div className="rounded-xl border border-[#FFB020]/45 bg-[#FFB020]/10 px-4 py-2.5 text-xs font-bold text-[#FFB020] flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Demo Mode Active · Playing {game.title} with practice chips (No withdrawals allowed on Demo balance)
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const hasOpenBet =
+                hasLocalP1 || hasLocalP2 || panel1.queuedForNextRound || panel2.queuedForNextRound;
+              if (hasOpenBet) {
+                setStatusMessage('Finish or cancel active flight bets before switching to Real Money.');
+                return;
+              }
+              setWalletMode('real');
+              if (typeof window !== 'undefined') {
+                window.sessionStorage.setItem(WALLET_MODE_KEY, 'real');
+              }
+            }}
+            className="px-3 py-1 rounded-lg bg-[#A3F500] hover:bg-[#b5ff1f] text-[#071426] text-[11px] font-black cursor-pointer"
+          >
+            Switch to Real Money
+          </button>
+        </div>
+      )}
+
       {/* Main Arena + Left Live Bets Panel */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         {/* Stage & Dual Bet Panels */}
@@ -1592,7 +1816,7 @@ export const CrashGameArena: React.FC<CrashGameArenaProps> = ({
           />
 
           {/* Quick-Use Free Bets Strip */}
-          {freeBets.length > 0 && (
+          {walletMode === 'real' && freeBets.length > 0 && (
             <div className="rounded-xl border border-amber-400/40 bg-[#1F1A10] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2 text-amber-300 font-bold">
                 <Star className="w-4 h-4 fill-amber-400 text-amber-400 shrink-0" />

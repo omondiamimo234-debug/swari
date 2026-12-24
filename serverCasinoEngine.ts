@@ -87,6 +87,9 @@ const GAME_PHASE_SHIFTS: Record<string, number> = {
   cricketx: 26850,
   aviarush: 29100,
   aero: 31600,
+  'crash-rocket-x': 33950,
+  'sky-king-aviator': 36300,
+  'space-xyz': 38750,
 };
 
 const RED_NUMBERS = new Set([

@@ -192,11 +192,6 @@ export const CasinoGamePlayView: React.FC<CasinoGamePlayViewProps> = ({
                 </span>
               )}
             </div>
-            {game.openSourceRepo && (
-              <div className="text-[10px] font-mono text-slate-500 dark:text-[#AAB6C8] truncate">
-                {game.openSourceLicense || 'MIT License'} · {game.openSourceRepo}
-              </div>
-            )}
           </div>
         </div>
 
@@ -227,7 +222,7 @@ export const CasinoGamePlayView: React.FC<CasinoGamePlayViewProps> = ({
               }`}
             >
               <Wallet className="w-3.5 h-3.5" />
-              Real KES ({balance.toLocaleString()})
+              Real Money ({balance.toLocaleString()} KES)
             </button>
           </div>
 
@@ -258,6 +253,22 @@ export const CasinoGamePlayView: React.FC<CasinoGamePlayViewProps> = ({
           </button>
         </div>
       </div>
+
+      {walletMode === 'demo' && (
+        <div className="rounded-xl border border-[#FFB020]/40 bg-[#FFB020]/10 px-4 py-2.5 text-xs font-bold text-[#FFB020] flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Demo Mode Active · Playing with practice chips (No withdrawals allowed on Demo balance)
+          </span>
+          <button
+            type="button"
+            disabled={inPlayStake > 0}
+            onClick={() => switchWalletMode('real')}
+            className="px-3 py-1 rounded-lg bg-[#A3F500] hover:bg-[#b5ff1f] text-[#071426] text-[11px] font-black cursor-pointer disabled:opacity-50"
+          >
+            Switch to Real Money
+          </button>
+        </div>
+      )}
 
       {isPausedByAdmin && (
         <div className="rounded-xl border border-[#EF4444]/45 bg-[#EF4444]/15 px-4 py-3 text-xs font-bold text-[#EF4444] flex items-center gap-2">

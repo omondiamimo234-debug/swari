@@ -40,8 +40,17 @@ async function runFullCasinoSuite() {
     { gameId: 'limbo', label: 'Limbo', stake: 50, betParams: { limboTarget: 2.0 } },
     { gameId: 'keno-80', label: 'Keno', stake: 50, betParams: { spots: [4, 12, 23, 45, 77] } },
     { gameId: 'golden-coin-flip', label: 'Coin Flip', stake: 50, betParams: { choice: 'heads' } },
-    { gameId: 'mega-wheel', label: 'Wheel of Fortune', stake: 100, betParams: { bets: { '1.1': 50, '2': 50 } } },
+    { gameId: 'wheel-of-wealth', label: 'Wheel of Wealth', stake: 50, betParams: { bets: { '1.1': 50 } } },
     { gameId: 'safari-scratch', label: 'Scratch Cards', stake: 50, betParams: {} },
+    { gameId: 'cherry-3reel-classic', label: 'Cherry 777 Slot', stake: 20, betParams: {} },
+    { gameId: 'neon-diamond-slots', label: 'Neon Diamond 7s', stake: 20, betParams: {} },
+    { gameId: 'french-vip-roulette', label: 'French VIP Roulette', stake: 50, betParams: { betType: 'black' } },
+    { gameId: 'mini-punto-banco', label: 'Mini Punto Banco', stake: 50, betParams: { pick: 'banker' } },
+    { gameId: 'golden-plinko-turbo', label: 'Golden Plinko Turbo', stake: 20, betParams: { risk: 'high' } },
+    { gameId: 'high-roller-limbo', label: 'High Roller Limbo', stake: 20, betParams: { limboTarget: 1.8 } },
+    { gameId: 'club-keno-vip', label: 'Club Keno VIP', stake: 20, betParams: { spots: [1, 15, 33, 52, 79] } },
+    { gameId: 'double-crown-flip', label: 'Double Crown Flip', stake: 20, betParams: { choice: 'tails' } },
+    { gameId: 'royal-crown-scratch', label: 'Royal Crown Scratch', stake: 20, betParams: {} },
   ];
 
   for (const t of singleRoundTests) {
@@ -53,24 +62,26 @@ async function runFullCasinoSuite() {
   console.log('✓ Verified single-round CSPRNG evaluation for Slots, Fruit Slots, Roulette, Baccarat, Plinko, Dice, Limbo, Keno, Coin Flip, Wheel of Fortune, Scratch Cards');
 
   // 3. Blackjack & Mines resolveRoundOutcome
-  const bjRes = engine.resolveRoundOutcome('blackjack-nairobi', {});
-  assert.equal(bjRes.ok, true, 'Blackjack resolves via CSPRNG');
+  const bjRes = engine.resolveRoundOutcome('single-deck-blackjack', {});
+  assert.equal(bjRes.ok, true, 'Single Deck Blackjack resolves via CSPRNG');
   assert.ok(['player', 'dealer', 'tie'].includes(String(bjRes.outcome.winner)));
 
-  const minesRes = engine.resolveRoundOutcome('mines', { minesCount: 5 });
-  assert.equal(minesRes.ok, true, 'Mines resolves via CSPRNG');
+  const minesRes = engine.resolveRoundOutcome('turbo-mines-25', { minesCount: 5 });
+  assert.equal(minesRes.ok, true, 'Turbo Mines 25 resolves via CSPRNG');
   assert.ok(Number(minesRes.outcome.safeClicksAllowed) >= 0);
   console.log('✓ Verified Blackjack & Mines CSPRNG outcome resolution');
 
-  // 4. Crash game state verification (Aviator / Roll)
-  const crashState = engine.getPublicCrashState('aviator');
-  assert.equal(crashState.ok, true, 'Crash engine live state ready');
-  assert.ok(['waiting', 'flying', 'crashed'].includes(crashState.phase));
-  console.log('✓ Verified Crash live engine state (Aviator)');
+  // 4. Crash game state verification (Aviator / Rocket X)
+  for (const cid of ['aviator', 'crash-rocket-x', 'sky-king-aviator', 'space-xyz']) {
+    const crashState = engine.getPublicCrashState(cid);
+    assert.equal(crashState.ok, true, `Crash engine live state ready for ${cid}`);
+    assert.ok(['waiting', 'flying', 'crashed'].includes(crashState.phase));
+  }
+  console.log('✓ Verified Crash live engine state (Aviator, Rocket X, Sky King, Orbit Crash)');
 
   // 5. Hi-Lo multi-step shoe (Deal -> Guess -> Cashout or Loss, zero external API)
   const playerKey = `test_full_${Date.now()}`;
-  const hlStart = engine.startHiLoRound(playerKey, 'hi-lo-streak', 100);
+  const hlStart = engine.startHiLoRound(playerKey, 'royal-hilo-pro', 100);
   assert.equal(hlStart.ok, true, 'Hi-Lo round starts cleanly');
   assert.ok(hlStart.roundId && hlStart.currentCard.rank >= 2 && hlStart.currentCard.rank <= 14);
   const hlGuessChoice = hlStart.currentCard.rank <= 7 ? 'higher' : 'lower';
@@ -83,8 +94,8 @@ async function runFullCasinoSuite() {
   }
   console.log('✓ Verified Hi-Lo Streak 52-card CSPRNG shoe & Cashout flow');
 
-  // 6. Video Poker 2-step Deal -> Hold -> Draw (Jacks or Better)
-  const vpStart = engine.startVideoPokerRound(playerKey, 'jacks-or-better', 100);
+  // 6. Video Poker 2-step Deal -> Hold -> Draw (Deuces Wild / Jacks or Better)
+  const vpStart = engine.startVideoPokerRound(playerKey, 'deuces-wild-poker', 100);
   assert.equal(vpStart.ok, true, 'Video Poker Deal starts cleanly');
   assert.equal(vpStart.hand.length, 5, 'Video Poker deals exactly 5 cards');
   const vpDraw = engine.drawVideoPokerRound(playerKey, vpStart.roundId, [0, 2, 4]);
@@ -115,8 +126,8 @@ async function runFullCasinoSuite() {
   const settle = await applyDemoRoundSettlement({
     playerKey,
     displayName: 'FullSuitePlayer',
-    gameId: 'jacks-or-better',
-    gameTitle: 'Jacks or Better Poker',
+    gameId: 'deuces-wild-poker',
+    gameTitle: 'Deuces Wild Poker',
     engine: 'videopoker',
     stake: 100,
     payout: 300,
@@ -127,7 +138,7 @@ async function runFullCasinoSuite() {
   assert.equal(settle.ok, true);
   assert.equal(settle.wallet?.balance, 10200);
   const hist = await getPlayerCasinoHistory(playerKey, 10);
-  assert.ok(hist.some((h) => h.gameId === 'jacks-or-better'));
+  assert.ok(hist.some((h) => h.gameId === 'deuces-wild-poker'));
   const refilledAbove = await refillDemoWallet(playerKey, 'FullSuitePlayer');
   assert.equal(refilledAbove.balance, 10200, 'Refill preserves higher demo balance');
   await applyDemoRoundSettlement({
@@ -146,7 +157,10 @@ async function runFullCasinoSuite() {
   assert.equal(refilled.balance, 10000, 'Refill restores balance to 10,000 DEMO when depleted');
   console.log('✓ Verified Demo Wallet debit/payout, Neon/fallback History & Refill');
 
-  // 9. Ensure every catalog game has a valid engine mapping
+  // 9. Ensure every catalog game has unique id/slug/playPath & valid engine mapping
+  assert.ok(CASINO_GAMES.length >= 60, `Expected >= 60 registered casino games, got ${CASINO_GAMES.length}`);
+  assert.equal(new Set(CASINO_GAMES.map((g) => g.id)).size, CASINO_GAMES.length, 'Unique game IDs');
+  assert.equal(new Set(CASINO_GAMES.map((g) => g.playPath)).size, CASINO_GAMES.length, 'Unique playPaths');
   const uniqueEngines = new Set(CASINO_GAMES.map((g) => g.engine));
   for (const requiredEngine of [
     'slot',
@@ -167,7 +181,7 @@ async function runFullCasinoSuite() {
   ] as const) {
     assert.ok(uniqueEngines.has(requiredEngine), `Catalog contains game(s) for engine '${requiredEngine}'`);
   }
-  console.log('✓ Verified all 16 game types present across CASINO_GAMES catalog');
+  console.log(`✓ Verified all 16 game types & ${CASINO_GAMES.length} unique games in CASINO_GAMES catalog`);
 }
 
 runFullCasinoSuite()

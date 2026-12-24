@@ -261,7 +261,7 @@ export const KenoArena: React.FC<KenoArenaProps> = ({
           <div>
             <h2 className="text-lg sm:text-xl font-black text-white leading-none">{game.title}</h2>
             <p className="text-xs text-[#AAB6C8] mt-1">
-              20 balls drawn from 1–80 · Pick 1–10 spots · MIT Open-Source Keno Engine
+              20 balls drawn from 1–80 · Pick 1–10 spots · Instant CSPRNG Payouts
             </p>
           </div>
         </div>

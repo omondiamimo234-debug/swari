@@ -42,15 +42,18 @@ function getStageStyleFamily(id: string): StageStyleFamily {
     case 'avionix-1':
       return 'avionix-cockpit';
     case 'spaceman':
+    case 'space-xyz':
       return 'deep-space';
     case 'helicopterx':
       return 'tactical-chopper';
     case 'aviatrix':
     case 'aviarush':
     case 'aero':
+    case 'sky-king-aviator':
       return 'aviation-pro';
     case 'pepeta':
     case 'bazooka':
+    case 'crash-rocket-x':
       return 'orbital-launch';
     case 'footballx':
     case 'cricketx':

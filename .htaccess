@@ -1,0 +1,23 @@
+
+# ==========================================
+# WARIBET - InfinityFree SPA Configuration
+# React + Vite + React Router
+# ==========================================
+
+Options -MultiViews
+
+DirectoryIndex index.html index.php
+
+RewriteEngine On
+RewriteBase /
+
+# Allow existing files and folders
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# Route React application pages through index.html
+RewriteRule ^ index.html [L]
+
+# Prevent directory listing
+Options -Indexes

@@ -39,6 +39,21 @@ export interface FreeFeedOdds {
   provider?: string;
 }
 
+export type FreeFeedFixtureStatus =
+  | 'scheduled'
+  | 'not_started'
+  | 'live'
+  | 'first_half'
+  | 'half_time'
+  | 'second_half'
+  | 'extra_time'
+  | 'penalties'
+  | 'finished'
+  | 'postponed'
+  | 'cancelled'
+  | 'abandoned'
+  | 'suspended';
+
 export interface FreeFeedNormalizedMatch {
   id: string;
   sport: FreeFeedSportId;
@@ -52,9 +67,12 @@ export interface FreeFeedNormalizedMatch {
   awayTeam: string;
   homeLogo?: string;
   awayLogo?: string;
+  venue?: string;
+  referee?: string;
   startTimeMs: number;
   isLive: boolean;
   isFinished: boolean;
+  status?: FreeFeedFixtureStatus;
   liveMinute?: string;
   livePeriod?: string;
   liveStatsSyncedAtMs?: number;
@@ -71,6 +89,7 @@ export interface FreeFeedNormalizedMatch {
 export interface FreeFeedBatchResult {
   activeMatches: FreeFeedNormalizedMatch[];
   finishedFootball: FreeFeedNormalizedMatch[];
+  otherFixtures?: FreeFeedNormalizedMatch[];
   sourceCounts: {
     livescore: number;
     sportscore: number;
@@ -183,6 +202,116 @@ function parseLiveScoreEatTimestamp(esd: unknown): number {
   const s = str.slice(12, 14);
   // LiveScore query param /3 returns timestamps in UTC+3 (Africa/Nairobi EAT)
   return Date.parse(`${y}-${mo}-${d}T${h}:${mi}:${s}+03:00`);
+}
+
+function parseLiveScoreUtcTimestamp(esd: unknown): number {
+  const str = String(esd || '').trim();
+  if (!/^\d{14}$/.test(str)) return NaN;
+  const y = str.slice(0, 4);
+  const mo = str.slice(4, 6);
+  const d = str.slice(6, 8);
+  const h = str.slice(8, 10);
+  const mi = str.slice(10, 12);
+  const s = str.slice(12, 14);
+  // Single scoreboard endpoint without /3 returns timestamps in UTC
+  return Date.parse(`${y}-${mo}-${d}T${h}:${mi}:${s}Z`);
+}
+
+const LIVESCORE_SPORT_TO_PATH: Record<string, string> = {
+  football: 'soccer',
+  soccer: 'soccer',
+  basketball: 'basketball',
+  hockey: 'hockey',
+  cricket: 'cricket',
+  tennis: 'tennis',
+};
+
+function classifyLiveScoreStatus(
+  sport: FreeFeedSportId,
+  epsRaw: string,
+  epr: number,
+  esid: number,
+  isLiveFeedHint = false
+): {
+  status: FreeFeedFixtureStatus;
+  isLive: boolean;
+  isFinished: boolean;
+  livePeriod?: string;
+} {
+  const epsUpper = String(epsRaw || '').trim().toUpperCase();
+
+  if (epsUpper.includes('POSTP')) {
+    return { status: 'postponed', isLive: false, isFinished: false };
+  }
+  if (epsUpper.includes('CANC')) {
+    return { status: 'cancelled', isLive: false, isFinished: false };
+  }
+  if (epsUpper.includes('ABAND')) {
+    return { status: 'abandoned', isLive: false, isFinished: false };
+  }
+  if (epsUpper.includes('SUSP') || epsUpper.includes('INTERR')) {
+    return { status: 'suspended', isLive: false, isFinished: false };
+  }
+
+  const isFinished =
+    epsUpper === 'FT' ||
+    epsUpper === 'AET' ||
+    epsUpper === 'AP' ||
+    epsUpper === 'ENDED' ||
+    epsUpper === 'FINAL' ||
+    epsUpper.includes('FIN') ||
+    epsUpper.includes('AWD') ||
+    epr === 2;
+  if (isFinished) {
+    return { status: 'finished', isLive: false, isFinished: true };
+  }
+
+  const isLive =
+    isLiveFeedHint ||
+    epr === 1 ||
+    /\d+'|HT|1Q|2Q|3Q|4Q|OT|ET|PEN|1P|2P|3P|BT|LIVE|INNINGS|DAY/i.test(epsRaw);
+
+  if (isLive) {
+    if (sport === 'football') {
+      if (epsUpper === 'HT' || epsUpper === 'HALF TIME' || epsUpper === 'BT') {
+        return { status: 'half_time', isLive: true, isFinished: false, livePeriod: 'Half time' };
+      }
+      if (epsUpper === 'PEN' || epsUpper.includes('PENAL')) {
+        return { status: 'penalties', isLive: true, isFinished: false, livePeriod: 'Penalties' };
+      }
+      if (epsUpper === 'ET' || /\b(9[1-9]|1[0-2]\d)\b/.test(epsUpper)) {
+        return { status: 'extra_time', isLive: true, isFinished: false, livePeriod: 'Extra time' };
+      }
+      if (esid === 2) {
+        return { status: 'first_half', isLive: true, isFinished: false, livePeriod: '1st half' };
+      }
+      if (esid === 3 || esid === 4) {
+        return { status: 'second_half', isLive: true, isFinished: false, livePeriod: '2nd half' };
+      }
+      const minMatch = epsRaw.match(/^(\d+)/);
+      if (minMatch) {
+        const m = Number(minMatch[1]);
+        if (m > 90) {
+          return { status: 'extra_time', isLive: true, isFinished: false, livePeriod: 'Extra time' };
+        }
+        return m > 45
+          ? { status: 'second_half', isLive: true, isFinished: false, livePeriod: '2nd half' }
+          : { status: 'first_half', isLive: true, isFinished: false, livePeriod: '1st half' };
+      }
+      return { status: 'live', isLive: true, isFinished: false, livePeriod: 'Live' };
+    }
+    return {
+      status: 'live',
+      isLive: true,
+      isFinished: false,
+      livePeriod: epsRaw || 'Live',
+    };
+  }
+
+  if (epsUpper === 'NS' || epsUpper === 'NOT STARTED') {
+    return { status: 'not_started', isLive: false, isFinished: false };
+  }
+  return { status: 'scheduled', isLive: false, isFinished: false };
 }
 
 function formatYyyymmddNairobi(dayOffset: number): string {
@@ -360,9 +489,11 @@ async function safeFetchJson(url: string, timeoutMs = 5500): Promise<any | null>
 async function fetchLiveScoreFeeds(): Promise<{
   active: FreeFeedNormalizedMatch[];
   finishedFootball: FreeFeedNormalizedMatch[];
+  otherFixtures: FreeFeedNormalizedMatch[];
 }> {
   const active: FreeFeedNormalizedMatch[] = [];
   const finishedFootball: FreeFeedNormalizedMatch[] = [];
+  const otherFixtures: FreeFeedNormalizedMatch[] = [];
   const now = Date.now();
   const seen = new Set<string>();
 
@@ -414,55 +545,21 @@ async function fetchLiveScoreFeeds(): Promise<{
         if (!Number.isFinite(startTimeMs) || startTimeMs <= 0) continue;
 
         const epsRaw = String(ev?.Eps || '').trim();
-        const epsUpper = epsRaw.toUpperCase();
-        if (
-          epsUpper.includes('POSTP') ||
-          epsUpper.includes('CANC') ||
-          epsUpper.includes('ABAND') ||
-          epsUpper.includes('SUSP') ||
-          epsUpper.includes('AWD')
-        ) {
-          continue;
-        }
-
         const epr = Number(ev?.Epr ?? -1);
         const esid = Number(ev?.Esid ?? 0);
-        const isFinished =
-          epsUpper === 'FT' ||
-          epsUpper === 'AET' ||
-          epsUpper === 'AP' ||
-          epsUpper === 'ENDED' ||
-          epsUpper === 'FINAL' ||
-          epr === 2;
-        const isLive =
-          !isFinished &&
-          (reqMeta.isLiveFeed || epr === 1 || /\d+'|HT|1Q|2Q|3Q|4Q|OT|1P|2P|3P|BT|LIVE|INNINGS|DAY/i.test(epsRaw));
-
-        let livePeriod: string | undefined;
-        if (isLive) {
-          if (reqMeta.sport === 'football') {
-            if (epsUpper === 'HT' || epsUpper === 'HALF TIME' || epsUpper === 'BT') {
-              livePeriod = 'Half time';
-            } else if (esid === 2) {
-              livePeriod = '1st half';
-            } else if (esid === 3 || esid === 4) {
-              livePeriod = '2nd half';
-            } else {
-              const minMatch = epsRaw.match(/^(\d+)/);
-              if (minMatch) {
-                livePeriod = Number(minMatch[1]) > 45 ? '2nd half' : '1st half';
-              } else {
-                livePeriod = 'Live';
-              }
-            }
-          } else if (reqMeta.sport === 'basketball') {
-            livePeriod = epsRaw || 'Live';
-          } else if (reqMeta.sport === 'hockey') {
-            livePeriod = epsRaw || 'Live';
-          } else {
-            livePeriod = 'Live';
-          }
-        }
+        const classified = classifyLiveScoreStatus(
+          reqMeta.sport,
+          epsRaw,
+          epr,
+          esid,
+          reqMeta.isLiveFeed
+        );
+        const { status, isLive, isFinished, livePeriod } = classified;
+        const isClosedNonFinished =
+          status === 'postponed' ||
+          status === 'cancelled' ||
+          status === 'abandoned' ||
+          status === 'suspended';
 
         const homeScore = isLive || isFinished ? parseOptionalInt(ev?.Tr1) : undefined;
         const awayScore = isLive || isFinished ? parseOptionalInt(ev?.Tr2) : undefined;
@@ -483,23 +580,32 @@ async function fetchLiveScoreFeeds(): Promise<{
           startTimeMs,
           isLive,
           isFinished,
-          liveMinute: isLive ? epsRaw || 'Live' : isFinished ? 'FT' : undefined,
+          status,
+          liveMinute: isLive ? epsRaw || 'Live' : isFinished ? epsRaw || 'FT' : undefined,
           livePeriod,
           liveStatsSyncedAtMs: isLive ? now : undefined,
-          statusText: epsRaw || (isFinished ? 'FT' : undefined),
+          statusText: epsRaw || (isFinished ? 'FT' : isClosedNonFinished ? status.toUpperCase() : undefined),
           homeScore,
           awayScore,
           popular,
         };
 
-        if (isFinished) {
+        if (isClosedNonFinished) {
+          seen.add(id);
+          otherFixtures.push(rec);
+        } else if (isFinished) {
+          seen.add(id);
           if (reqMeta.sport === 'football' && homeScore !== undefined && awayScore !== undefined) {
-            seen.add(id);
             finishedFootball.push(rec);
+          } else {
+            otherFixtures.push(rec);
           }
         } else if (isLive || (startTimeMs >= now && startTimeMs <= now + 7 * 86_400_000)) {
           seen.add(id);
           active.push(rec);
+        } else {
+          seen.add(id);
+          otherFixtures.push(rec);
         }
       }
     }
@@ -533,7 +639,380 @@ async function fetchLiveScoreFeeds(): Promise<{
     );
   }
 
-  return { active, finishedFootball };
+  return { active, finishedFootball, otherFixtures };
+}
+
+export interface LiveScoreSingleFixtureResult {
+  ok: boolean;
+  notFound?: boolean;
+  temporaryError?: boolean;
+  error?: string;
+  fixture?: FreeFeedNormalizedMatch;
+  details?: {
+    ok: boolean;
+    path: string;
+    venue?: string;
+    venueCity?: string;
+    referee?: string;
+    competitionName?: string;
+    source: string;
+    attribution: { provider: string; url: string; text: string };
+    summary: {
+      homePossession?: string;
+      awayPossession?: string;
+      homeCorners?: string;
+      awayCorners?: string;
+      homeYellow?: string;
+      awayYellow?: string;
+      homeRed?: string;
+      awayRed?: string;
+    };
+    stats: Array<{
+      key: string;
+      label: string;
+      home: string;
+      away: string;
+      homePct: number;
+      awayPct: number;
+    }>;
+    timeline: Array<{
+      minute: string;
+      side: 'home' | 'away';
+      type: 'goal' | 'yellow' | 'red' | 'sub' | 'var' | 'miss' | 'event';
+      label: string;
+      scoreSnap?: string;
+    }>;
+    h2h: null;
+    lineups: {
+      available: boolean;
+      statusMessage?: string;
+      homePlayers: Array<{ number?: string; name: string; pos?: string }>;
+      awayPlayers: Array<{ number?: string; name: string; pos?: string }>;
+    };
+  };
+}
+
+function buildLiveScoreTimeline(sb: any): Array<{
+  minute: string;
+  side: 'home' | 'away';
+  type: 'goal' | 'yellow' | 'red' | 'sub' | 'var' | 'miss' | 'event';
+  label: string;
+  scoreSnap?: string;
+}> {
+  const incsObj = sb?.['Incs-s'];
+  if (!incsObj || typeof incsObj !== 'object') return [];
+  const items: Array<{
+    sortKey: number;
+    minute: string;
+    side: 'home' | 'away';
+    type: 'goal' | 'yellow' | 'red' | 'sub' | 'var' | 'miss' | 'event';
+    label: string;
+    scoreSnap?: string;
+  }> = [];
+
+  for (const halfKey of ['1', '2', '3', '4', '5']) {
+    const arr = Array.isArray(incsObj[halfKey]) ? incsObj[halfKey] : [];
+    for (const rawInc of arr) {
+      const side: 'home' | 'away' = Number(rawInc?.Nm) === 2 ? 'away' : 'home';
+      const minNum = Number(rawInc?.Min);
+      const minEx = Number(rawInc?.MinEx || 0);
+      const minStr = Number.isFinite(minNum)
+        ? minEx > 0
+          ? `${minNum}+${minEx}'`
+          : `${minNum}'`
+        : '';
+      const scoreSnap =
+        Array.isArray(rawInc?.Sc) && rawInc.Sc.length >= 2
+          ? `${rawInc.Sc[0]} - ${rawInc.Sc[1]}`
+          : undefined;
+
+      const subIncs = Array.isArray(rawInc?.Incs) && rawInc.Incs.length > 0 ? rawInc.Incs : [rawInc];
+      const primary = subIncs[0] || rawInc;
+      const itCode = Number(primary?.IT ?? rawInc?.IT ?? 0);
+      const playerName = String(primary?.Pn || rawInc?.Pn || '').trim();
+      const assistPlayer =
+        subIncs.length > 1 ? String(subIncs[1]?.Pn || '').trim() : '';
+
+      let type: 'goal' | 'yellow' | 'red' | 'sub' | 'var' | 'miss' | 'event' = 'event';
+      let prefix = 'Event';
+      if (itCode === 36 || itCode === 37 || itCode === 38 || itCode === 39 || itCode === 41) {
+        type = 'goal';
+        prefix = itCode === 39 ? 'Own goal' : itCode === 37 ? 'Penalty goal' : 'Goal';
+      } else if (itCode === 43) {
+        type = 'yellow';
+        prefix = 'Yellow card';
+      } else if (itCode === 44 || itCode === 45) {
+        type = 'red';
+        prefix = 'Red card';
+      } else if (itCode === 40 || itCode === 62 || itCode === 64 || itCode === 65) {
+        type = 'sub';
+        prefix = 'Substitution';
+      } else if (itCode === 42) {
+        type = 'miss';
+        prefix = 'Missed penalty';
+      }
+
+      const label = playerName
+        ? assistPlayer && type === 'goal'
+          ? `${prefix}: ${playerName} (assist: ${assistPlayer})`
+          : `${prefix}: ${playerName}`
+        : prefix;
+
+      items.push({
+        sortKey: (Number.isFinite(minNum) ? minNum : 0) * 100 + (Number(rawInc?.Sor) || 0),
+        minute: minStr || `${halfKey}H`,
+        side,
+        type,
+        label,
+        scoreSnap,
+      });
+    }
+  }
+
+  return items
+    .sort((a, b) => a.sortKey - b.sortKey)
+    .map(({ sortKey: _sk, ...rest }) => rest);
+}
+
+export async function fetchLiveScoreSingleFixture(
+  rawId: string
+): Promise<LiveScoreSingleFixtureResult> {
+  const cleanId = String(rawId || '').trim();
+  const match = /^ls-([a-z0-9_]+)-(\d+)$/i.exec(cleanId);
+  if (!match) {
+    return { ok: false, notFound: true, error: 'Unsupported LiveScore fixture ID format.' };
+  }
+
+  const rawSport = match[1].toLowerCase();
+  const eid = match[2];
+  const lsSport = LIVESCORE_SPORT_TO_PATH[rawSport];
+  if (!lsSport) {
+    return { ok: false, notFound: true, error: `Unsupported sport "${rawSport}".` };
+  }
+  const normalizedSport = (rawSport === 'soccer' ? 'football' : rawSport) as FreeFeedSportId;
+
+  const base = 'https://prod-public-api.livescore.com/v1/api/app';
+  const fetchWithStatus = async (url: string, timeoutMs = 5500) => {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'Mozilla/5.0 (compatible; SwariBet/1.0)',
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.status === 404 || res.status === 204) {
+        return { status: res.status, json: null, temporaryError: false };
+      }
+      if (!res.ok) {
+        return { status: res.status, json: null, temporaryError: res.status >= 500 || res.status === 429 };
+      }
+      const json = await res.json();
+      return { status: res.status, json, temporaryError: false };
+    } catch {
+      return { status: 0, json: null, temporaryError: true };
+    }
+  };
+
+  const [sbRes, infoRes, statRes, luRes] = await Promise.all([
+    fetchWithStatus(`${base}/scoreboard/${lsSport}/${eid}?locale=en`, 6000),
+    fetchWithStatus(`${base}/info/${lsSport}/${eid}?locale=en`, 4500),
+    fetchWithStatus(`${base}/statistics/${lsSport}/${eid}?locale=en`, 4500),
+    fetchWithStatus(`${base}/lineups/${lsSport}/${eid}?locale=en`, 4500),
+  ]);
+
+  if (!sbRes.json) {
+    if (sbRes.temporaryError) {
+      return {
+        ok: false,
+        temporaryError: true,
+        error: 'Temporary sports data provider connection issue. Please try again.',
+      };
+    }
+    return {
+      ok: false,
+      notFound: true,
+      error: 'Fixture not found at provider.',
+    };
+  }
+
+  const sb = sbRes.json;
+  const returnedEid = String(sb?.Eid || '').trim();
+  if (returnedEid && returnedEid !== eid) {
+    return {
+      ok: false,
+      notFound: true,
+      error: 'Provider fixture ID mismatch.',
+    };
+  }
+
+  const homeTeam = String(sb?.T1?.[0]?.Nm || '').trim();
+  const awayTeam = String(sb?.T2?.[0]?.Nm || '').trim();
+  if (!homeTeam || !awayTeam) {
+    return { ok: false, notFound: true, error: 'Fixture teams unavailable.' };
+  }
+
+  const startTimeMs = parseLiveScoreUtcTimestamp(sb?.Esd) || Date.now();
+  const epsRaw = String(sb?.Eps || '').trim();
+  const epr = Number(sb?.Epr ?? -1);
+  const esid = Number(sb?.Esid ?? 0);
+  const classified = classifyLiveScoreStatus(normalizedSport, epsRaw, epr, esid, false);
+  const { status, isLive, isFinished, livePeriod } = classified;
+
+  const homeScore = isLive || isFinished ? parseOptionalInt(sb?.Tr1) : undefined;
+  const awayScore = isLive || isFinished ? parseOptionalInt(sb?.Tr2) : undefined;
+  const league = String(sb?.Stg?.Snm || sb?.Stg?.CompN || normalizedSport.toUpperCase()).trim();
+  const country = String(sb?.Stg?.Cnm || sb?.Stg?.CompD || 'International').trim();
+  const leagueLower = league.toLowerCase();
+  const popular = Array.from(POPULAR_LIVESCORE_COMPETITIONS).some((k) => leagueLower.includes(k));
+
+  const info = infoRes.json || {};
+  const venue = typeof info?.Vnm === 'string' && info.Vnm.trim() ? info.Vnm.trim() : undefined;
+  const venueCity = typeof info?.Vcy === 'string' && info.Vcy.trim() ? info.Vcy.trim() : undefined;
+  const referee =
+    Array.isArray(info?.Refs) && info.Refs[0]?.Nm
+      ? String(info.Refs[0].Nm).trim()
+      : undefined;
+
+  const statRows: any[] = Array.isArray(statRes.json?.Stat) ? statRes.json.Stat : [];
+  const hStat = statRows.find((r) => Number(r?.Tnb) === 1) || statRows[0];
+  const aStat = statRows.find((r) => Number(r?.Tnb) === 2) || statRows[1];
+
+  const stats: Array<{
+    key: string;
+    label: string;
+    home: string;
+    away: string;
+    homePct: number;
+    awayPct: number;
+  }> = [];
+
+  if (hStat && aStat) {
+    const pushStat = (key: string, label: string, hv: unknown, av: unknown, isPct = false) => {
+      if (hv === undefined && av === undefined) return;
+      const hn = Number(hv ?? 0) || 0;
+      const an = Number(av ?? 0) || 0;
+      if (hn === 0 && an === 0 && isPct) return;
+      const tot = hn + an;
+      stats.push({
+        key,
+        label,
+        home: isPct ? `${hn}%` : String(hn),
+        away: isPct ? `${an}%` : String(an),
+        homePct: tot > 0 ? Math.round((hn / tot) * 100) : 50,
+        awayPct: tot > 0 ? Math.round((an / tot) * 100) : 50,
+      });
+    };
+    pushStat('possession', 'Possession', hStat.Pss, aStat.Pss, true);
+    pushStat('shots_on_target', 'Shots on Target', hStat.Shon, aStat.Shon);
+    pushStat('shots_off_target', 'Shots off Target', hStat.Shof, aStat.Shof);
+    pushStat('shots_blocked', 'Shots Blocked', hStat.Shbl, aStat.Shbl);
+    pushStat('corners', 'Corners', hStat.Cos, aStat.Cos);
+    pushStat('fouls', 'Fouls', hStat.Fls, aStat.Fls);
+    pushStat('offsides', 'Offsides', hStat.Ofs, aStat.Ofs);
+    pushStat('yellow_cards', 'Yellow Cards', hStat.Ycs, aStat.Ycs);
+    pushStat('red_cards', 'Red Cards', Number(hStat.Rcs || 0) + Number(hStat.YRcs || 0), Number(aStat.Rcs || 0) + Number(aStat.YRcs || 0));
+    pushStat('saves', 'Goalkeeper Saves', hStat.Gks, aStat.Gks);
+  }
+
+  const luList: any[] = Array.isArray(luRes.json?.Lu) ? luRes.json.Lu : [];
+  const luHome = luList.find((x) => Number(x?.Tnb) === 1) || luList[0];
+  const luAway = luList.find((x) => Number(x?.Tnb) === 2) || luList[1];
+  const mapPlayers = (teamLu: any): Array<{ number?: string; name: string; pos?: string }> => {
+    const ps = Array.isArray(teamLu?.Ps) ? teamLu.Ps : [];
+    const starters = ps.filter((p: any) => Number(p?.Pos) !== 5);
+    const ordered = starters.length > 0 ? starters : ps;
+    return ordered
+      .map((p: any) => ({
+        number: p?.Snu !== undefined && p?.Snu !== null ? String(p.Snu) : undefined,
+        name: String(p?.Snm || `${p?.Fn || ''} ${p?.Ln || ''}`.trim()).trim(),
+        pos: typeof p?.Pon === 'string' ? p.Pon : undefined,
+      }))
+      .filter((p: { name: string }) => Boolean(p.name))
+      .slice(0, 18);
+  };
+  const homePlayers = mapPlayers(luHome);
+  const awayPlayers = mapPlayers(luAway);
+
+  const timeline = buildLiveScoreTimeline(sb);
+
+  const fixture: FreeFeedNormalizedMatch = {
+    id: cleanId,
+    sport: normalizedSport,
+    source: 'livescore',
+    league,
+    country,
+    homeTeam,
+    awayTeam,
+    homeLogo: liveScoreTeamLogo(sb?.T1?.[0]?.Img),
+    awayLogo: liveScoreTeamLogo(sb?.T2?.[0]?.Img),
+    venue,
+    referee,
+    startTimeMs,
+    isLive,
+    isFinished,
+    status,
+    liveMinute: isLive ? epsRaw || 'Live' : isFinished ? epsRaw || 'FT' : undefined,
+    livePeriod,
+    liveStatsSyncedAtMs: isLive ? Date.now() : undefined,
+    liveCorners: hStat && aStat ? (Number(hStat.Cos || 0) + Number(aStat.Cos || 0)) : undefined,
+    liveYellows: hStat && aStat ? (Number(hStat.Ycs || 0) + Number(aStat.Ycs || 0)) : undefined,
+    liveReds:
+      hStat && aStat
+        ? Number(hStat.Rcs || 0) + Number(hStat.YRcs || 0) + Number(aStat.Rcs || 0) + Number(aStat.YRcs || 0)
+        : undefined,
+    statusText: epsRaw || (isFinished ? 'FT' : status === 'scheduled' ? undefined : status.toUpperCase()),
+    homeScore,
+    awayScore,
+    popular,
+  };
+
+  return {
+    ok: true,
+    fixture,
+    details: {
+      ok: true,
+      path: `/match/${encodeURIComponent(cleanId)}`,
+      venue,
+      venueCity,
+      referee,
+      competitionName: league,
+      source: 'livescore',
+      attribution: {
+        provider: 'LiveScore',
+        url: 'https://www.livescore.com',
+        text: 'Live scores & match intelligence via LiveScore',
+      },
+      summary: {
+        homePossession: hStat?.Pss !== undefined ? `${hStat.Pss}%` : undefined,
+        awayPossession: aStat?.Pss !== undefined ? `${aStat.Pss}%` : undefined,
+        homeCorners: hStat?.Cos !== undefined ? String(hStat.Cos) : undefined,
+        awayCorners: aStat?.Cos !== undefined ? String(aStat.Cos) : undefined,
+        homeYellow: hStat?.Ycs !== undefined ? String(hStat.Ycs) : undefined,
+        awayYellow: aStat?.Ycs !== undefined ? String(aStat.Ycs) : undefined,
+        homeRed:
+          hStat !== undefined
+            ? String(Number(hStat.Rcs || 0) + Number(hStat.YRcs || 0))
+            : undefined,
+        awayRed:
+          aStat !== undefined
+            ? String(Number(aStat.Rcs || 0) + Number(aStat.YRcs || 0))
+            : undefined,
+      },
+      stats,
+      timeline,
+      h2h: null,
+      lineups: {
+        available: homePlayers.length > 0 || awayPlayers.length > 0,
+        statusMessage:
+          homePlayers.length === 0 && awayPlayers.length === 0
+            ? 'Lineups are not published for this competition.'
+            : undefined,
+        homePlayers,
+        awayPlayers,
+      },
+    },
+  };
 }
 
 /* ===========================
@@ -1280,7 +1759,7 @@ export async function fetchAllFreeForeverWorldwideFeeds(): Promise<FreeFeedBatch
   }
 
   const [lsRes, scRes, espnRes, oldbRes, tsdbActive, ofRes] = await Promise.all([
-    fetchLiveScoreFeeds().catch(() => ({ active: [], finishedFootball: [] })),
+    fetchLiveScoreFeeds().catch(() => ({ active: [], finishedFootball: [], otherFixtures: [] })),
     fetchSportScoreFeeds().catch(() => ({ active: [], finishedFootball: [] })),
     fetchEspnWorldwideFeeds().catch(() => ({ active: [], finishedFootball: [] })),
     fetchOpenLigaDbFeeds().catch(() => ({ active: [], finishedFootball: [] })),
@@ -1305,6 +1784,7 @@ export async function fetchAllFreeForeverWorldwideFeeds(): Promise<FreeFeedBatch
       ...oldbRes.finishedFootball,
       ...ofRes.finishedFootball,
     ],
+    otherFixtures: lsRes.otherFixtures,
     sourceCounts: {
       livescore: lsRes.active.length,
       sportscore: scRes.active.length,

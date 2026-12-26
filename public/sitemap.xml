@@ -2,62 +2,128 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
-    <loc>https://swaribet.gt.tc/</loc>
+    <loc>https://swaribet.shop/</loc>
     <lastmod>2026-12-26</lastmod>
     <changefreq>hourly</changefreq>
     <priority>1.0</priority>
     <image:image>
-      <image:loc>https://swaribet.gt.tc/swaribet-logo.png</image:loc>
-      <image:title>SwariBet (Swari Bet) Official Logo</image:title>
-      <image:caption>SwariBet — Live Sports Betting, Casino, Aviator &amp; Jackpots</image:caption>
+      <image:loc>https://swaribet.shop/swaribet-logo.png</image:loc>
+      <image:title>SWARIBET (SWARI BET) Official Logo</image:title>
+      <image:caption>SWARIBET Kenya — Sports Betting, Football Odds, Live Scores, Casino &amp; Aviator</image:caption>
     </image:image>
     <image:image>
-      <image:loc>https://swaribet.gt.tc/favicon-192x192.png</image:loc>
-      <image:title>SwariBet Official App &amp; Search Icon</image:title>
+      <image:loc>https://swaribet.shop/favicon-192x192.png</image:loc>
+      <image:title>SWARIBET Official Search Icon</image:title>
     </image:image>
   </url>
   <url>
-    <loc>https://swaribet.gt.tc/aviator</loc>
-    <lastmod>2026-12-26</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.95</priority>
-    <image:image>
-      <image:loc>https://swaribet.gt.tc/swaribet-logo.png</image:loc>
-      <image:title>SwariBet Aviator Crash Game</image:title>
-    </image:image>
-  </url>
-  <url>
-    <loc>https://swaribet.gt.tc/casino</loc>
-    <lastmod>2026-12-26</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.95</priority>
-    <image:image>
-      <image:loc>https://swaribet.gt.tc/swaribet-logo.png</image:loc>
-      <image:title>SwariBet Casino, Slots &amp; Live Tables</image:title>
-    </image:image>
-  </url>
-  <url>
-    <loc>https://swaribet.gt.tc/live</loc>
-    <lastmod>2026-12-26</lastmod>
-    <changefreq>always</changefreq>
-    <priority>0.92</priority>
-  </url>
-  <url>
-    <loc>https://swaribet.gt.tc/sports</loc>
+    <loc>https://swaribet.shop/sports</loc>
     <lastmod>2026-12-26</lastmod>
     <changefreq>hourly</changefreq>
-    <priority>0.92</priority>
+    <priority>0.95</priority>
   </url>
   <url>
-    <loc>https://swaribet.gt.tc/jackpots</loc>
+    <loc>https://swaribet.shop/live</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>always</changefreq>
+    <priority>0.95</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/aviator</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.95</priority>
+    <image:image>
+      <image:loc>https://swaribet.shop/swaribet-logo.png</image:loc>
+      <image:title>SWARIBET Aviator Crash Game</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/casino</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.95</priority>
+    <image:image>
+      <image:loc>https://swaribet.shop/swaribet-logo.png</image:loc>
+      <image:title>SWARIBET Casino, Slots &amp; Table Games</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/jackpot</loc>
     <lastmod>2026-12-26</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.90</priority>
   </url>
   <url>
-    <loc>https://swaribet.gt.tc/virtuals</loc>
+    <loc>https://swaribet.shop/jackpots</loc>
     <lastmod>2026-12-26</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.88</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/virtuals</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.88</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/login</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/register</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/?sport=football</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>hourly</changefreq>
+    <priority>0.92</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/?sport=basketball</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>hourly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/?sport=tennis</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>hourly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/?sport=ice-hockey</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>hourly</changefreq>
+    <priority>0.82</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/?sport=cricket</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>hourly</changefreq>
+    <priority>0.82</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/?sport=rugby</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>hourly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/?sport=esoccer</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>hourly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.shop/sitemap</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.70</priority>
   </url>
 </urlset>

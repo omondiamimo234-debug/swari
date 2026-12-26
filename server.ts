@@ -105,8 +105,14 @@ import {
 } from './serverFreeAiRouter';
 import {
   fetchAllFreeForeverWorldwideFeeds,
+  fetchLiveScoreSingleFixture,
   type FreeFeedNormalizedMatch,
 } from './serverFreeSportsFeeds';
+import {
+  getFixtureFromNeonById,
+  upsertFixturesToNeon,
+  upsertSingleFixtureToNeon,
+} from './serverFixturesNeon';
 import {
   checkAstroPayDepositStatus,
   initAstroPayCashout,
@@ -692,8 +698,14 @@ function sanitizeHeaderName(raw: unknown, fallbackHeader: string): string {
 }
 
 function getPublicAppOrigin(req?: express.Request): string {
-  const candidates = [process.env.APP_URL, process.env.RENDER_EXTERNAL_URL];
-  for (const raw of candidates) {
+  const rawDomainCandidates = [
+    process.env.APP_URL,
+    process.env.BACKEND_URL,
+    process.env.PUBLIC_URL,
+    process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '',
+    process.env.KOYEB_PUBLIC_DOMAIN ? `https://${process.env.KOYEB_PUBLIC_DOMAIN}` : '',
+  ];
+  for (const raw of rawDomainCandidates) {
     const envUrl = String(raw || '').trim().replace(/\/+$/, '');
     if (
       envUrl &&
@@ -2604,6 +2616,8 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
               awayTeam: ev.awayTeam,
               homeLogo: ev.homeLogo,
               awayLogo: ev.awayLogo,
+              venue: ev.venue,
+              referee: ev.referee,
               kickoff: ev.isLive ? 'Live' : startTimeLabel,
               startTimeMs: ev.startTimeMs,
               endTimeMs,
@@ -2611,6 +2625,8 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
               endTimeLabel,
               isLive: ev.isLive,
               isFinished: false,
+              status: ev.status || (ev.isLive ? 'live' : 'scheduled'),
+              statusText: ev.statusText,
               liveMinute: ev.isLive ? ev.liveMinute || 'Live' : undefined,
               livePeriod: ev.isLive ? ev.livePeriod : undefined,
               liveStatsSyncedAtMs: ev.isLive ? ev.liveStatsSyncedAtMs : undefined,
@@ -2638,6 +2654,8 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
         // Merge finished football results from ESPN & OpenLigaDB for Results tab & settlement
         for (const fin of freeFeeds.finishedFootball) {
           recordFreeOutcome(fin);
+          const finFullItem = buildFullMatchItemFromNormalized(fin);
+          fixtureByIdIndex.set(finFullItem.id, { item: finFullItem, updatedAtMs: Date.now() });
           if (fin.homeScore === undefined || fin.awayScore === undefined) continue;
           const fDedupe = `${normalizeTeamMatchKey(fin.homeTeam, fin.awayTeam)}:${Math.floor(fin.startTimeMs / 86_400_000)}`;
           if (!finishedFootballMap.has(fDedupe)) {
@@ -2656,10 +2674,15 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
               statusText: fin.statusText || 'FT',
               startTimeMs: fin.startTimeMs,
               startTimeLabel: formatNairobiDateTime(fin.startTimeMs),
-              detailPath: undefined,
+              detailPath: fin.detailPath,
               _popular: Boolean(fin.popular),
             });
           }
+        }
+
+        for (const other of freeFeeds.otherFixtures || []) {
+          const fullOther = buildFullMatchItemFromNormalized(other);
+          fixtureByIdIndex.set(fullOther.id, { item: fullOther, updatedAtMs: Date.now() });
         }
       }
 
@@ -2718,6 +2741,24 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
       if (result.matches.length > 0 || !staleSportsbookSnapshot) {
         staleSportsbookSnapshot = result;
       }
+      const nowStamp = Date.now();
+      for (const m of result.matches) {
+        if (m?.id) fixtureByIdIndex.set(m.id, { item: m, updatedAtMs: nowStamp });
+      }
+      if (fixtureByIdIndex.size > 4000) {
+        const cutoff = nowStamp - 6 * 3600_000;
+        for (const [k, v] of fixtureByIdIndex.entries()) {
+          if (v.updatedAtMs < cutoff) fixtureByIdIndex.delete(k);
+        }
+      }
+      const toPersistNeon = [
+        ...result.matches.slice(0, 140),
+        ...Array.from(fixtureByIdIndex.values())
+          .filter((v) => v.updatedAtMs === nowStamp && v.item?.isFinished)
+          .slice(0, 80)
+          .map((v) => v.item),
+      ];
+      void upsertFixturesToNeon(toPersistNeon).catch(() => {});
       return result;
     } finally {
       sportScoreInFlight = null;
@@ -2725,6 +2766,278 @@ function triggerSportsbookRefresh(): Promise<{ matches: any[]; finishedMatches: 
   })();
 
   return sportScoreInFlight;
+}
+
+const fixtureByIdIndex = new Map<
+  string,
+  { item: any; details?: any; updatedAtMs: number }
+>();
+
+function buildFullMatchItemFromNormalized(ev: FreeFeedNormalizedMatch) {
+  const fallback = deterministicFallbackOdds(`${ev.sport}-${ev.homeTeam}-${ev.awayTeam}`);
+  const o1 = ev.realOdds?.o1 ?? fallback.o1;
+  const o2 = ev.realOdds?.o2 ?? fallback.o2;
+  const drawOdds =
+    ev.sport === 'football'
+      ? ev.realOdds?.ox ?? fallback.ox
+      : ev.sport === 'cricket'
+      ? 14.0
+      : ev.sport === 'basketball'
+      ? 12.5
+      : 18.0;
+  const endTimeMs = ev.startTimeMs + getSportDurationMs(ev.sport);
+  const startTimeLabel = formatNairobiDateTime(ev.startTimeMs);
+  const endTimeLabel = formatNairobiDateTime(endTimeMs);
+  const status =
+    ev.status ||
+    (ev.isFinished ? 'finished' : ev.isLive ? 'live' : 'scheduled');
+  const closed =
+    ev.isFinished ||
+    status === 'finished' ||
+    status === 'postponed' ||
+    status === 'cancelled' ||
+    status === 'abandoned' ||
+    status === 'suspended';
+
+  return {
+    id: ev.id,
+    sport: ev.sport,
+    league: ev.league,
+    country: ev.country,
+    leagueLogo: ev.leagueLogo,
+    competitionSlug: ev.competitionSlug,
+    detailPath: ev.detailPath,
+    homeTeam: ev.homeTeam,
+    awayTeam: ev.awayTeam,
+    homeLogo: ev.homeLogo,
+    awayLogo: ev.awayLogo,
+    venue: ev.venue,
+    referee: ev.referee,
+    kickoff: ev.isFinished
+      ? ev.statusText || 'FT'
+      : ev.isLive
+      ? 'Live'
+      : closed
+      ? status.toUpperCase()
+      : startTimeLabel,
+    startTimeMs: ev.startTimeMs,
+    endTimeMs,
+    startTimeLabel,
+    endTimeLabel,
+    isLive: Boolean(ev.isLive),
+    isFinished: Boolean(ev.isFinished),
+    status,
+    statusText: ev.statusText || (ev.isFinished ? 'FT' : undefined),
+    liveMinute: ev.isLive ? ev.liveMinute || 'Live' : ev.isFinished ? ev.liveMinute || 'FT' : undefined,
+    livePeriod: ev.isLive ? ev.livePeriod : undefined,
+    liveStatsSyncedAtMs: ev.liveStatsSyncedAtMs,
+    liveCorners: ev.liveCorners,
+    liveYellows: ev.liveYellows,
+    liveReds: ev.liveReds,
+    homeScore: ev.homeScore,
+    awayScore: ev.awayScore,
+    marketCount: closed ? 0 : ev.sport === 'football' ? 54 : ev.sport === 'basketball' ? 17 : 10,
+    boosted: Boolean(!closed && (ev.isLive || ev.popular)),
+    source: ev.source,
+    oddsProvider: ev.realOdds?.provider,
+    markets: deriveMarketsFrom1X2(
+      ev.id,
+      o1,
+      drawOdds,
+      o2,
+      ev.realOdds?.over ?? fallback.over,
+      ev.realOdds?.under ?? fallback.under
+    ),
+  };
+}
+
+function isServerMatchClosed(match: any): { closed: boolean; reason?: string } {
+  const st = String(match?.status || '').toLowerCase();
+  if (
+    match?.isFinished ||
+    st === 'finished' ||
+    st === 'postponed' ||
+    st === 'cancelled' ||
+    st === 'abandoned' ||
+    st === 'suspended'
+  ) {
+    return {
+      closed: true,
+      reason: `Market closed (${match?.statusText || st || 'finished'}).`,
+    };
+  }
+  const rawText = `${match?.statusText || ''} ${match?.liveMinute || ''}`.trim().toUpperCase();
+  if (
+    /\b(FT|AET|AP|PEN|ENDED|FINAL|FINISHED|POSTP|POSTPONED|CANC|CANCELLED|CANCELED|ABAND|ABANDONED|SUSP|SUSPENDED|AWARDED|WALKOVER)\b/.test(
+      rawText
+    )
+  ) {
+    return {
+      closed: true,
+      reason: `Market closed (${match?.statusText || match?.liveMinute}).`,
+    };
+  }
+  return { closed: false };
+}
+
+async function resolveFixtureById(rawId: string): Promise<{
+  ok: boolean;
+  statusCode: number;
+  match?: any;
+  details?: any;
+  cachedFrom?: 'memory' | 'neon' | 'provider';
+  notFound?: boolean;
+  temporaryError?: boolean;
+  error?: string;
+}> {
+  const cleanId = String(rawId || '').trim();
+  if (!cleanId || !/^[a-zA-Z0-9._:-]{3,140}$/.test(cleanId)) {
+    return {
+      ok: false,
+      statusCode: 400,
+      notFound: true,
+      error: 'Invalid fixture ID.',
+    };
+  }
+
+  const memEntry = fixtureByIdIndex.get(cleanId);
+  const feedHit = (cache.get('sportscore_all_matches_v4') as CachedEntry<{ matches: any[]; finishedMatches: any[] }> | undefined)?.data;
+  const activeHit =
+    feedHit?.matches?.find((m) => m.id === cleanId) ||
+    staleSportsbookSnapshot?.matches?.find((m) => m.id === cleanId);
+  const memMatch = activeHit || memEntry?.item;
+
+  // For LiveScore fixtures, fetch fresh provider details if we have none cached yet or match is live
+  const isLiveScoreId = /^ls-[a-z0-9_]+-\d+$/i.test(cleanId);
+  if (memMatch && (!isLiveScoreId || (memEntry?.details && !memMatch.isLive))) {
+    return {
+      ok: true,
+      statusCode: 200,
+      match: memMatch,
+      details: memEntry?.details || null,
+      cachedFrom: 'memory',
+    };
+  }
+
+  // Check Neon PostgreSQL sports_fixtures table
+  const neonHit = await getFixtureFromNeonById(cleanId).catch(() => null);
+  if (neonHit?.fixture && (!isLiveScoreId || (neonHit.details && !neonHit.fixture.isLive))) {
+    fixtureByIdIndex.set(cleanId, {
+      item: neonHit.fixture,
+      details: neonHit.details || undefined,
+      updatedAtMs: neonHit.updatedAtMs,
+    });
+    return {
+      ok: true,
+      statusCode: 200,
+      match: neonHit.fixture,
+      details: neonHit.details || null,
+      cachedFrom: 'neon',
+    };
+  }
+
+  // Live provider lookup for ls-<sport>-<eid> fixtures (live, upcoming, finished, postponed, cancelled, etc.)
+  if (isLiveScoreId) {
+    const providerRes = await fetchLiveScoreSingleFixture(cleanId);
+    if (providerRes.ok && providerRes.fixture) {
+      const fullItem = buildFullMatchItemFromNormalized(providerRes.fixture);
+      fixtureByIdIndex.set(cleanId, {
+        item: fullItem,
+        details: providerRes.details || undefined,
+        updatedAtMs: Date.now(),
+      });
+      void upsertSingleFixtureToNeon(fullItem as any, (providerRes.details as any) || null).catch(() => {});
+      return {
+        ok: true,
+        statusCode: 200,
+        match: fullItem,
+        details: providerRes.details || null,
+        cachedFrom: 'provider',
+      };
+    }
+
+    // Fall back to Neon or stale memory match if provider had a temporary glitch
+    if (memMatch || neonHit?.fixture) {
+      const fallbackMatch = memMatch || neonHit!.fixture;
+      const fallbackDetails = memEntry?.details || neonHit?.details || null;
+      return {
+        ok: true,
+        statusCode: 200,
+        match: fallbackMatch,
+        details: fallbackDetails,
+        cachedFrom: memMatch ? 'memory' : 'neon',
+      };
+    }
+
+    if (providerRes.temporaryError) {
+      return {
+        ok: false,
+        statusCode: 503,
+        temporaryError: true,
+        error: providerRes.error || 'Temporary provider connection issue. Please try again.',
+      };
+    }
+    return {
+      ok: false,
+      statusCode: 404,
+      notFound: true,
+      error: providerRes.error || 'Fixture could not be found.',
+    };
+  }
+
+  // Check finished matches snapshot for non-LiveScore IDs
+  const finHit =
+    feedHit?.finishedMatches?.find((m: any) => m.id === cleanId) ||
+    staleSportsbookSnapshot?.finishedMatches?.find((m: any) => m.id === cleanId);
+  if (finHit) {
+    const fullFin = buildFullMatchItemFromNormalized({
+      id: finHit.id,
+      sport: 'football',
+      source: 'sportscore',
+      league: finHit.league || 'Football',
+      country: finHit.country || 'International',
+      leagueLogo: finHit.leagueLogo,
+      detailPath: finHit.detailPath,
+      homeTeam: finHit.homeTeam,
+      awayTeam: finHit.awayTeam,
+      homeLogo: finHit.homeLogo,
+      awayLogo: finHit.awayLogo,
+      startTimeMs: finHit.startTimeMs || Date.now(),
+      isLive: false,
+      isFinished: true,
+      status: 'finished',
+      liveMinute: finHit.statusText || 'FT',
+      statusText: finHit.statusText || 'FT',
+      homeScore: finHit.homeScore,
+      awayScore: finHit.awayScore,
+    });
+    fixtureByIdIndex.set(cleanId, { item: fullFin, updatedAtMs: Date.now() });
+    void upsertSingleFixtureToNeon(fullFin as any, null).catch(() => {});
+    return {
+      ok: true,
+      statusCode: 200,
+      match: fullFin,
+      details: null,
+      cachedFrom: 'memory',
+    };
+  }
+
+  if (neonHit?.fixture) {
+    return {
+      ok: true,
+      statusCode: 200,
+      match: neonHit.fixture,
+      details: neonHit.details || null,
+      cachedFrom: 'neon',
+    };
+  }
+
+  return {
+    ok: false,
+    statusCode: 404,
+    notFound: true,
+    error: 'Fixture could not be found.',
+  };
 }
 
 async function getLiveSportsbookMatches(): Promise<{ matches: any[]; finishedMatches: any[]; footballProvider: string }> {
@@ -3193,11 +3506,42 @@ async function startServer() {
   await hydrateFirebaseEnvFromNeon().catch(() => {});
   syncAllowedFirebaseProjects();
 
+  const CANONICAL_PRIMARY_ORIGIN = 'https://swaribet.shop';
+  const REDIRECT_ALIAS_HOSTS = new Set([
+    'swaribet.gt.tc',
+    'www.swaribet.gt.tc',
+    'www.swaribet.shop',
+    'swari.shop',
+    'www.swari.shop',
+  ]);
+
   const app = express();
   app.set('trust proxy', 1);
 
-  // CORS handling for API endpoints (supports Render HTTPS frontends, Firebase Hosting, and configured origins)
-  app.use('/api', (req, res, next) => {
+  // Permanent 301 redirect from secondary/alias domains (e.g. swaribet.gt.tc) to canonical https://swaribet.shop
+  // Preserves /api/*, /health, and /.well-known/* without redirecting API clients.
+  app.use((req, res, next) => {
+    const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase()
+      .replace(/:\d+$/, '');
+    const p = req.path || '/';
+    if (
+      REDIRECT_ALIAS_HOSTS.has(rawHost) &&
+      (req.method === 'GET' || req.method === 'HEAD') &&
+      !p.startsWith('/api/') &&
+      p !== '/health' &&
+      !p.startsWith('/.well-known/')
+    ) {
+      res.redirect(301, `${CANONICAL_PRIMARY_ORIGIN}${req.originalUrl || '/'}`);
+      return;
+    }
+    next();
+  });
+
+  // CORS handling for API and health endpoints (allows InfinityFree swaribet.gt.tc, swaribet.shop, Firebase Hosting, and configured origins)
+  app.use(['/api', '/health'], (req, res, next) => {
     const reqOrigin = extractRequestOrigin(req.headers);
     const allowedOrigin = resolveAllowedCorsOrigin({
       origin: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
@@ -3350,18 +3694,33 @@ async function startServer() {
     },
   });
 
-  app.get('/api/health', async (_req, res) => {
+  const buildHealthPayload = async () => {
     const info = getPrimaryProjectInfo();
     const primaryDbReady = Boolean(await durableWallet.isAvailable());
-    res.json({
+    const neonConfigured = Boolean(
+      String(process.env.NEON_DATABASE_URL || process.env.DATABASE_URL || '').trim()
+    );
+    return {
+      status: 'ok' as const,
       ok: true,
-      service: 'swaribet-api',
+      service: 'SWARIBET API',
       timestamp: new Date().toISOString(),
+      neonConfigured,
       primaryDbConfigured: primaryDbReady,
       durableWalletMode: primaryDbReady ? 'firestore-primary-transactions' : 'awaiting-primary-service-account',
       primaryProjectId: info.projectId,
       freeBackupDbsActive: getFreeDbPublicStatus().activeCount,
-    });
+    };
+  };
+
+  app.get('/health', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await buildHealthPayload());
+  });
+
+  app.get('/api/health', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await buildHealthPayload());
   });
 
   app.get('/api/crash/sync', (_req, res) => {
@@ -10278,12 +10637,30 @@ Casino & Crash games: ${gamesList}. Min deposit KES ${limits.minDeposit}, instan
       const sel = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
       const rawOdd = Number(sel.odds);
       return {
+        matchId: typeof sel.matchId === 'string' ? sel.matchId.trim().slice(0, 140) : '',
         matchLabel: (String(sel.matchLabel || 'Match').trim() || 'Match').slice(0, 140),
         marketLabel: (String(sel.marketLabel || '1X2').trim() || '1X2').slice(0, 40),
         pickLabel: (String(sel.pickLabel || 'Selection').trim() || 'Selection').slice(0, 100),
         odds: Number(Math.max(1.0, Math.min(10_000, Number.isFinite(rawOdd) ? rawOdd : 1.0)).toFixed(2)),
       };
     });
+
+    // Server-side market lock verification: reject finished, postponed, cancelled, abandoned, suspended, or started-non-live matches
+    for (const sel of safeSelections) {
+      if (sel.matchId) {
+        const resolved = await resolveFixtureById(sel.matchId).catch(() => null);
+        if (resolved?.ok && resolved.match) {
+          const lockCheck = isServerMatchClosed(resolved.match);
+          if (lockCheck.closed) {
+            res.status(400).json({
+              ok: false,
+              error: `${lockCheck.reason || 'Market closed'} (${sel.matchLabel}).`,
+            });
+            return;
+          }
+        }
+      }
+    }
 
     const existingWallet = await hydrateServerWalletFromFirestoreIfUninitialized(authUser.uid);
     if (existingWallet.appliedOpIds.includes(txId)) {
@@ -19986,8 +20363,80 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     }
   });
 
+  app.get('/api/sportsbook/match/:id', async (req, res) => {
+    try {
+      const matchId = decodeURIComponent(String(req.params.id || '')).trim();
+      const resolved = await resolveFixtureById(matchId);
+      if (!resolved.ok || !resolved.match) {
+        res.status(resolved.statusCode || 404).json({
+          ok: false,
+          notFound: Boolean(resolved.notFound),
+          temporaryError: Boolean(resolved.temporaryError),
+          error: resolved.error || 'Fixture could not be found.',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        cachedFrom: resolved.cachedFrom,
+        match: resolved.match,
+        details: resolved.details || null,
+      });
+    } catch (err) {
+      console.error('[Sports API] GET /api/sportsbook/match/:id failed:', err instanceof Error ? err.message : err);
+      res.status(503).json({
+        ok: false,
+        temporaryError: true,
+        error: 'Temporary error loading fixture details.',
+      });
+    }
+  });
+
+  app.get('/api/v1/fixtures/:id', async (req, res) => {
+    try {
+      const matchId = decodeURIComponent(String(req.params.id || '')).trim();
+      const resolved = await resolveFixtureById(matchId);
+      if (!resolved.ok || !resolved.match) {
+        res.status(resolved.statusCode || 404).json({
+          ok: false,
+          notFound: Boolean(resolved.notFound),
+          temporaryError: Boolean(resolved.temporaryError),
+          error: resolved.error || 'Fixture not found.',
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        cachedFrom: resolved.cachedFrom,
+        fixture: resolved.match,
+        match: resolved.match,
+        details: resolved.details || null,
+      });
+    } catch (err) {
+      console.error('[Sports API] GET /api/v1/fixtures/:id failed:', err instanceof Error ? err.message : err);
+      res.status(503).json({
+        ok: false,
+        temporaryError: true,
+        error: 'Temporary error loading fixture.',
+      });
+    }
+  });
+
   app.get('/api/sportsbook/match-details', async (req, res) => {
     try {
+      const matchId = String(req.query.matchId || '').trim();
+      if (matchId && /^ls-[a-z0-9_]+-\d+$/i.test(matchId)) {
+        const resolved = await resolveFixtureById(matchId);
+        if (resolved.ok && resolved.details) {
+          res.json(resolved.details);
+          return;
+        }
+        if (resolved.temporaryError) {
+          res.status(503).json({ ok: false, temporaryError: true, error: resolved.error || 'Match details temporarily unavailable.' });
+          return;
+        }
+      }
+
       const rawPath = String(req.query.path || '').trim();
       if (!rawPath || !/^\/[a-z\-_]+\/match\/[a-z0-9\-_.]+(?:\/[a-z0-9\-_.]+)?\/?$/i.test(rawPath)) {
         res.status(400).json({ ok: false, error: 'Invalid match details path.' });
@@ -20144,21 +20593,28 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       .replace(/>/g, '&gt;');
   }
 
+  const CANONICAL_SITE_ORIGIN = 'https://swaribet.shop';
+
   function resolveOriginUrl(req: express.Request): string {
-    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+    const rawHost = String(req.headers['x-forwarded-host'] || req.get('host') || '')
       .split(',')[0]
-      .trim();
-    const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000')
-      .split(',')[0]
-      .trim();
-    return `${proto}://${host}`;
+      .trim()
+      .toLowerCase();
+    if (rawHost && (rawHost.startsWith('localhost') || rawHost.startsWith('127.0.0.1'))) {
+      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+        .split(',')[0]
+        .trim();
+      return `${proto}://${rawHost}`;
+    }
+    return CANONICAL_SITE_ORIGIN;
   }
 
-  function resolveHostLabel(req: express.Request): string {
-    const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'swaribet.shop')
-      .split(',')[0]
-      .trim();
-    return host || 'swaribet.shop';
+  function resolveCanonicalOrigin(_req?: express.Request): string {
+    return CANONICAL_SITE_ORIGIN;
+  }
+
+  function resolveHostLabel(_req?: express.Request): string {
+    return 'swaribet.shop';
   }
 
   function absolutizeAssetUrl(origin: string, maybeRel: string): string {
@@ -20698,12 +21154,17 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       }
 
       if (!jpegBuffer && matchId) {
-        let cached = cache.get('sportscore_all_matches_v4') as CachedEntry<{ matches: any[] }> | undefined;
-        if (!cached?.data?.matches?.length) {
-          await getLiveSportsbookMatches().catch(() => {});
-          cached = cache.get('sportscore_all_matches_v4') as CachedEntry<{ matches: any[] }> | undefined;
+        let foundMatch: any = fixtureByIdIndex.get(matchId)?.item;
+        if (!foundMatch) {
+          const cached = cache.get('sportscore_all_matches_v4') as CachedEntry<{ matches: any[] }> | undefined;
+          foundMatch = cached?.data?.matches?.find((m) => m.id === matchId);
         }
-        const foundMatch = cached?.data?.matches?.find((m) => m.id === matchId);
+        if (!foundMatch) {
+          const resolved = await resolveFixtureById(matchId).catch(() => null);
+          if (resolved?.ok && resolved.match) {
+            foundMatch = resolved.match;
+          }
+        }
         if (foundMatch) {
           jpegBuffer = await renderMatchOg({ siteName, hostLabel, match: foundMatch });
         }
@@ -20808,15 +21269,14 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
 
   async function injectDynamicMetaTags(html: string, req: express.Request): Promise<string> {
     await syncSiteConfigFromFirestore(true).catch(() => {});
-    const origin = resolveOriginUrl(req);
+    const origin = resolveCanonicalOrigin(req);
     const hostLabel = resolveHostLabel(req);
-    const siteName = siteConfig.siteName || 'SwariBet';
-    const customFavicon = siteConfig.faviconUrl || siteConfig.appLogoUrl || siteConfig.logoUrl || '';
-    const customAppleIcon = siteConfig.appLogoUrl || siteConfig.faviconUrl || siteConfig.logoUrl || '';
+    const siteName = siteConfig.siteName || 'SWARIBET';
     const ogVersion = siteConfig.updatedAtIso ? Date.parse(siteConfig.updatedAtIso) || Date.now() : Date.now();
 
-    let title = `${siteName} (Swari Bet) — Sports Betting, Live Odds, Casino & Aviator`;
-    let description = `SwariBet (Swari Bet) at ${hostLabel}: bet live across 13 sports, play Aviator crash games, Mega Jackpots, and casino slots with fast payouts.`;
+    let title = `${siteName} (Swari Bet) — Kenya Sports Betting, Live Scores, Casino & Aviator`;
+    let description =
+      'SWARIBET (SWARI BET) — Kenya sports betting, football odds, live scores, Aviator crash game, jackpots and casino games with M-Pesa deposits.';
     let ogParams = `kind=home`;
 
     const posterId = typeof req.query.poster === 'string' ? req.query.poster.trim() : '';
@@ -20865,25 +21325,29 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       }
       ogParams = `slip=${encodeURIComponent(slipCode)}`;
     } else if (refCode) {
-      title = `Claim KES 10 Bonus on ${siteName} (${hostLabel})`;
-      description = `Join ${siteName} using invite code ${refCode} and earn KES 10 bonus each!`;
+      title = `Claim KES 10 Bonus on ${siteName}`;
+      description = `Join ${siteName} on swaribet.shop using invite code ${refCode}.`;
       ogParams = `ref=${encodeURIComponent(refCode)}`;
     } else if (reqPath.startsWith('/match/')) {
       const matchId = decodeURIComponent(reqPath.slice('/match/'.length)).trim();
       try {
-        let cached = cache.get('sportscore_all_matches_v4') as
-          | CachedEntry<{ matches: any[] }>
-          | undefined;
-        if (!cached?.data?.matches?.length) {
-          await getLiveSportsbookMatches().catch(() => {});
-          cached = cache.get('sportscore_all_matches_v4') as
-            | CachedEntry<{ matches: any[] }>
-            | undefined;
+        let foundMatch: any = fixtureByIdIndex.get(matchId)?.item;
+        if (!foundMatch) {
+          const resolved = await resolveFixtureById(matchId).catch(() => null);
+          if (resolved?.ok && resolved.match) foundMatch = resolved.match;
         }
-        const foundMatch = cached?.data?.matches?.find((m) => m.id === matchId);
         if (foundMatch) {
-          title = `${foundMatch.homeTeam} vs ${foundMatch.awayTeam} — ${foundMatch.league} | ${siteName}`;
-          description = `${foundMatch.isLive ? `LIVE ${foundMatch.liveMinute || ''}` : `Kickoff ${foundMatch.startTimeLabel || foundMatch.kickoff}`} · 1X2 & +${foundMatch.marketCount} markets on ${siteName}`;
+          const scoreLabel =
+            foundMatch.isLive || foundMatch.isFinished
+              ? ` (${foundMatch.homeScore ?? 0}-${foundMatch.awayScore ?? 0})`
+              : '';
+          const statusLabel = foundMatch.isFinished
+            ? `Final ${foundMatch.homeScore ?? 0}-${foundMatch.awayScore ?? 0} (${foundMatch.statusText || foundMatch.liveMinute || 'FT'})`
+            : foundMatch.isLive
+            ? `LIVE ${foundMatch.liveMinute || ''}`
+            : `Kickoff ${foundMatch.startTimeLabel || foundMatch.kickoff}`;
+          title = `${foundMatch.homeTeam} vs ${foundMatch.awayTeam}${scoreLabel} — ${foundMatch.league} | ${siteName}`;
+          description = `${foundMatch.homeTeam} vs ${foundMatch.awayTeam} in ${foundMatch.league} · ${statusLabel} · Match stats, lineups and markets on ${siteName}.`;
         }
       } catch {
         // Ignore match cache miss
@@ -20893,45 +21357,53 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       const slug = reqPath === '/aviator' ? 'aviator' : reqPath.split('/').filter(Boolean).pop() || 'aviator';
       const game = resolveCasinoGameForShare(slug);
       const pretty = game?.title || slug.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-      title = `${pretty} — Play Instant Games on ${siteName}`;
-      description = game?.tagline || `Play ${pretty} on ${siteName} with instant payouts and live multipliers.`;
+      title =
+        slug === 'aviator'
+          ? `SWARIBET Aviator — Play Crash Game & Instant Cashout | Swari Bet`
+          : `${pretty} — Play at ${siteName} Casino Kenya`;
+      description = game?.tagline || `Play ${pretty} on ${siteName} with instant M-Pesa payouts and live multipliers.`;
       ogParams = `game=${encodeURIComponent(slug)}`;
+    } else if (reqPath === '/sports') {
+      title = `SWARIBET Sports Betting — Football Odds & Fixtures Kenya`;
+      description = `Bet on football, basketball, tennis, rugby and live matches on ${siteName} Kenya Sports Betting.`;
+      ogParams = `kind=home`;
     } else if (reqPath === '/jackpot' || reqPath === '/jackpots') {
       title = `${siteName} Mega Jackpot — Win Up to KES ${Number(siteConfig.megaJackpotPrize || 50_000_000).toLocaleString('en-KE')}`;
       description = `Predict all 13 weekend fixtures for KES ${Number(siteConfig.megaJackpotStake || 99).toLocaleString('en-KE')} or 9 Daily Jackpot games for KES ${Number(siteConfig.dailyJackpotStake || 50).toLocaleString('en-KE')} on ${siteName}.`;
       ogParams = `kind=jackpot`;
     } else if (reqPath === '/live') {
-      title = `${siteName} Live Betting | Real-Time In-Play Odds`;
-      description = `Bet live worldwide across Soccer, Ice Hockey, Basketball, Tennis, Handball, Table Tennis, eSoccer & Cricket on ${siteName}.`;
+      title = `SWARIBET Live Scores & In-Play Betting Odds | Swari Bet`;
+      description = `Follow SWARIBET Live Scores, real-time football match trackers, and in-play odds across Soccer, Basketball, Tennis & Cricket.`;
       ogParams = `kind=live`;
     } else if (reqPath === '/login') {
-      title = `Login | ${siteName} Worldwide`;
-      description = `Log in to your ${siteName} account to bet live, play Aviator, manage your wallet, and withdraw worldwide or via M-Pesa.`;
+      title = `SWARIBET Login — Sign In to Your Swari Bet Account`;
+      description = `Log in to your ${siteName} account to bet live, play Aviator, manage your wallet, and withdraw via M-Pesa.`;
       ogParams = `kind=home`;
     } else if (reqPath === '/register') {
-      title = `Sign Up | Join ${siteName} Worldwide`;
-      description = `Create your free ${siteName} account for live sports betting, Aviator crash games, jackpots, and instant payouts.`;
+      title = `Register on SWARIBET — Create Your Swari Bet Kenya Account`;
+      description = `Create your ${siteName} account for Kenya sports betting, football odds, Aviator crash games, jackpots, and M-Pesa payouts.`;
       ogParams = `kind=home`;
     } else if (reqPath === '/virtual' || reqPath === '/virtuals') {
-      title = `${siteName} Virtual Sports | Instant 24/7 Leagues`;
-      description = `Play 24/7 Virtual Football & League matches with instant results on ${siteName}.`;
+      title = `${siteName} Virtual Sports — Instant Virtual Football`;
+      description = `Play 24/7 Virtual Football & League matches with instant settlements on ${siteName}.`;
       ogParams = `kind=virtuals`;
     } else if (reqPath === '/casino') {
-      title = `${siteName} Casino | Aviator, Crash, Slots & Tables`;
-      description = `Play Aviator, JetX, Spaceman, Fruit Slots, Roulette & Blackjack on ${siteName} with instant payouts worldwide.`;
+      title = `SWARIBET Casino — Slots, Aviator, Crash & Table Games`;
+      description = `Play Aviator, JetX, Spaceman, Fruit Slots, Roulette & Blackjack on ${siteName} with instant M-Pesa payouts.`;
       ogParams = `kind=casino`;
     } else if (reqPath === '/sitemap' || reqPath === '/site-map') {
-      title = `${siteName} Worldwide Sitemap | Sports, Casino & Global Hubs`;
-      description = `Browse all ${siteName} links across swaribet.gt.tc, swaribet.shop, www.swaribet.shop and swari.shop including live sports, leagues, worldwide countries, Aviator, and casino games.`;
+      title = `${siteName} Sitemap — Sports Betting, Football, Live Scores & Casino`;
+      description = `Browse all ${siteName} public pages on ${hostLabel} including live scores, football leagues, Aviator, jackpots, and casino games.`;
       ogParams = `kind=home`;
     }
 
     const absImage = `${origin}/api/og-image.jpg?${ogParams}&v=${ogVersion}`;
     const cleanPath = reqPath.startsWith('/') ? reqPath : `/${reqPath}`;
     const absCanonical = `${origin}${cleanPath}`;
-    const absUrl = `${origin}${req.originalUrl || '/'}`;
-    const isAdminRoute = cleanPath === '/admin' || cleanPath.startsWith('/admin/');
-    const robotsValue = isAdminRoute
+    const absUrl = absCanonical;
+    const isPrivateRoute =
+      /^\/(admin|mybets|profile|messages)(?:\/|$)/i.test(cleanPath) || Boolean(slipCode);
+    const robotsValue = isPrivateRoute
       ? 'noindex, nofollow'
       : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
     const safeTitle = escapeHtmlAttr(title);
@@ -20955,7 +21427,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           '@id': `${origin}/#website`,
           url: `${origin}/`,
           name: siteName,
-          alternateName: ['Swari Bet', 'swaribet', 'swari', 'Swari', `${siteName} Worldwide`, 'swaribet.gt.tc', 'www.swaribet.shop', 'swari.shop', 'swaribet.shop', hostLabel],
+          alternateName: ['SWARI BET', 'SWARI', 'SwariBet', 'Swari Bet', 'SWARIBET Kenya'],
           description,
           inLanguage: 'en',
           image: [
@@ -20963,8 +21435,6 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
             orgLogoUrl,
             `${origin}/favicon-192x192.png`,
             `${origin}/logo-512x512.png`,
-            `${origin}/images/ai/swari_3d_football_live.jpg`,
-            `${origin}/images/ai/swari_3d_spins_tournament.jpg`,
           ],
           potentialAction: {
             '@type': 'SearchAction',
@@ -20976,14 +21446,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           '@type': 'Organization',
           '@id': `${origin}/#organization`,
           name: siteName,
-          alternateName: ['Swari Bet', 'swaribet', 'swari', 'Swari', 'swaribet.gt.tc', 'swaribet.shop', 'www.swaribet.shop', 'swari.shop'],
+          alternateName: ['SWARI BET', 'SWARI', 'SwariBet', 'Swari Bet'],
           url: `${origin}/`,
-          sameAs: [
-            'https://swaribet.gt.tc/',
-            'https://www.swaribet.shop/',
-            'https://swari.shop/',
-            'https://swaribet.shop/',
-          ],
           logo: {
             '@type': 'ImageObject',
             url: `${origin}/favicon-192x192.png`,
@@ -20991,96 +21455,58 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
             height: 192,
           },
           image: [
-            orgLogoUrl,
+            canonicalBrandLogoUrl,
             `${origin}/logo-512x512.png`,
-            `${origin}/images/ai/swari_3d_football_live.jpg`,
-            `${origin}/images/ai/swari_3d_spins_tournament.jpg`,
-            `${origin}/images/ai/swari_3d_aviator_crash.jpg`,
-            `${origin}/images/ai/swari_3d_mega_jackpot.jpg`,
           ],
-          areaServed: [
-            'Worldwide',
-            ...COUNTRY_OPTIONS.filter((c) => c.code !== 'GLOBAL').map((c) => ({
-              '@type': 'Country',
-              name: c.name,
-            })),
-          ],
-          knowsAbout: [
-            'Online Sports Betting',
-            'Live Betting & Scores',
-            'Soccer Odds Worldwide',
-            'Basketball, Ice Hockey & Tennis Betting',
-            'Handball, Table Tennis & eSoccer',
-            'Aviator Crash Games',
-            'Casino Slots & Table Games',
-            'Daily & Mega Jackpots',
-            'Virtual Sports',
-          ],
-          description,
-        },
-        {
-          '@type': 'ItemList',
-          '@id': `${origin}/#sitelinks`,
-          name: `${siteName} Worldwide Sections`,
-          itemListElement: [
-            { '@type': 'SiteNavigationElement', position: 1, name: 'Aviator', url: `${origin}/aviator`, description: `Play Aviator crash game with live multipliers and instant cashout on ${siteName}.` },
-            { '@type': 'SiteNavigationElement', position: 2, name: 'Soccer Betting', url: `${origin}/?sport=football`, description: 'Live and pre-match soccer odds across Premier League, La Liga, Champions League, and FKF.' },
-            { '@type': 'SiteNavigationElement', position: 3, name: 'Live Betting', url: `${origin}/live`, description: 'Real-time in-play betting and live scores across multiple sports.' },
-            { '@type': 'SiteNavigationElement', position: 4, name: 'Jackpots', url: `${origin}/jackpots`, description: 'Enter Daily and Mega Jackpot pools with fast payouts.' },
-            { '@type': 'SiteNavigationElement', position: 5, name: 'Casino', url: `${origin}/casino`, description: 'Slots, Spins Tournament, roulette, blackjack, and instant games.' },
-            { '@type': 'SiteNavigationElement', position: 6, name: 'Virtual Sports', url: `${origin}/virtuals`, description: 'Fast-paced 3D virtual football leagues and instant results.' },
-            { '@type': 'SiteNavigationElement', position: 7, name: 'SwariBet Mirror', url: 'https://swari.shop/', description: `Access ${siteName} globally on swari.shop.` },
-            { '@type': 'SiteNavigationElement', position: 8, name: 'Worldwide Sitemap', url: `${origin}/sitemap`, description: `Explore all ${siteName} worldwide sports, countries, and casino games.` },
-          ],
+          areaServed: 'Kenya',
+          description: `${siteName} Kenya sports betting platform offering football odds, live scores, Aviator crash game, jackpots and casino games.`,
         },
         {
           '@type': 'BreadcrumbList',
           '@id': `${origin}/#breadcrumbs`,
           itemListElement: [
-            { '@type': 'ListItem', position: 1, name: 'Home', item: `${origin}/` },
+            { '@type': 'ListItem', position: 1, name: 'SWARIBET Home', item: `${origin}/` },
+            ...(cleanPath !== '/'
+              ? [{ '@type': 'ListItem', position: 2, name: title, item: absCanonical }]
+              : []),
           ],
         },
         {
           '@type': 'WebApplication',
           '@id': `${origin}/#webapp`,
           name: siteName,
-          alternateName: ['Swari Bet', 'swaribet', 'swari', 'Swari', 'swaribet.gt.tc', 'swaribet.shop', 'www.swaribet.shop', 'swari.shop'],
+          alternateName: ['SWARI BET', 'SWARI', 'SwariBet'],
           url: absCanonical,
           applicationCategory: 'SportsApplication',
           operatingSystem: 'All',
           browserRequirements: 'Requires JavaScript',
           description,
-          offers: {
-            '@type': 'Offer',
-            price: '0',
-            priceCurrency: 'USD',
-          },
         },
         {
           '@type': 'FAQPage',
           mainEntity: [
             {
               '@type': 'Question',
-              name: `What betting games are available on ${siteName} (swaribet.shop & swaribet.gt.tc)?`,
+              name: 'What sports and games are available on SWARIBET (SWARI BET)?',
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: `${siteName} offers live and pre-match betting across 13 sports — soccer, basketball, tennis, ice hockey, handball, table tennis, eSoccer, cricket, rugby, baseball, American football, volleyball, and MMA / UFC — plus Daily and Mega Jackpots, virtual sports, Spins Tournament casino slots, roulette, blackjack, and Aviator crash games.`,
+                text: 'SWARIBET offers live and pre-match betting across football, basketball, tennis, rugby, cricket, and 10+ sports alongside Live Scores, SWARIBET Aviator, Daily and Mega Jackpots, virtual sports, slots, and live casino tables.',
               },
             },
             {
               '@type': 'Question',
-              name: `How do I deposit and withdraw on ${siteName}?`,
+              name: 'How do deposits and withdrawals work on SWARIBET Kenya?',
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: `Sign in to ${siteName} and open your Wallet to deposit or withdraw via M-Pesa, Airtel Money, SasaPay, AstroPay, or country deposit accounts. Deposits credit automatically once confirmed, and withdrawals pay strictly from your real balance.`,
+                text: 'Sign in to SWARIBET Login and open your wallet to deposit or withdraw via M-Pesa, Airtel Money, or supported mobile money channels. Verified deposits update your balance automatically.',
               },
             },
             {
               '@type': 'Question',
-              name: `Can I play Aviator and Mega Jackpots worldwide on ${siteName}?`,
+              name: 'Where can I check SWARIBET Live Scores and play SWARIBET Aviator?',
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: `Yes. ${siteName} operates worldwide at swaribet.gt.tc, swaribet.shop, www.swaribet.shop and swari.shop featuring Aviator and instant crash games with live chat and free bet rain, plus slots, roulette, blackjack, Daily Jackpots, and Mega Jackpots.`,
+                text: 'Open https://swaribet.shop/live for real-time SWARIBET Live Scores and in-play football odds, or visit https://swaribet.shop/aviator for live crash rounds and instant cashout.',
               },
             },
           ],
@@ -21256,19 +21682,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     group?: 'core' | 'sports' | 'leagues' | 'countries' | 'casino' | 'matches' | 'promos';
   };
 
-  function getSitemapDomains(reqOrigin: string): string[] {
-    let cleanOrigin = String(reqOrigin || '').replace(/\/$/, '').trim();
-    if (cleanOrigin) {
-      if (
-        cleanOrigin.startsWith('http://') &&
-        !cleanOrigin.includes('localhost') &&
-        !cleanOrigin.includes('127.0.0.1')
-      ) {
-        cleanOrigin = `https://${cleanOrigin.slice('http://'.length)}`;
-      }
-      return [cleanOrigin];
-    }
-    return ['https://swaribet.shop'];
+  function getSitemapDomains(_reqOrigin?: string): string[] {
+    return [CANONICAL_SITE_ORIGIN];
   }
 
   function buildLogoImageItem(host: string, contextTitle?: string): SitemapImageItem {
@@ -21555,17 +21970,9 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${body}\n</urlset>\n`;
   }
 
-  // Dynamic robots.txt for search engine crawlers — strictly references sitemaps on the requesting origin
-  app.get('/robots.txt', (req, res) => {
-    const origin = getSitemapDomains(resolveOriginUrl(req))[0];
-    const sitemapUrls = Array.from(
-      new Set([
-        `${origin}/sitemap.xml`,
-        `${origin}/sitemap-index.xml`,
-        `${origin}/sitemap-sports.xml`,
-        `${origin}/sitemap-casino.xml`,
-      ])
-    );
+  // Canonical robots.txt for search engine crawlers under https://swaribet.shop
+  app.get('/robots.txt', (_req, res) => {
+    const origin = CANONICAL_SITE_ORIGIN;
     res
       .status(200)
       .set({
@@ -21586,29 +21993,67 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           'Allow: /logo-512x512.png',
           'Allow: /manifest.webmanifest',
           'Allow: /sitemap.xml',
-          'Allow: /sitemap-index.xml',
-          'Allow: /sitemap-sports.xml',
-          'Allow: /sitemap-casino.xml',
           'Allow: /api/app-icon.png',
           'Allow: /api/og-image.jpg',
           'Allow: /api/ai-post-cover/',
-          'Allow: /images/ai/',
+          'Allow: /images/',
           'Disallow: /api/',
           'Disallow: /admin',
           'Disallow: /admin/',
+          'Disallow: /mybets',
+          'Disallow: /mybets/',
+          'Disallow: /profile',
+          'Disallow: /profile/',
+          'Disallow: /messages',
+          'Disallow: /messages/',
+          'Disallow: /private/',
+          'Disallow: /*?slip=',
+          'Disallow: /*&slip=',
           '',
-          ...sitemapUrls.map((s) => `Sitemap: ${s}`),
+          `Sitemap: ${origin}/sitemap.xml`,
           '',
         ].join('\n')
       );
   });
 
-  // Same-origin sitemap.xml (every <loc> strictly matches the requesting host per Google Sitemaps protocol)
-  app.get('/sitemap.xml', async (req, res) => {
+  // Canonical sitemap.xml strictly under https://swaribet.shop
+  app.get('/sitemap.xml', async (_req, res) => {
     await syncSiteConfigFromFirestore().catch(() => {});
-    const origin = resolveOriginUrl(req);
-    const domains = getSitemapDomains(origin);
-    const allEntries = domains.flatMap((host) => buildPathCatalogForHost(host, 'all'));
+    const host = CANONICAL_SITE_ORIGIN;
+    const baseEntries = buildPathCatalogForHost(host, 'all');
+    const seenLocs = new Set(baseEntries.map((e) => e.loc));
+    const authCandidates: SitemapEntry[] = [
+      {
+        loc: `${host}/login`,
+        pathSuffix: '/login',
+        changefreq: 'weekly',
+        priority: '0.75',
+        images: [buildLogoImageItem(host, 'SWARIBET Login')],
+        label: 'SWARIBET Login',
+        group: 'core',
+      },
+      {
+        loc: `${host}/register`,
+        pathSuffix: '/register',
+        changefreq: 'weekly',
+        priority: '0.75',
+        images: [buildLogoImageItem(host, 'SWARIBET Register')],
+        label: 'Create Account',
+        group: 'core',
+      },
+      {
+        loc: `${host}/sitemap`,
+        pathSuffix: '/sitemap',
+        changefreq: 'daily',
+        priority: '0.70',
+        images: [buildLogoImageItem(host, 'SWARIBET Sitemap')],
+        label: 'SWARIBET Directory',
+        group: 'core',
+      },
+    ];
+    const authEntries = authCandidates.filter((e) => !seenLocs.has(e.loc));
+
+    const allEntries = [...baseEntries, ...authEntries];
     res
       .status(200)
       .set({
@@ -21618,17 +22063,15 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       .send(renderXmlUrlset(allEntries));
   });
 
-  // Same-origin Sitemap Index linking category sitemaps for the requesting host
-  app.get('/sitemap-index.xml', (req, res) => {
-    const origin = getSitemapDomains(resolveOriginUrl(req))[0];
+  // Canonical Sitemap Index
+  app.get('/sitemap-index.xml', (_req, res) => {
+    const origin = CANONICAL_SITE_ORIGIN;
     const today = new Date().toISOString().slice(0, 10);
-    const sitemaps = Array.from(
-      new Set([
-        `${origin}/sitemap.xml`,
-        `${origin}/sitemap-sports.xml`,
-        `${origin}/sitemap-casino.xml`,
-      ])
-    );
+    const sitemaps = [
+      `${origin}/sitemap.xml`,
+      `${origin}/sitemap-sports.xml`,
+      `${origin}/sitemap-casino.xml`,
+    ];
     const body = sitemaps
       .map(
         (loc) =>
@@ -21646,61 +22089,37 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       );
   });
 
-  app.get('/sitemap-www.swaribet.shop.xml', async (req, res) => {
+  // Permanent 301 redirect for any legacy per-domain sitemap aliases to unified /sitemap.xml
+  app.get(
+    ['/sitemap-www.swaribet.shop.xml', '/sitemap-swari.shop.xml', '/sitemap-swaribet.shop.xml'],
+    (_req, res) => {
+      res.redirect(301, `${CANONICAL_SITE_ORIGIN}/sitemap.xml`);
+    }
+  );
+
+  app.get('/sitemap-sports.xml', async (_req, res) => {
     await syncSiteConfigFromFirestore().catch(() => {});
-    const host = getSitemapDomains(resolveOriginUrl(req))[0];
-    const entries = buildPathCatalogForHost(host, 'all');
+    const entries = buildPathCatalogForHost(CANONICAL_SITE_ORIGIN, 'sports');
     res
       .status(200)
       .set({ 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' })
       .send(renderXmlUrlset(entries));
   });
 
-  app.get('/sitemap-swari.shop.xml', async (req, res) => {
+  app.get('/sitemap-casino.xml', async (_req, res) => {
     await syncSiteConfigFromFirestore().catch(() => {});
-    const host = getSitemapDomains(resolveOriginUrl(req))[0];
-    const entries = buildPathCatalogForHost(host, 'all');
+    const entries = buildPathCatalogForHost(CANONICAL_SITE_ORIGIN, 'casino');
     res
       .status(200)
       .set({ 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' })
       .send(renderXmlUrlset(entries));
   });
 
-  app.get('/sitemap-swaribet.shop.xml', async (req, res) => {
+  // Visual HTML Canonical Sitemap Directory (/sitemap and /site-map)
+  app.get(['/sitemap', '/site-map'], async (_req, res) => {
     await syncSiteConfigFromFirestore().catch(() => {});
-    const host = getSitemapDomains(resolveOriginUrl(req))[0];
-    const entries = buildPathCatalogForHost(host, 'all');
-    res
-      .status(200)
-      .set({ 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' })
-      .send(renderXmlUrlset(entries));
-  });
-
-  app.get('/sitemap-sports.xml', async (req, res) => {
-    await syncSiteConfigFromFirestore().catch(() => {});
-    const domains = getSitemapDomains(resolveOriginUrl(req));
-    const entries = domains.flatMap((host) => buildPathCatalogForHost(host, 'sports'));
-    res
-      .status(200)
-      .set({ 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' })
-      .send(renderXmlUrlset(entries));
-  });
-
-  app.get('/sitemap-casino.xml', async (req, res) => {
-    await syncSiteConfigFromFirestore().catch(() => {});
-    const domains = getSitemapDomains(resolveOriginUrl(req));
-    const entries = domains.flatMap((host) => buildPathCatalogForHost(host, 'casino'));
-    res
-      .status(200)
-      .set({ 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=300' })
-      .send(renderXmlUrlset(entries));
-  });
-
-  // Visual HTML Worldwide Sitemap Directory (/sitemap and /site-map)
-  app.get(['/sitemap', '/site-map'], async (req, res) => {
-    await syncSiteConfigFromFirestore().catch(() => {});
-    const origin = resolveOriginUrl(req).replace(/\/$/, '');
-    const siteName = siteConfig.siteName || 'SwariBet';
+    const origin = CANONICAL_SITE_ORIGIN;
+    const siteName = siteConfig.siteName || 'SWARIBET';
     const logoUrl = resolveAbsoluteAssetUrl(origin, DEFAULT_SERVER_LOGO_URL);
     const currentHostEntries = buildPathCatalogForHost(origin, 'all');
 
@@ -21876,18 +22295,32 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       res.status(404).json({ ok: false, error: `API route not found: ${req.method} ${req.path}` });
     });
     app.get('*', async (req, res) => {
+      const distIndexPath = path.join(distPath, 'index.html');
+      if (!fs.existsSync(distIndexPath)) {
+        res.status(200).json({
+          status: 'ok',
+          ok: true,
+          service: 'SWARIBET API',
+          frontendUrl: 'https://swaribet.shop',
+        });
+        return;
+      }
+      const isPrivateSsr =
+        /^\/(admin|mybets|profile|messages)(?:\/|$)/i.test(req.path || '') ||
+        Boolean(req.query.slip);
       res.set({
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
         Pragma: 'no-cache',
         Expires: '0',
+        ...(isPrivateSsr ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
       });
       try {
-        const rawHtml = fs.readFileSync(path.join(distPath, 'index.html'), 'utf8');
+        const rawHtml = fs.readFileSync(distIndexPath, 'utf8');
         const injected = await injectDynamicMetaTags(rawHtml, req);
         res.status(200).end(injected);
       } catch {
-        res.sendFile(path.join(distPath, 'index.html'));
+        res.sendFile(distIndexPath);
       }
     });
   } else {
@@ -21915,6 +22348,9 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         let template = fs.readFileSync(templatePath, 'utf8');
         template = await vite.transformIndexHtml(url, template);
         const injected = await injectDynamicMetaTags(template, req);
+        const isPrivateSsr =
+          /^\/(admin|mybets|profile|messages)(?:\/|$)/i.test(req.path || '') ||
+          Boolean(req.query.slip);
         res
           .status(200)
           .set({
@@ -21922,6 +22358,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
             'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
             Pragma: 'no-cache',
             Expires: '0',
+            ...(isPrivateSsr ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
           })
           .end(injected);
       } catch (e) {

@@ -27,7 +27,7 @@ import {
   sectionMatchesTab,
 } from '../utils/expandedMarkets';
 import { buildApiUrl } from '../utils/apiConfig';
-import { getMatchBetLock, OddsTrendMap } from '../utils/matchRules';
+import { getMatchBetLock, getMatchStatusBadge, OddsTrendMap } from '../utils/matchRules';
 import { safeParseJson } from '../utils/safeFetch';
 import { TeamCrest } from './TeamCrest';
 
@@ -79,6 +79,7 @@ function getDetailTeamKitColor(teamName: string, fallbackHex: string): string {
 
 interface MatchDetailViewProps {
   match: MatchItem;
+  initialDetails?: FootballMatchDetails | null;
   selections: BetSelection[];
   oddsTrends?: OddsTrendMap;
   onToggleSelection: (match: MatchItem, option: OddsOption) => void;
@@ -87,13 +88,19 @@ interface MatchDetailViewProps {
 
 export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
   match,
+  initialDetails = null,
   selections,
   oddsTrends = {},
   onToggleSelection,
   onBack,
 }) => {
+  const lock = getMatchBetLock(match);
+  const statusBadge = getMatchStatusBadge(match);
+  const hasMatchIntelligence = Boolean(
+    match.detailPath || /^ls-[a-z0-9_]+-\d+$/i.test(match.id) || initialDetails
+  );
   const [centerView, setCenterView] = useState<'markets' | 'stats' | 'h2h'>(
-    match.isFinished ? 'stats' : 'markets'
+    lock.locked && hasMatchIntelligence ? 'stats' : 'markets'
   );
   const [activeTab, setActiveTab] = useState<'favourites' | 'all' | ExpandedMarketTab>('all');
   const [marketSearch, setMarketSearch] = useState('');
@@ -101,23 +108,29 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
   const [openOverrides, setOpenOverrides] = useState<Record<string, boolean>>({});
   const [ballPos, setBallPos] = useState({ x: 58, y: 46, zone: 'Midfield Control' });
   const [copiedMatch, setCopiedMatch] = useState(false);
-  const [matchDetails, setMatchDetails] = useState<FootballMatchDetails | null>(null);
+  const [matchDetails, setMatchDetails] = useState<FootballMatchDetails | null>(initialDetails);
   const [detailsLoading, setDetailsLoading] = useState(false);
 
   useEffect(() => {
-    setCenterView(match.isFinished ? 'stats' : 'markets');
+    setCenterView(lock.locked && hasMatchIntelligence ? 'stats' : 'markets');
     setOpenOverrides({});
     setMarketSearch('');
-  }, [match.id, match.isFinished]);
+  }, [match.id, lock.locked, hasMatchIntelligence]);
 
   useEffect(() => {
-    if (!match.detailPath) {
+    if (initialDetails) {
+      setMatchDetails(initialDetails);
+      return;
+    }
+    if (!hasMatchIntelligence) {
       setMatchDetails(null);
       return;
     }
     let cancelled = false;
     setDetailsLoading(true);
-    fetch(buildApiUrl('/api/sportsbook/match-details', { path: match.detailPath }))
+    const params: Record<string, string> = { matchId: match.id };
+    if (match.detailPath) params.path = match.detailPath;
+    fetch(buildApiUrl('/api/sportsbook/match-details', params))
       .then((res) => safeParseJson<FootballMatchDetails>(res))
       .then((json) => {
         if (!cancelled && json?.ok) {
@@ -131,7 +144,7 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [match.detailPath]);
+  }, [match.id, match.detailPath, hasMatchIntelligence, initialDetails]);
 
   const handleShareMatch = async () => {
     const shareUrl = `${window.location.origin}/match/${encodeURIComponent(match.id)}`;
@@ -154,7 +167,6 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
     window.setTimeout(() => setCopiedMatch(false), 2200);
   };
 
-  const lock = getMatchBetLock(match);
   const matchTrends = oddsTrends[match.id] || {};
 
   const lineupNames = useMemo(() => {
@@ -344,6 +356,7 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
       ? `${matchDetails.venue}, ${matchDetails.venueCity}`
       : matchDetails.venue
     : match.venue;
+  const resolvedReferee = matchDetails?.referee || match.referee;
 
   return (
     <div className="flex flex-col gap-5 min-w-0">
@@ -360,19 +373,19 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
           </button>
 
           <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-[#AAB6C8] flex-wrap">
-            {match.isFinished ? (
-              <span className="font-mono font-bold text-slate-700 dark:text-white">
-                {match.liveMinute || 'FT'}
-              </span>
-            ) : match.isLive ? (
-              <span className="inline-flex items-center gap-1.5 font-mono font-bold text-[#EF4444]">
-                LIVE {match.liveMinute}
-              </span>
-            ) : (
-              <span className="font-mono font-semibold text-slate-700 dark:text-white tabular-nums">
-                Starts {match.startTimeLabel || match.kickoff}
-              </span>
-            )}
+            <span
+              className={`inline-flex items-center gap-1.5 font-mono font-bold tabular-nums ${
+                statusBadge.tone === 'live'
+                  ? 'text-[#EF4444]'
+                  : statusBadge.tone === 'closed'
+                  ? 'text-[#FFB020]'
+                  : 'text-slate-700 dark:text-white'
+              }`}
+            >
+              {statusBadge.tone === 'scheduled'
+                ? `Starts ${match.startTimeLabel || match.kickoff}`
+                : statusBadge.label}
+            </span>
             {match.endTimeLabel && !match.isFinished && (
               <>
                 <span aria-hidden="true">·</span>
@@ -402,6 +415,14 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
                 <span className="inline-flex items-center gap-1 text-slate-500 dark:text-[#AAB6C8]">
                   <MapPin className="w-3.5 h-3.5" />
                   <span>{resolvedVenue}</span>
+                </span>
+              </>
+            )}
+            {resolvedReferee && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-slate-500 dark:text-[#AAB6C8]">
+                  Ref: {resolvedReferee}
                 </span>
               </>
             )}
@@ -516,9 +537,9 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
       </div>
 
       {/* Match Center Mode Switcher (Scoreboard / Markets | Statistics | H2H & Lineups) */}
-      {match.detailPath && (
+      {hasMatchIntelligence && (
         <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-200/80 dark:bg-[#101F33] border border-slate-200 dark:border-[#30445F] w-fit max-w-full overflow-x-auto no-scrollbar">
-          {!match.isFinished && (
+          {!lock.locked && (
             <button
               type="button"
               onClick={() => setCenterView('markets')}
@@ -566,12 +587,12 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
         >
           <Lock className="w-4 h-4 shrink-0" />
           <span>
-            Betting is closed for this fixture ({lock.reason}). You can review full match intelligence below.
+            Betting is closed for this fixture ({lock.reason}). Markets are locked.
           </span>
         </div>
       )}
 
-      {centerView === 'stats' && match.detailPath && (
+      {centerView === 'stats' && hasMatchIntelligence && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Match Statistics Card */}
           <div className="lg:col-span-6 rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-4 flex flex-col gap-4">
@@ -736,20 +757,24 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
           {matchDetails && (
             <div className="lg:col-span-12 text-[11px] text-slate-500 dark:text-[#AAB6C8] text-right">
               Match stats &amp; live timeline powered by{' '}
-              <a
-                href="https://sportscore.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[#00B8FF] hover:underline font-semibold"
-              >
-                SportScore
-              </a>
+              {matchDetails.source === 'livescore' ? (
+                <span className="text-[#00B8FF] font-semibold">LiveScore Match Feed</span>
+              ) : (
+                <a
+                  href="https://sportscore.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#00B8FF] hover:underline font-semibold"
+                >
+                  SportScore
+                </a>
+              )}
             </div>
           )}
         </div>
       )}
 
-      {centerView === 'h2h' && match.detailPath && (
+      {centerView === 'h2h' && hasMatchIntelligence && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Head-to-Head History */}
           <div className="lg:col-span-6 rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-4 flex flex-col gap-4">
@@ -886,14 +911,18 @@ export const MatchDetailView: React.FC<MatchDetailViewProps> = ({
           {matchDetails && (
             <div className="lg:col-span-12 text-[11px] text-slate-500 dark:text-[#AAB6C8] text-right">
               Head-to-head &amp; team lineups powered by{' '}
-              <a
-                href="https://sportscore.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[#00B8FF] hover:underline font-semibold"
-              >
-                SportScore
-              </a>
+              {matchDetails.source === 'livescore' ? (
+                <span className="text-[#00B8FF] font-semibold">LiveScore Match Feed</span>
+              ) : (
+                <a
+                  href="https://sportscore.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#00B8FF] hover:underline font-semibold"
+                >
+                  SportScore
+                </a>
+              )}
             </div>
           )}
         </div>

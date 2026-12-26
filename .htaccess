@@ -1,16 +1,44 @@
-
-<IfModule mod_rewrite.c>
-    RewriteEngine On
-    RewriteBase /
-
-    # Allow existing files and folders to load normally
-    RewriteCond %{REQUEST_FILENAME} -f [OR]
-    RewriteCond %{REQUEST_FILENAME} -d
-    RewriteRule ^ - [L]
-
-    # Send all other routes to the React application
-    RewriteRule ^ index.html [L]
-</IfModule>
-
+# SwariBet root Apache rules — canonical 301 redirect to https://swaribet.shop and SPA routing
 Options -Indexes
 DirectoryIndex index.html index.php index.htm
+
+<IfModule mod_mime.c>
+  AddType image/x-icon .ico
+  AddType image/png .png
+  AddType image/webp .webp
+  AddType image/svg+xml .svg
+  AddType application/manifest+json .webmanifest
+  AddType application/xml .xml
+  AddType text/plain .txt
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+
+  RewriteCond %{REQUEST_URI} ^/\.well-known/
+  RewriteRule ^ - [L]
+
+  # Permanent 301 redirect from secondary/alias domains to https://swaribet.shop
+  RewriteCond %{HTTP_HOST} ^(www\.)?swaribet\.gt\.tc(:[0-9]+)?$ [NC,OR]
+  RewriteCond %{HTTP_HOST} ^www\.swaribet\.shop(:[0-9]+)?$ [NC,OR]
+  RewriteCond %{HTTP_HOST} ^(www\.)?swari\.shop(:[0-9]+)?$ [NC]
+  RewriteRule ^(.*)$ https://swaribet.shop/$1 [R=301,L]
+
+  # Force HTTPS on swaribet.shop
+  RewriteCond %{HTTP_HOST} ^swaribet\.shop(:[0-9]+)?$ [NC]
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteRule ^(.*)$ https://swaribet.shop/$1 [R=301,L]
+
+  # Serve existing files and folders directly
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # Never rewrite /api/* paths to index.html
+  RewriteRule ^api(/|$) - [L,R=404]
+
+  # Send clean frontend routes to index.html
+  RewriteRule ^ /index.html [L]
+</IfModule>

@@ -1,5 +1,7 @@
 // SwariBet notification sound (Web Audio chime) + Service Worker lockscreen notification helper
 
+import { buildApiUrl } from './apiConfig';
+
 const NOTIF_SOUND_PREF_KEY = 'swaribet_notif_sound_v1';
 
 let sharedAudioCtx: AudioContext | null = null;
@@ -158,14 +160,17 @@ export async function showLockscreenNotification(opts: {
   }
 
   const resolvedIcon = (() => {
-    const candidate = icon && icon.trim() ? icon.trim() : '/api/app-icon.png?size=192';
+    const candidate = icon && icon.trim() ? icon.trim() : '';
+    if (!candidate) {
+      return buildApiUrl('/api/app-icon.png', { size: 192 });
+    }
     try {
       return new URL(candidate, window.location.origin).href;
     } catch {
-      return `${window.location.origin}/api/app-icon.png?size=192`;
+      return buildApiUrl('/api/app-icon.png', { size: 192 });
     }
   })();
-  const resolvedBadge = `${window.location.origin}/api/app-badge.png?size=96`;
+  const resolvedBadge = buildApiUrl('/api/app-badge.png', { size: 96 });
 
   const notifOptions: NotificationOptions & {
     renotify?: boolean;

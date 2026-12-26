@@ -40,6 +40,21 @@ export interface OddsOption {
   market: MarketGroup | string;
 }
 
+export type FixtureStatus =
+  | 'scheduled'
+  | 'not_started'
+  | 'live'
+  | 'first_half'
+  | 'half_time'
+  | 'second_half'
+  | 'extra_time'
+  | 'penalties'
+  | 'finished'
+  | 'postponed'
+  | 'cancelled'
+  | 'abandoned'
+  | 'suspended';
+
 export interface MatchItem {
   id: string;
   sport: Exclude<SportId, 'all'>;
@@ -54,6 +69,7 @@ export interface MatchItem {
   homeLogo?: string;
   awayLogo?: string;
   venue?: string;
+  referee?: string;
   kickoff: string;
   startTimeMs?: number;
   endTimeMs?: number;
@@ -61,6 +77,8 @@ export interface MatchItem {
   endTimeLabel?: string;
   isLive: boolean;
   isFinished?: boolean;
+  status?: FixtureStatus;
+  statusText?: string;
   liveMinute?: string;
   livePeriod?: string;
   liveStatsSyncedAtMs?: number;
@@ -72,6 +90,7 @@ export interface MatchItem {
   marketCount: number;
   boosted?: boolean;
   source?: string;
+  oddsProvider?: string;
   markets: {
     '1X2': OddsOption[];
     DC: OddsOption[];
@@ -164,6 +183,7 @@ export interface FootballMatchDetails {
   path: string;
   venue?: string;
   venueCity?: string;
+  referee?: string;
   competitionName?: string;
   competitionPath?: string;
   source?: string;

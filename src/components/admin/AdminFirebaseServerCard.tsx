@@ -11,7 +11,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { auth } from '../../firebase';
-import { buildApiUrl } from '../../utils/apiConfig';
+import { buildApiUrl, readApiResponse } from '../../utils/apiConfig';
 
 interface FreeExternalDbStatus {
   turso: { configured: boolean; host: string; tokenSet: boolean };
@@ -66,44 +66,6 @@ interface FirebaseConnectivityResult {
 interface AdminFirebaseServerCardProps {
   defaultProjectId: string;
   onStatusUpdated?: () => void;
-}
-
-async function readApiResponse<T extends Record<string, unknown>>(
-  res: Response
-): Promise<{ data: T | null; errorText: string }> {
-  const raw = await res.text().catch(() => '');
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return {
-      data: null,
-      errorText: `Empty server response (HTTP ${res.status}).`,
-    };
-  }
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(trimmed) as T;
-      const errMsg = typeof parsed?.error === 'string' ? parsed.error : '';
-      return {
-        data: parsed,
-        errorText: errMsg || `Request failed (HTTP ${res.status}).`,
-      };
-    } catch {
-      return {
-        data: null,
-        errorText: `Malformed JSON response from server (HTTP ${res.status}).`,
-      };
-    }
-  }
-  if (trimmed.startsWith('<')) {
-    return {
-      data: null,
-      errorText: `Backend API unreachable (HTTP ${res.status}): received HTML instead of JSON. Static hosting (InfinityFree) cannot execute Node.js APIs; configure VITE_API_BASE_URL to your Node.js backend.`,
-    };
-  }
-  return {
-    data: null,
-    errorText: trimmed.slice(0, 180) || `HTTP ${res.status}`,
-  };
 }
 
 const INITIAL_ENV_FORM = {

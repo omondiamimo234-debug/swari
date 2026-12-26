@@ -115,6 +115,7 @@ import {
   CasinoGame,
   FlashAdvertPoster,
   FootballHubData,
+  FootballMatchDetails,
   JackpotPool,
   LogoHistoryEntry,
   ManualDepositRequest,
@@ -943,6 +944,24 @@ export default function App() {
     readCachedJson<MatchItem[]>(MATCHES_CACHE_KEY, [])
   );
   const [openedExtraMatch, setOpenedExtraMatch] = useState<MatchItem | null>(null);
+  const [matchLookup, setMatchLookup] = useState<{
+    id: string | null;
+    loading: boolean;
+    match: MatchItem | null;
+    details: FootballMatchDetails | null;
+    notFound: boolean;
+    temporaryError: boolean;
+    error: string | null;
+  }>({
+    id: null,
+    loading: false,
+    match: null,
+    details: null,
+    notFound: false,
+    temporaryError: false,
+    error: null,
+  });
+  const [matchRetryNonce, setMatchRetryNonce] = useState(0);
   const [footballHub, setFootballHub] = useState<FootballHubData | null>(null);
   const [oddsTrends, setOddsTrends] = useState<OddsTrendMap>({});
   const [isLoadingFeed, setIsLoadingFeed] = useState<boolean>(
@@ -1019,7 +1038,7 @@ export default function App() {
     if (raw) {
       return withAssetVersion(raw, siteConfig.updatedAtIso);
     }
-    return '/api/app-icon.png?size=192';
+    return buildApiUrl('/api/app-icon.png', { size: 192 });
   }, [siteConfig.appLogoUrl, siteConfig.faviconUrl, siteConfig.logoUrl, siteConfig.updatedAtIso]);
   const resolvedAppIconRef = useRef<string>(resolvedAppIcon);
   resolvedAppIconRef.current = resolvedAppIcon;
@@ -3581,7 +3600,7 @@ export default function App() {
     let evtSource: EventSource | null = null;
     if (typeof EventSource !== 'undefined') {
       try {
-        evtSource = new EventSource('/api/realtime-events');
+        evtSource = new EventSource(buildApiUrl('/api/realtime-events'));
         evtSource.addEventListener('siteConfig', (ev) => {
           if (!active) return;
           try {
@@ -4060,21 +4079,7 @@ export default function App() {
       if (!existingAppleLink) document.head.appendChild(appleLink);
     }
 
-    if (typeof window !== 'undefined' && window.location?.origin) {
-      const currentCanonical = `${window.location.origin}${window.location.pathname || '/'}`;
-      const canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-      if (canonicalLink && canonicalLink.getAttribute('href') !== currentCanonical) {
-        canonicalLink.href = currentCanonical;
-      }
-      const ogUrlMeta = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
-      if (ogUrlMeta && ogUrlMeta.content !== currentCanonical) {
-        ogUrlMeta.content = currentCanonical;
-      }
-    }
-
     if (siteConfig.siteName) {
-      const nextTitle = `${siteConfig.siteName} (Swari Bet) — Sports Betting, Live Odds, Casino & Aviator`;
-      if (document.title !== nextTitle) document.title = nextTitle;
       const appleTitle = document.querySelector<HTMLMetaElement>(
         'meta[name="apple-mobile-web-app-title"]'
       );
@@ -4656,6 +4661,77 @@ export default function App() {
     }, 60_000);
     return () => window.clearInterval(poll);
   }, [fetchLiveMatches]);
+
+  // Single-fixture resolution for /match/:id (supports direct links, refresh, finished/postponed fixtures)
+  useEffect(() => {
+    if (activeSection !== 'match' || !activeMatchId) return;
+    let cancelled = false;
+    setMatchLookup((prev) => ({
+      id: activeMatchId,
+      loading: true,
+      match: prev.id === activeMatchId ? prev.match : null,
+      details: prev.id === activeMatchId ? prev.details : null,
+      notFound: false,
+      temporaryError: false,
+      error: null,
+    }));
+
+    fetch(buildApiUrl(`/api/sportsbook/match/${encodeURIComponent(activeMatchId)}`))
+      .then(async (res) => {
+        const json = await safeParseJson<{
+          ok?: boolean;
+          match?: MatchItem;
+          details?: FootballMatchDetails | null;
+          notFound?: boolean;
+          temporaryError?: boolean;
+          error?: string;
+        }>(res);
+        if (cancelled) return;
+        if (res.ok && json?.ok && json.match) {
+          setMatchLookup({
+            id: activeMatchId,
+            loading: false,
+            match: json.match,
+            details: json.details || null,
+            notFound: false,
+            temporaryError: false,
+            error: null,
+          });
+          setOpenedExtraMatch(json.match);
+          return;
+        }
+        const isNotFound = res.status === 404 || Boolean(json?.notFound);
+        setMatchLookup((prev) => ({
+          id: activeMatchId,
+          loading: false,
+          match: prev.id === activeMatchId ? prev.match : null,
+          details: prev.id === activeMatchId ? prev.details : null,
+          notFound: isNotFound,
+          temporaryError: !isNotFound,
+          error:
+            json?.error ||
+            (isNotFound
+              ? 'This fixture could not be found.'
+              : 'Live fixture details are temporarily unavailable. Please try again.'),
+        }));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setMatchLookup((prev) => ({
+          id: activeMatchId,
+          loading: false,
+          match: prev.id === activeMatchId ? prev.match : null,
+          details: prev.id === activeMatchId ? prev.details : null,
+          notFound: false,
+          temporaryError: true,
+          error: 'Network error loading fixture details. Please try again.',
+        }));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, activeMatchId, matchRetryNonce]);
 
   // Betika-style auto-updating live odds ticker once games have started (unlocked live games only)
   useEffect(() => {
@@ -6446,11 +6522,23 @@ export default function App() {
     }
     if (activeSelections.length === 0) return 'No selections in slip.';
     const lockedSelection = activeSelections.find((sel) => {
-      const match = matches.find((m) => m.id === sel.matchId);
+      const match =
+        matches.find((m) => m.id === sel.matchId) ||
+        (openedExtraMatch && openedExtraMatch.id === sel.matchId ? openedExtraMatch : undefined) ||
+        (matchLookup.match && matchLookup.match.id === sel.matchId ? matchLookup.match : undefined);
       return match ? getMatchBetLock(match).locked : false;
     });
     if (lockedSelection) {
-      return `Market closed for ${lockedSelection.matchLabel} (match finished).`;
+      const lockedMatch =
+        matches.find((m) => m.id === lockedSelection.matchId) ||
+        (openedExtraMatch && openedExtraMatch.id === lockedSelection.matchId
+          ? openedExtraMatch
+          : undefined) ||
+        (matchLookup.match && matchLookup.match.id === lockedSelection.matchId
+          ? matchLookup.match
+          : undefined);
+      const lockInfo = lockedMatch ? getMatchBetLock(lockedMatch) : null;
+      return `Market closed for ${lockedSelection.matchLabel}${lockInfo?.reason ? ` (${lockInfo.reason})` : ''}.`;
     }
     if (activeSelections.length > 25) return 'Maximum 25 selections allowed per ticket.';
     if (stake < 10) return 'Minimum stake is KSh 10.';
@@ -6665,7 +6753,10 @@ export default function App() {
               ticketCode,
               placedAt,
               type: ticketType,
-              selections: ticketSelections,
+              selections: boundedSelections.map((s, idx) => ({
+                ...ticketSelections[idx],
+                matchId: s.matchId,
+              })),
               stake: safeStake,
               bonusAmount: safeBonusAmount,
               potentialWin: safePotentialWin,
@@ -7713,14 +7804,121 @@ export default function App() {
     activeSection === 'match' ||
     activeSection === 'virtual';
 
-  const activeMatch = useMemo(
-    () =>
-      activeMatchId
-        ? matches.find((m) => m.id === activeMatchId) ||
-          (openedExtraMatch && openedExtraMatch.id === activeMatchId ? openedExtraMatch : null)
-        : null,
-    [activeMatchId, matches, openedExtraMatch]
-  );
+  const activeMatch = useMemo(() => {
+    if (!activeMatchId) return null;
+    const fromSlate = matches.find((m) => m.id === activeMatchId);
+    if (fromSlate) return fromSlate;
+    if (openedExtraMatch && openedExtraMatch.id === activeMatchId) return openedExtraMatch;
+    if (matchLookup.id === activeMatchId && matchLookup.match) return matchLookup.match;
+    return null;
+  }, [activeMatchId, matches, openedExtraMatch, matchLookup]);
+
+  // Dynamic canonical (https://swaribet.shop), SEO title/description, and private noindex rules
+  useEffect(() => {
+    const brand = siteConfig.siteName || 'SWARIBET';
+    const canonicalHost = 'https://swaribet.shop';
+    const rawSearch = typeof window !== 'undefined' ? window.location.search : '';
+    const hasSlipParam = /(?:^|[?&])slip=/i.test(rawSearch);
+
+    let path = '/';
+    let title = `${brand} (Swari Bet) — Kenya Sports Betting, Live Scores, Casino & Aviator`;
+    let description =
+      'SWARIBET (SWARI BET) is Kenya online sportsbook, live football odds, live scores, Aviator crash game, jackpots and casino games with M-Pesa deposits.';
+    let isPrivate = hasSlipParam;
+
+    if (activeSection === 'match' && activeMatch) {
+      path = `/match/${encodeURIComponent(activeMatch.id)}`;
+      const scoreText =
+        activeMatch.isLive || activeMatch.isFinished
+          ? ` (${activeMatch.homeScore ?? 0}-${activeMatch.awayScore ?? 0})`
+          : '';
+      title = `${activeMatch.homeTeam} vs ${activeMatch.awayTeam}${scoreText} | ${activeMatch.league} | ${brand}`;
+      description = `${activeMatch.homeTeam} vs ${activeMatch.awayTeam} in ${activeMatch.league} on SWARIBET: live score, match statistics, lineups and markets.`;
+    } else if (activeSection === 'match' && activeMatchId) {
+      path = `/match/${encodeURIComponent(activeMatchId)}`;
+      title = `Match Center | ${brand} Football & Live Scores`;
+    } else if (activeSection === 'aviator' || activeCasinoGame) {
+      const game = activeCasinoGame;
+      path = game?.playPath || '/aviator';
+      title =
+        game && !game.isFlagshipAviator
+          ? `${game.title} — Play at ${brand} Casino Kenya`
+          : `SWARIBET Aviator — Play Crash Game & Instant Cashout | Swari Bet`;
+      description = game
+        ? `Play ${game.title} on SWARIBET Casino with instant M-Pesa wallet settlements.`
+        : 'Play SWARIBET Aviator crash game online in Kenya with live rounds and fast payouts.';
+    } else if (activeSection === 'live') {
+      path = '/live';
+      title = `SWARIBET Live Scores & In-Play Betting Odds | Swari Bet`;
+      description = 'Follow SWARIBET Live Scores, real-time football match trackers, and in-play odds across global leagues.';
+    } else if (activeSection === 'casino') {
+      path = '/casino';
+      title = `SWARIBET Casino — Slots, Aviator, Crash & Table Games`;
+      description = 'Explore SWARIBET Casino games including Aviator, slots, roulette, blackjack and instant-win titles.';
+    } else if (activeSection === 'jackpots') {
+      path = '/jackpot';
+      title = `SWARIBET Jackpots — Mega & Daily Football Jackpots Kenya`;
+      description = 'Enter weekly Mega and Daily football jackpots on SWARIBET Kenya.';
+    } else if (activeSection === 'virtual') {
+      path = '/virtuals';
+      title = `SWARIBET Virtual Sports — Instant Virtual Football`;
+      description = 'Play 24/7 virtual football leagues with fast settlements on SWARIBET.';
+    } else if (activeSection === 'login') {
+      path = '/login';
+      title = `SWARIBET Login & Register — Swari Bet Account Kenya`;
+      description = 'Sign in or create your SWARIBET (SWARI BET) account to bet on football, live matches, casino and Aviator.';
+    } else if (
+      activeSection === 'admin' ||
+      activeSection === 'mybets' ||
+      activeSection === 'profile' ||
+      activeSection === 'messages'
+    ) {
+      isPrivate = true;
+      path = `/${activeSection}`;
+      title = `${activeSection.charAt(0).toUpperCase() + activeSection.slice(1)} | ${brand}`;
+    } else if (activeSection === 'sports' && selectedSport && selectedSport !== 'all') {
+      path = `/?sport=${encodeURIComponent(selectedSport)}`;
+      const sportName = selectedSport.charAt(0).toUpperCase() + selectedSport.slice(1);
+      title = `SWARIBET ${sportName} Betting & Live Odds | Swari Bet Kenya`;
+      description = `Bet on ${sportName} matches, today fixtures and live scores on SWARIBET Sports Betting.`;
+    }
+
+    const canonicalUrl = `${canonicalHost}${path}`;
+    if (document.title !== title) document.title = title;
+
+    const setMeta = (selector: string, attrName: 'name' | 'property', key: string, content: string) => {
+      let el = document.querySelector<HTMLMetaElement>(selector);
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attrName, key);
+        document.head.appendChild(el);
+      }
+      if (el.content !== content) el.content = content;
+    };
+
+    setMeta('meta[name="description"]', 'name', 'description', description);
+    setMeta(
+      'meta[name="robots"]',
+      'name',
+      'robots',
+      isPrivate ? 'noindex, nofollow' : 'index, follow, max-image-preview:large, max-snippet:-1'
+    );
+    setMeta('meta[property="og:title"]', 'property', 'og:title', title);
+    setMeta('meta[property="og:description"]', 'property', 'og:description', description);
+    setMeta('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
+    setMeta('meta[name="twitter:title"]', 'name', 'twitter:title', title);
+    setMeta('meta[name="twitter:description"]', 'name', 'twitter:description', description);
+
+    let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.rel = 'canonical';
+      document.head.appendChild(canonicalLink);
+    }
+    if (canonicalLink.getAttribute('href') !== canonicalUrl) {
+      canonicalLink.href = canonicalUrl;
+    }
+  }, [activeSection, activeCasinoGame, activeMatch, activeMatchId, selectedSport, siteConfig.siteName]);
 
   const sharedPoster = useMemo(() => {
     if (!sharedPosterId) return null;
@@ -8014,7 +8212,10 @@ export default function App() {
                 setSearchQuery('');
               }}
               onToggleSelection={handleToggleSelection}
-              onOpenMatch={(m) => navigateTo('match', null, undefined, m.id)}
+              onOpenMatch={(m) => {
+                setOpenedExtraMatch(m);
+                navigateTo('match', null, undefined, m.id);
+              }}
               onOpenCasinoGame={(g) =>
                 navigateTo(g.isFlagshipAviator ? 'aviator' : 'casino', g)
               }
@@ -8039,6 +8240,7 @@ export default function App() {
               <Suspense fallback={null}>
                 <MatchDetailView
                   match={activeMatch}
+                  initialDetails={matchLookup.id === activeMatch.id ? matchLookup.details : null}
                   selections={selections}
                   oddsTrends={oddsTrends}
                   onToggleSelection={handleToggleSelection}
@@ -8047,16 +8249,51 @@ export default function App() {
               </Suspense>
             ) : (
               <div className="rounded-xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-8 text-center flex flex-col items-center gap-3">
-                <p className="text-sm font-semibold text-slate-800 dark:text-white">
-                  {isLoadingFeed ? 'Loading match markets...' : 'This fixture is no longer active.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => navigateTo('sports', null)}
-                  className="sb-btn-lime px-4 py-2 rounded-lg text-xs cursor-pointer"
-                >
-                  Back to Sportsbook
-                </button>
+                {isLoadingFeed ||
+                matchLookup.loading ||
+                (Boolean(activeMatchId) &&
+                  matchLookup.id !== activeMatchId &&
+                  !matchLookup.notFound &&
+                  !matchLookup.temporaryError) ? (
+                  <p className="text-sm font-semibold text-slate-800 dark:text-white">
+                    Loading fixture markets and match details...
+                  </p>
+                ) : matchLookup.temporaryError ? (
+                  <>
+                    <p className="text-sm font-semibold text-slate-800 dark:text-white">
+                      {matchLookup.error || 'Live fixture details are temporarily unavailable.'}
+                    </p>
+                    <div className="flex items-center gap-2 flex-wrap justify-center">
+                      <button
+                        type="button"
+                        onClick={() => setMatchRetryNonce((n) => n + 1)}
+                        className="sb-btn-lime px-4 py-2 rounded-lg text-xs cursor-pointer"
+                      >
+                        Retry Fixture
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('sports', null)}
+                        className="px-4 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] text-xs font-semibold text-slate-700 dark:text-white cursor-pointer"
+                      >
+                        Back to Sportsbook
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-sm font-semibold text-slate-800 dark:text-white">
+                      {matchLookup.error || 'This fixture is unavailable or could not be found.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('sports', null)}
+                      className="sb-btn-lime px-4 py-2 rounded-lg text-xs cursor-pointer"
+                    >
+                      Back to Sportsbook
+                    </button>
+                  </>
+                )}
               </div>
             )
           )}

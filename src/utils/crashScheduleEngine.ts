@@ -9,6 +9,7 @@ import {
   ServerPublicCrashState,
   verifyCrashedRoundServer,
 } from './casinoControlClient';
+import { buildApiUrl } from './apiConfig';
 
 export type CrashRoundPhase = 'waiting' | 'flying' | 'crashed';
 
@@ -155,7 +156,7 @@ export function startCrashStream(gameId: string): () => void {
 
   const viewerId = getCrashViewerId();
   const qs = viewerId ? `?viewerId=${encodeURIComponent(viewerId)}` : '';
-  const es = new EventSource(`/api/crash/stream/${encodeURIComponent(gameId)}${qs}`);
+  const es = new EventSource(buildApiUrl(`/api/crash/stream/${encodeURIComponent(gameId)}${qs}`));
 
   es.addEventListener('crashState', (ev) => {
     try {

@@ -294,6 +294,8 @@ function buildFinishedMatchItem(r: FootballResultItem): MatchItem {
     startTimeLabel: r.startTimeLabel,
     isLive: false,
     isFinished: true,
+    status: 'finished',
+    statusText: r.statusText || 'FT',
     liveMinute: r.statusText || 'FT',
     homeScore: r.homeScore,
     awayScore: r.awayScore,

@@ -10,11 +10,18 @@ Allow: /logo-512x512.png
 Allow: /swaribet-logo.png
 Allow: /manifest.webmanifest
 Allow: /sitemap.xml
-Allow: /sitemap-*.xml
 Allow: /images/
 Disallow: /api/
 Disallow: /admin
 Disallow: /admin/
+Disallow: /mybets
+Disallow: /mybets/
+Disallow: /profile
+Disallow: /profile/
+Disallow: /messages
+Disallow: /messages/
 Disallow: /private/
+Disallow: /*?slip=
+Disallow: /*&slip=
 
-Sitemap: https://swaribet.gt.tc/sitemap.xml
+Sitemap: https://swaribet.shop/sitemap.xml

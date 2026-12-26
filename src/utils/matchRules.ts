@@ -14,30 +14,74 @@ export function parseLiveMinuteNumber(liveMinute?: string): number | null {
   return Number.isFinite(val) ? val : null;
 }
 
+const CLOSED_STATUS_SET = new Set([
+  'finished',
+  'postponed',
+  'cancelled',
+  'abandoned',
+  'suspended',
+]);
+
 export function getMatchBetLock(match: MatchItem): { locked: boolean; reason?: string } {
-  if (match.isFinished) {
-    return { locked: true, reason: 'Match finished (FT)' };
+  const st = String(match.status || '').toLowerCase();
+  if (match.isFinished || st === 'finished') {
+    return { locked: true, reason: `Match finished (${match.statusText || match.liveMinute || 'FT'})` };
   }
-  if (match.isLive) {
-    const raw = (match.liveMinute || '').trim().toUpperCase();
-    // Stay OPEN throughout 1st half, Half Time (HT), 2nd half, and late minutes — lock only when officially finished/ended
-    if (
-      raw === 'FT' ||
-      raw === 'AET' ||
-      raw === 'AP' ||
-      raw === 'PEN' ||
-      raw.includes('FIN') ||
-      raw.includes('END') ||
-      raw.includes('POSTP') ||
-      raw.includes('CANC') ||
-      raw.includes('ABAND')
-    ) {
-      return { locked: true, reason: `Match closed (${match.liveMinute})` };
-    }
-    return { locked: false };
+  if (st === 'postponed') {
+    return { locked: true, reason: 'Match postponed' };
+  }
+  if (st === 'cancelled') {
+    return { locked: true, reason: 'Match cancelled' };
+  }
+  if (st === 'abandoned') {
+    return { locked: true, reason: 'Match abandoned' };
+  }
+  if (st === 'suspended') {
+    return { locked: true, reason: 'Match suspended' };
+  }
+
+  const rawText = `${match.statusText || ''} ${match.liveMinute || ''}`.trim().toUpperCase();
+  if (
+    rawText === 'FT' ||
+    rawText === 'AET' ||
+    rawText === 'AP' ||
+    rawText === 'PEN' ||
+    /\b(FT|AET|ENDED|FINAL|FINISHED|POSTP|POSTPONED|CANC|CANCELLED|CANCELED|ABAND|ABANDONED|SUSP|SUSPENDED|AWARDED|WALKOVER)\b/.test(
+      rawText
+    )
+  ) {
+    return { locked: true, reason: `Market closed (${match.statusText || match.liveMinute || st || 'Closed'})` };
+  }
+
+  if (CLOSED_STATUS_SET.has(st)) {
+    return { locked: true, reason: `Market closed (${st})` };
   }
 
   return { locked: false };
+}
+
+export function getMatchStatusBadge(match: MatchItem): {
+  label: string;
+  tone: 'live' | 'finished' | 'closed' | 'scheduled';
+} {
+  const st = String(match.status || '').toLowerCase();
+  if (match.isFinished || st === 'finished') {
+    return { label: `Finished · ${match.statusText || match.liveMinute || 'FT'}`, tone: 'finished' };
+  }
+  if (st === 'postponed') return { label: 'Postponed', tone: 'closed' };
+  if (st === 'cancelled') return { label: 'Cancelled', tone: 'closed' };
+  if (st === 'abandoned') return { label: 'Abandoned', tone: 'closed' };
+  if (st === 'suspended') return { label: 'Suspended', tone: 'closed' };
+  if (st === 'half_time') return { label: 'Half Time', tone: 'live' };
+  if (st === 'first_half') return { label: `1st Half · ${match.liveMinute || 'LIVE'}`, tone: 'live' };
+  if (st === 'second_half') return { label: `2nd Half · ${match.liveMinute || 'LIVE'}`, tone: 'live' };
+  if (st === 'extra_time') return { label: `Extra Time · ${match.liveMinute || 'ET'}`, tone: 'live' };
+  if (st === 'penalties') return { label: 'Penalties', tone: 'live' };
+  if (match.isLive || st === 'live') {
+    return { label: `LIVE · ${match.liveMinute || match.livePeriod || 'In Play'}`, tone: 'live' };
+  }
+  if (st === 'not_started') return { label: 'Not Started', tone: 'scheduled' };
+  return { label: 'Scheduled', tone: 'scheduled' };
 }
 
 function clampOdd(n: number): number {

@@ -1,9 +1,12 @@
-# SwariBet InfinityFree / Apache static hosting rules for clean URLs, SEO & favicons
+# SwariBet InfinityFree / Apache static hosting rules for canonical domain 301 redirect, clean URLs, SEO & favicons
 Options -Indexes
+DirectoryIndex index.html index.php index.htm
 
 <IfModule mod_mime.c>
   AddType image/x-icon .ico
   AddType image/png .png
+  AddType image/webp .webp
+  AddType image/svg+xml .svg
   AddType application/manifest+json .webmanifest
   AddType application/xml .xml
   AddType text/plain .txt
@@ -13,26 +16,26 @@ Options -Indexes
   RewriteEngine On
   RewriteBase /
 
-  # Block direct access to any private/dot directories if present
+  # Block direct access to private/dot directories
   RewriteRule ^(private|\.data|\.git)(/|$) - [F,L]
 
-  # Serve domain-specific sitemap.xml and robots.txt when hosted statically across multiple domains
+  # Keep ACME / SSL verification paths accessible
+  RewriteCond %{REQUEST_URI} ^/\.well-known/
+  RewriteRule ^ - [L]
+
+  # Permanent 301 redirect from secondary/alias domains to primary canonical domain https://swaribet.shop
+  RewriteCond %{HTTP_HOST} ^(www\.)?swaribet\.gt\.tc(:[0-9]+)?$ [NC,OR]
+  RewriteCond %{HTTP_HOST} ^www\.swaribet\.shop(:[0-9]+)?$ [NC,OR]
+  RewriteCond %{HTTP_HOST} ^(www\.)?swari\.shop(:[0-9]+)?$ [NC]
+  RewriteRule ^(.*)$ https://swaribet.shop/$1 [R=301,L]
+
+  # Force HTTPS on primary domain when HTTP is requested behind Apache
   RewriteCond %{HTTP_HOST} ^swaribet\.shop(:[0-9]+)?$ [NC]
-  RewriteRule ^sitemap\.xml$ /sitemap-swaribet.shop.xml [L]
-  RewriteCond %{HTTP_HOST} ^swaribet\.shop(:[0-9]+)?$ [NC]
-  RewriteRule ^robots\.txt$ /robots-swaribet.shop.txt [L]
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteRule ^(.*)$ https://swaribet.shop/$1 [R=301,L]
 
-  RewriteCond %{HTTP_HOST} ^www\.swaribet\.shop(:[0-9]+)?$ [NC]
-  RewriteRule ^sitemap\.xml$ /sitemap-www.swaribet.shop.xml [L]
-  RewriteCond %{HTTP_HOST} ^www\.swaribet\.shop(:[0-9]+)?$ [NC]
-  RewriteRule ^robots\.txt$ /robots-www.swaribet.shop.txt [L]
-
-  RewriteCond %{HTTP_HOST} ^(?:www\.)?swari\.shop(:[0-9]+)?$ [NC]
-  RewriteRule ^sitemap\.xml$ /sitemap-swari.shop.xml [L]
-  RewriteCond %{HTTP_HOST} ^(?:www\.)?swari\.shop(:[0-9]+)?$ [NC]
-  RewriteRule ^robots\.txt$ /robots-swari.shop.txt [L]
-
-  # Serve existing files and directories directly (favicons, robots.txt, sitemap.xml, assets)
+  # Serve existing files and directories directly (favicons, robots.txt, sitemap.xml, ads.txt, assets)
   RewriteCond %{REQUEST_FILENAME} -f [OR]
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteRule ^ - [L]
@@ -40,6 +43,6 @@ Options -Indexes
   # Never rewrite /api/* paths to index.html
   RewriteRule ^api(/|$) - [L,R=404]
 
-  # Route clean frontend pages (/aviator, /casino, /live, /jackpots, /virtuals) to index.html
-  RewriteRule . /index.html [L]
+  # Route clean SPA paths (/sports, /live, /match/:id, /aviator, /casino, /jackpot, /virtuals, /login, /register)
+  RewriteRule ^ /index.html [L]
 </IfModule>

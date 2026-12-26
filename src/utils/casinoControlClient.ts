@@ -7,6 +7,7 @@ import {
   CasinoWalletMode,
 } from '../types/sportsbook';
 import { safeFetchJson } from './safeFetch';
+import { buildApiUrl } from './apiConfig';
 
 const DEFAULT_PUBLIC_CONFIG: CasinoPublicConfig = {
   globalMode: 'balanced',
@@ -277,16 +278,17 @@ export function sendCrashPresence(gameId: string, leave = false): void {
   const viewerId = getCrashViewerId();
   if (!viewerId) return;
   const bodyStr = JSON.stringify({ gameId, viewerId, leave });
+  const presenceUrl = buildApiUrl('/api/crash/presence');
   if (leave && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
     try {
       const blob = new Blob([bodyStr], { type: 'text/plain' });
-      navigator.sendBeacon('/api/crash/presence', blob);
+      navigator.sendBeacon(presenceUrl, blob);
       return;
     } catch {
       // Fallback to fetch keepalive below
     }
   }
-  void fetch('/api/crash/presence', {
+  void fetch(presenceUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: bodyStr,

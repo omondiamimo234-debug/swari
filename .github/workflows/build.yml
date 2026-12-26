@@ -1,5 +1,5 @@
 
-name: WARIBET Build and Deploy
+name: WARIBET Build and Deploy to InfinityFree
 
 on:
   push:
@@ -29,10 +29,12 @@ jobs:
       - name: Build WARIBET
         run: npm run build
 
-      - name: Verify build output
-        run: test -f dist/index.html
+      - name: Verify production website
+        run: |
+          test -f dist/index.html
+          echo "WARIBET production build is ready."
 
-      - name: Deploy to InfinityFree (Test Mode)
+      - name: Deploy to InfinityFree
         uses: SamKirkland/FTP-Deploy-Action@v4.4.0
         with:
           server: ${{ secrets.FTP_SERVER }}
@@ -41,6 +43,6 @@ jobs:
           protocol: ftp
           port: 21
           local-dir: dist/
-          server-dir: /htdocs/
+          server-dir: /swaribet.gt.tc/htdocs/
           dry-run: false
           dangerous-clean-slate: false

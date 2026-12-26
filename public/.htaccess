@@ -26,7 +26,7 @@ DirectoryIndex index.html index.php index.htm
 
   # Block direct access to private/dot directories and internal PHP bootstrap/vault files
   RewriteRule ^(private|\.data|\.git)(/|$) - [F,L]
-  RewriteRule ^api/admin/firebase/(_bootstrap\.php|.*\.vault\.php|.*\.json|.*\.key)$ - [F,L]
+  RewriteRule ^api/admin/(firebase|integrations)/(_bootstrap\.php|.*\.vault\.php|.*\.json|.*\.key)$ - [F,L]
 
   # Keep ACME / SSL verification paths accessible
   RewriteCond %{REQUEST_URI} ^/\.well-known/

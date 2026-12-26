@@ -75,6 +75,11 @@ import { AdminPushDashboard } from './admin/AdminPushDashboard';
 import { buildApiUrl, readApiResponse, subscribeApiBaseUrlChange } from '../utils/apiConfig';
 import { callFirebaseConfigApi } from '../utils/firebaseConfigApi';
 import {
+  detectServerOutboundIpApi,
+  isValidPublicIpLiteral,
+  type OutboundIpDetectionResult,
+} from '../utils/outboundIpApi';
+import {
   AdminApiIntegrations,
   AdminDepositAccount,
   DepositAccountMethodType,
@@ -286,8 +291,11 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   const [testingSports, setTestingSports] = useState(false);
   const [togglingGateway, setTogglingGateway] = useState<PaymentProviderId | null>(null);
   const [outboundIp, setOutboundIp] = useState<string>('');
+  const [outboundIpMeta, setOutboundIpMeta] = useState<OutboundIpDetectionResult | null>(null);
   const [outboundIpLoading, setOutboundIpLoading] = useState(false);
-  const [outboundIpError, setOutboundIpError] = useState<string>('');
+  const [outboundIpError, setOutboundIpError] = useState<string>(
+    'Checking server outbound IP… Click Refresh to run a live check.'
+  );
   const [outboundIpCopied, setOutboundIpCopied] = useState(false);
   const outboundIpAttemptedRef = useRef(false);
 
@@ -1504,32 +1512,37 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
   };
 
   const fetchOutboundIp = useCallback(async (forceRefresh = false) => {
-    const token = await auth.currentUser?.getIdToken();
-    if (!token) return;
+    const token = await auth.currentUser?.getIdToken().catch(() => '');
+    if (!token) {
+      setOutboundIp('');
+      setOutboundIpMeta(null);
+      setOutboundIpError(
+        'Administrator Google Sign-In session is required before querying the server outbound IP.'
+      );
+      return;
+    }
     setOutboundIpLoading(true);
     setOutboundIpError('');
     try {
-      const res = await fetch(
-        `/api/admin/integrations/outbound-ip${forceRefresh ? '?refresh=1' : ''}`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
-        }
-      );
-      const parsed = await readApiResponse<{
-        ok?: boolean;
-        ip?: string;
-        error?: string;
-      }>(res);
-      if (parsed.data?.ip) {
-        setOutboundIp(parsed.data.ip);
+      const result = await detectServerOutboundIpApi(token, forceRefresh);
+      setOutboundIpMeta(result);
+      if (result.ok && isValidPublicIpLiteral(result.ip)) {
+        setOutboundIp(result.ip);
+        setOutboundIpError('');
       } else {
+        setOutboundIp('');
         setOutboundIpError(
-          parsed.data?.error || parsed.errorText || 'Could not detect server outbound IP.'
+          result.errorText ||
+            'Outbound server IP could not be verified from permitted HTTPS IP detection services.'
         );
       }
-    } catch {
-      setOutboundIpError('Network error detecting server outbound IP.');
+    } catch (err) {
+      setOutboundIp('');
+      setOutboundIpError(
+        err instanceof Error && err.message
+          ? `Network error detecting server outbound IP: ${err.message}`
+          : 'Network error reaching the server outbound IP detection endpoint.'
+      );
     } finally {
       setOutboundIpLoading(false);
     }
@@ -1539,24 +1552,42 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     if (
       tab === 'integrations' &&
       gatewayTab === 'sasapay' &&
-      !outboundIpAttemptedRef.current &&
-      !outboundIp &&
-      !outboundIpLoading &&
-      !outboundIpError
+      !outboundIpAttemptedRef.current
     ) {
       outboundIpAttemptedRef.current = true;
       void fetchOutboundIp(false);
     }
-  }, [tab, gatewayTab, outboundIp, outboundIpLoading, outboundIpError, fetchOutboundIp]);
+  }, [tab, gatewayTab, fetchOutboundIp]);
 
   const handleCopyOutboundIp = async () => {
-    if (!outboundIp) return;
+    if (!outboundIp || !isValidPublicIpLiteral(outboundIp)) return;
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(outboundIp);
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(outboundIp);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const el = document.createElement('textarea');
+        el.value = outboundIp;
+        el.setAttribute('readonly', '');
+        el.style.position = 'fixed';
+        el.style.left = '-9999px';
+        document.body.appendChild(el);
+        el.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(el);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
       setOutboundIpCopied(true);
       window.setTimeout(() => setOutboundIpCopied(false), 2000);
-    } catch {
-      // Clipboard unavailable
     }
   };
 
@@ -1566,7 +1597,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     const activeGw = paymentForm.gateways[gatewayTab];
     const res = await onTestPaymentApi(activeGw);
     setTestingPay(false);
-    if (res.outboundIp) {
+    if (res.outboundIp && isValidPublicIpLiteral(res.outboundIp)) {
       setOutboundIp(res.outboundIp);
       setOutboundIpError('');
     }
@@ -5224,17 +5255,38 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                         <div className="rounded-lg border border-[#22C55E]/30 bg-[#22C55E]/10 px-3 py-2.5 text-[11px] text-emerald-800 dark:text-white leading-relaxed">
                           <strong className="text-[#22C55E]">Real-Time M-Pesa STK &amp; Strict Payout Guard:</strong> Deposits send an M-Pesa PIN prompt immediately and wait until SasaPay confirms real payment before crediting the player&apos;s wallet. Withdrawals strictly block any amount above the player&apos;s confirmed real cash balance.
                         </div>
-                        <div className="rounded-lg border border-[#FFB020]/35 bg-[#FFB020]/10 px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="rounded-lg border border-[#FFB020]/35 bg-[#FFB020]/10 px-3 py-2.5 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
                           <div className="min-w-0">
                             <div className="text-[11px] font-bold text-amber-800 dark:text-[#FFB020]">
                               Server Outbound IP to Whitelist in SasaPay
                             </div>
                             <div className="text-[11px] text-amber-900/80 dark:text-[#AAB6C8] mt-0.5 leading-snug">
-                              Add this IP to your SasaPay Developer Portal IP whitelist if Client ID/Secret returns Unauthorized. Cloud hosting IPs can rotate unless routed via a static egress IP.
+                              Add this verified server outbound IP to your SasaPay Developer Portal IP whitelist if Client ID/Secret returns Unauthorized. Visitor browser IPs are never used.
                             </div>
-                            {outboundIpError && !outboundIp && (
-                              <div className="text-[11px] text-[#EF4444] mt-1">
-                                {outboundIpError}
+                            {outboundIp && (
+                              <div className="text-[11px] text-emerald-700 dark:text-[#22C55E] mt-1 font-medium">
+                                Verified via {outboundIpMeta?.source || 'HTTPS lookup'} (
+                                {outboundIpMeta?.runtime === 'infinityfree_php'
+                                  ? 'InfinityFree PHP server'
+                                  : 'Node.js backend'}
+                                )
+                                {outboundIpMeta?.checkedAtIso
+                                  ? ` · ${new Date(outboundIpMeta.checkedAtIso).toLocaleTimeString()}`
+                                  : ''}
+                              </div>
+                            )}
+                            {outboundIp && outboundIpMeta?.sharedHostingNotice && (
+                              <div className="text-[11px] text-amber-800 dark:text-[#FFB020] mt-1 leading-snug">
+                                {outboundIpMeta.sharedHostingNotice}
+                              </div>
+                            )}
+                            {!outboundIp && !outboundIpLoading && (
+                              <div
+                                role="alert"
+                                className="text-[11px] text-[#EF4444] mt-1.5 font-medium leading-snug"
+                              >
+                                {outboundIpError ||
+                                  'Server outbound IP could not be verified: outbound HTTPS detection failed or was blocked by this host.'}
                               </div>
                             )}
                           </div>
@@ -5242,11 +5294,15 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                             <code className="px-2.5 py-1.5 rounded-md border border-[#FFB020]/35 bg-white dark:bg-[#071426] text-xs font-mono font-bold text-slate-900 dark:text-white select-all">
                               {outboundIpLoading && !outboundIp
                                 ? 'Detecting…'
-                                : outboundIp || 'Unavailable'}
+                                : outboundIp
+                                ? outboundIp
+                                : outboundIpMeta?.requiresSeparateBackend
+                                ? 'Outbound Blocked'
+                                : 'Detection Failed'}
                             </code>
                             <button
                               type="button"
-                              disabled={!outboundIp}
+                              disabled={!outboundIp || !isValidPublicIpLiteral(outboundIp)}
                               onClick={() => void handleCopyOutboundIp()}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#FFB020] hover:bg-[#ffc04d] disabled:opacity-50 text-[#071426] text-[11px] font-bold cursor-pointer"
                             >

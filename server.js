@@ -25417,12 +25417,23 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
     if (!clean || clean.length > 64) return false;
     const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(clean);
     if (ipv4Match) {
-      return ipv4Match.slice(1).every((part) => {
-        const n = Number(part);
-        return Number.isInteger(n) && n >= 0 && n <= 255;
-      });
+      const octets = ipv4Match.slice(1).map(Number);
+      if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+      const [a, b] = octets;
+      if (a === 0 || a === 10 || a === 127) return false;
+      if (a === 169 && b === 254) return false;
+      if (a === 172 && b >= 16 && b <= 31) return false;
+      if (a === 192 && b === 168) return false;
+      if (a === 100 && b >= 64 && b <= 127) return false;
+      if (a >= 224) return false;
+      return true;
     }
     if (clean.includes(":") && /^[0-9a-fA-F:]+$/.test(clean)) {
+      const lower = clean.toLowerCase();
+      if (lower === "::" || lower === "::1") return false;
+      if (lower.startsWith("fe80:") || lower.startsWith("fc") || lower.startsWith("fd")) {
+        return false;
+      }
       return true;
     }
     return false;
@@ -25452,13 +25463,17 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
         parse: (t) => t.trim()
       }
     ];
+    const failures = [];
     for (const probe of probes) {
       try {
         const r = await fetch(probe.url, {
           headers: { Accept: "application/json, text/plain" },
           signal: AbortSignal.timeout(4e3)
         });
-        if (!r.ok) continue;
+        if (!r.ok) {
+          failures.push(`${probe.name}: HTTP ${r.status}`);
+          continue;
+        }
         const text = await r.text();
         const candidate = probe.parse(text);
         if (isValidPublicIpLiteral(candidate)) {
@@ -25469,25 +25484,34 @@ Player: ${text}`.slice(-6e3) : `Player: ${text}`,
             checkedAtIso: new Date(cachedOutboundIp.checkedAt).toISOString()
           };
         }
-      } catch {
+        failures.push(`${probe.name}: non-public or invalid IP payload`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "connection failed";
+        failures.push(`${probe.name}: ${msg.slice(0, 60)}`);
       }
     }
     return {
-      ip: cachedOutboundIp?.ip || "",
-      source: cachedOutboundIp?.source || "unavailable",
-      checkedAtIso: (/* @__PURE__ */ new Date()).toISOString()
+      ip: "",
+      source: "blocked",
+      checkedAtIso: (/* @__PURE__ */ new Date()).toISOString(),
+      reason: failures.length ? `All HTTPS IP probes failed (${failures.join("; ")}). Check firewall/egress rules on your Node.js host.` : "All HTTPS IP probes failed."
     };
   }
   app.get("/api/admin/integrations/outbound-ip", requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const force = req.query.refresh === "1" || req.query.refresh === "true";
     const result = await detectServerOutboundIp(force);
-    res.json({
-      ok: Boolean(result.ip),
+    const hasIp = Boolean(result.ip);
+    res.status(hasIp ? 200 : 502).json({
+      ok: hasIp,
       ip: result.ip,
       source: result.source,
+      runtime: "node_backend",
+      outboundPermitted: hasIp,
       checkedAtIso: result.checkedAtIso,
-      ...result.ip ? {} : { error: "Could not detect outbound server IP right now. Retry in a moment." }
+      ...hasIp ? {} : {
+        error: result.reason || "Node.js backend could not reach outbound HTTPS IP detection services."
+      }
     });
   });
   app.post("/api/admin/integrations/test-payment", requireFirebaseAuth, requireAdminAuth, async (req, res) => {

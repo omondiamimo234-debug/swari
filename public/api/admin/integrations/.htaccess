@@ -1,0 +1,26 @@
+# SwariBet InfinityFree PHP Admin Integrations API Protection
+Options -Indexes
+
+# Preserve Authorization header on Apache CGI / FastCGI (InfinityFree compatible)
+<IfModule mod_setenvif.c>
+  SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+  # Never allow direct download of internal lock/key/vault/cache files
+  RewriteRule ^(_bootstrap\.php|.*\.json|.*\.key|.*\.log|.*\.vault\.php)$ - [F,L]
+</IfModule>
+
+# Disable HTML error output inside API endpoints (errors are emitted as JSON)
+<IfModule mod_php7.c>
+  php_flag display_errors Off
+  php_flag html_errors Off
+</IfModule>
+<IfModule mod_php.c>
+  php_flag display_errors Off
+  php_flag html_errors Off
+</IfModule>

@@ -115,6 +115,7 @@ test('1. InfinityFree PHP and .htaccess files exist and pass static syntax & sec
     'public/api/admin/firebase/test.php',
     'public/api/admin/firebase/status.php',
     'public/api/admin/firebase/diagnose.php',
+    'public/api/admin/integrations/outbound-ip.php',
     'public/private/index.php',
     'public/private/firebase/index.php',
   ];
@@ -130,6 +131,7 @@ test('1. InfinityFree PHP and .htaccess files exist and pass static syntax & sec
     'public/api/admin/firebase/test.php',
     'public/api/admin/firebase/status.php',
     'public/api/admin/firebase/diagnose.php',
+    'public/api/admin/integrations/outbound-ip.php',
   ];
 
   for (const ep of endpoints) {

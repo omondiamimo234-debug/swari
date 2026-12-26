@@ -24,7 +24,7 @@ DirectoryIndex index.html index.php index.htm
   RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
   RewriteRule ^(private|\.data|\.git)(/|$) - [F,L]
-  RewriteRule ^api/admin/firebase/(_bootstrap\.php|.*\.vault\.php|.*\.json|.*\.key)$ - [F,L]
+  RewriteRule ^api/admin/(firebase|integrations)/(_bootstrap\.php|.*\.vault\.php|.*\.json|.*\.key)$ - [F,L]
 
   RewriteCond %{REQUEST_URI} ^/\.well-known/
   RewriteRule ^ - [L]

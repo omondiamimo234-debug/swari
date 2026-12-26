@@ -12,12 +12,21 @@ DirectoryIndex index.html index.php index.htm
   AddType text/plain .txt
 </IfModule>
 
+<IfModule mod_setenvif.c>
+  SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+</IfModule>
+
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
 
-  # Block direct access to private/dot directories
+  # Pass Authorization header through Apache FastCGI/CGI to PHP
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+  # Block direct access to private/dot directories and internal PHP bootstrap/vault files
   RewriteRule ^(private|\.data|\.git)(/|$) - [F,L]
+  RewriteRule ^api/admin/firebase/(_bootstrap\.php|.*\.vault\.php|.*\.json|.*\.key)$ - [F,L]
 
   # Keep ACME / SSL verification paths accessible
   RewriteCond %{REQUEST_URI} ^/\.well-known/

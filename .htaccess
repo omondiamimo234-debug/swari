@@ -12,9 +12,19 @@ DirectoryIndex index.html index.php index.htm
   AddType text/plain .txt
 </IfModule>
 
+<IfModule mod_setenvif.c>
+  SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+</IfModule>
+
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
+
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+  RewriteRule ^(private|\.data|\.git)(/|$) - [F,L]
+  RewriteRule ^api/admin/firebase/(_bootstrap\.php|.*\.vault\.php|.*\.json|.*\.key)$ - [F,L]
 
   RewriteCond %{REQUEST_URI} ^/\.well-known/
   RewriteRule ^ - [L]

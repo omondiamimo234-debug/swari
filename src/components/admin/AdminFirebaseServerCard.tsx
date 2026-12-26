@@ -11,12 +11,13 @@ import {
   Upload,
 } from 'lucide-react';
 import { auth } from '../../firebase';
+import firebaseAppletConfig from '../../../firebase-applet-config.json';
 import {
   buildApiUrl,
-  isExternalApiConfigured,
   readApiResponse,
   subscribeApiBaseUrlChange,
 } from '../../utils/apiConfig';
+import { callFirebaseConfigApi } from '../../utils/firebaseConfigApi';
 
 interface FreeExternalDbStatus {
   turso: { configured: boolean; host: string; tokenSet: boolean };
@@ -39,7 +40,8 @@ interface ServiceAccountMetadata {
 interface FirebaseConnectivityResult {
   ok: boolean;
   checkedAtIso: string;
-  storageBackend: 'neon' | 'local';
+  storageBackend: 'neon' | 'local' | 'php_file';
+  storageLocation?: string;
   storageLabel: string;
   webConfig: {
     ok: boolean;
@@ -107,8 +109,8 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
   const [envForm, setEnvForm] = useState(INITIAL_ENV_FORM);
   const [envFlags, setEnvFlags] = useState({
     primarySaSet: false,
-    storageBackend: 'local' as 'neon' | 'local',
-    storageLabel: 'Server private/firebase-env.json',
+    storageBackend: 'php_file' as 'neon' | 'local' | 'php_file',
+    storageLabel: 'Protected PHP server storage',
     updatedBy: '',
     updatedAtIso: '',
   });
@@ -128,31 +130,52 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
   const applyServerEnvToState = useCallback(
     (
       e: Record<string, unknown>,
-      storageBackend?: 'neon' | 'local',
+      storageBackend?: 'neon' | 'local' | 'php_file',
       storageLabel?: string
     ) => {
+      const hasSaved = Boolean(e.updatedAtIso);
+      const resolvedBackend: 'neon' | 'local' | 'php_file' =
+        storageBackend ||
+        (e.storageBackend === 'neon'
+          ? 'neon'
+          : e.storageBackend === 'php_file'
+            ? 'php_file'
+            : 'local');
       setEnvForm((prev) => ({
         ...prev,
-        FIREBASE_API_KEY: String(e.FIREBASE_API_KEY || ''),
-        FIREBASE_AUTH_DOMAIN: String(e.FIREBASE_AUTH_DOMAIN || ''),
-        FIREBASE_PROJECT_ID: String(e.FIREBASE_PROJECT_ID || ''),
+        FIREBASE_API_KEY: String(e.FIREBASE_API_KEY || (!hasSaved ? firebaseAppletConfig.apiKey || '' : '')),
+        FIREBASE_AUTH_DOMAIN: String(
+          e.FIREBASE_AUTH_DOMAIN || firebaseAppletConfig.authDomain || ''
+        ),
+        FIREBASE_PROJECT_ID: String(
+          e.FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId || ''
+        ),
         FIREBASE_DATABASE_URL: String(e.FIREBASE_DATABASE_URL || ''),
-        FIREBASE_STORAGE_BUCKET: String(e.FIREBASE_STORAGE_BUCKET || ''),
-        FIREBASE_MESSAGING_SENDER_ID: String(e.FIREBASE_MESSAGING_SENDER_ID || ''),
-        FIREBASE_APP_ID: String(e.FIREBASE_APP_ID || ''),
+        FIREBASE_STORAGE_BUCKET: String(
+          e.FIREBASE_STORAGE_BUCKET || (!hasSaved ? firebaseAppletConfig.storageBucket || '' : '')
+        ),
+        FIREBASE_MESSAGING_SENDER_ID: String(
+          e.FIREBASE_MESSAGING_SENDER_ID || firebaseAppletConfig.messagingSenderId || ''
+        ),
+        FIREBASE_APP_ID: String(e.FIREBASE_APP_ID || firebaseAppletConfig.appId || ''),
         FIREBASE_MEASUREMENT_ID: String(e.FIREBASE_MEASUREMENT_ID || ''),
-        FIREBASE_DATABASE_ID: String(e.FIREBASE_DATABASE_ID || ''),
+        FIREBASE_DATABASE_ID: String(
+          e.FIREBASE_DATABASE_ID || firebaseAppletConfig.firestoreDatabaseId || ''
+        ),
         VITE_FIREBASE_VAPID_KEY: String(e.VITE_FIREBASE_VAPID_KEY || ''),
         FIREBASE_VAPID_KEY: String(e.FIREBASE_VAPID_KEY || ''),
       }));
       setEnvFlags({
         primarySaSet: Boolean(e.FIREBASE_SERVICE_ACCOUNT_JSON_SET),
-        storageBackend:
-          storageBackend ||
-          (e.storageBackend === 'neon' ? 'neon' : 'local'),
+        storageBackend: resolvedBackend,
         storageLabel:
           storageLabel ||
-          String(e.storageLabel || 'Server private/firebase-env.json'),
+          String(
+            e.storageLabel ||
+              (resolvedBackend === 'php_file'
+                ? 'Protected PHP server storage'
+                : 'Server private storage')
+          ),
         updatedBy: String(e.updatedBy || ''),
         updatedAtIso: String(e.updatedAtIso || ''),
       });
@@ -167,13 +190,13 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
     try {
       const token = await auth.currentUser.getIdToken();
       const [saRes, envRes, freeDbRes] = await Promise.allSettled([
-        fetch(buildApiUrl('/api/admin/firebase/service-account'), {
-          cache: 'no-store',
-          headers: { Authorization: `Bearer ${token}` },
+        callFirebaseConfigApi<Record<string, unknown>>('service-account', {
+          method: 'GET',
+          token,
         }),
-        fetch(buildApiUrl('/api/admin/firebase/env'), {
-          cache: 'no-store',
-          headers: { Authorization: `Bearer ${token}` },
+        callFirebaseConfigApi<Record<string, unknown>>('env', {
+          method: 'GET',
+          token,
         }),
         fetch(buildApiUrl('/api/admin/free-db/status'), {
           cache: 'no-store',
@@ -181,26 +204,29 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
         }),
       ]);
 
-      if (saRes.status === 'fulfilled') {
-        const parsed = await readApiResponse<Record<string, unknown>>(saRes.value);
-        if (saRes.value.ok && parsed.data?.ok && parsed.data.serviceAccount) {
-          setPrimaryMeta(parsed.data.serviceAccount as ServiceAccountMetadata);
-        }
+      if (saRes.status === 'fulfilled' && saRes.value.ok && saRes.value.data?.ok && saRes.value.data.serviceAccount) {
+        setPrimaryMeta(saRes.value.data.serviceAccount as ServiceAccountMetadata);
       }
 
       if (envRes.status === 'fulfilled') {
-        const parsed = await readApiResponse<Record<string, unknown>>(envRes.value);
-        if (envRes.value.ok && parsed.data?.ok && parsed.data.env) {
+        const resVal = envRes.value;
+        if (resVal.ok && resVal.data?.ok && resVal.data.env) {
+          const backendType: 'neon' | 'local' | 'php_file' =
+            resVal.data.storageBackend === 'neon'
+              ? 'neon'
+              : resVal.data.storageBackend === 'php_file'
+                ? 'php_file'
+                : 'local';
           applyServerEnvToState(
-            parsed.data.env as Record<string, unknown>,
-            parsed.data.storageBackend === 'neon' ? 'neon' : 'local',
-            typeof parsed.data.storageLabel === 'string' ? parsed.data.storageLabel : undefined
+            resVal.data.env as Record<string, unknown>,
+            backendType,
+            typeof resVal.data.storageLabel === 'string' ? resVal.data.storageLabel : undefined
           );
         } else {
-          setEnvLoadError(parsed.errorText);
+          setEnvLoadError(resVal.errorText);
         }
       } else {
-        setEnvLoadError('Could not reach backend API to load saved Firebase configuration.');
+        setEnvLoadError('Could not reach Firebase PHP configuration endpoint.');
       }
 
       if (freeDbRes.status === 'fulfilled' && freeDbRes.value.ok) {
@@ -367,26 +393,22 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
         if (envForm.FIREBASE_SERVICE_ACCOUNT_JSON.trim()) {
           payload.FIREBASE_SERVICE_ACCOUNT_JSON = envForm.FIREBASE_SERVICE_ACCOUNT_JSON.trim();
         }
-        return fetch(buildApiUrl('/api/admin/firebase/env'), {
+        return callFirebaseConfigApi<Record<string, unknown>>('env', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(payload),
+          token,
+          body: payload,
         });
       };
 
-      let res = await sendPost(false);
-      if (res.status === 401) {
-        res = await sendPost(true);
+      let result = await sendPost(false);
+      if (result.status === 401) {
+        result = await sendPost(true);
       }
-      const parsed = await readApiResponse<Record<string, unknown>>(res);
-      const data = parsed.data;
-      if (!res.ok || !data || data.ok !== true) {
+      const data = result.data;
+      if (!result.ok || !data || data.ok !== true) {
         setEnvNotice({
           ok: false,
-          text: parsed.errorText || 'Failed to save Firebase environment keys.',
+          text: result.errorText || 'Failed to save Firebase environment keys.',
         });
         return;
       }
@@ -394,10 +416,16 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
       if (data.serviceAccount) {
         setPrimaryMeta(data.serviceAccount as ServiceAccountMetadata);
       }
+      const backendType: 'neon' | 'local' | 'php_file' =
+        data.storageBackend === 'neon'
+          ? 'neon'
+          : data.storageBackend === 'php_file'
+            ? 'php_file'
+            : 'local';
       if (data.env && typeof data.env === 'object') {
         applyServerEnvToState(
           data.env as Record<string, unknown>,
-          data.storageBackend === 'neon' ? 'neon' : 'local',
+          backendType,
           typeof data.storageLabel === 'string' ? data.storageLabel : undefined
         );
       }
@@ -406,10 +434,7 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
         FIREBASE_SERVICE_ACCOUNT_JSON: '',
       }));
 
-      const storageDesc =
-        data.storageBackend === 'neon'
-          ? String(data.storageLabel || 'Neon PostgreSQL')
-          : 'server storage';
+      const storageDesc = String(data.storageLabel || 'protected server storage');
       setEnvNotice({
         ok: true,
         text: `Firebase configuration saved to ${storageDesc} (private JSON credentials are never echoed to browsers).`,
@@ -437,19 +462,15 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
     setEnvNotice(null);
     try {
       const token = await auth.currentUser.getIdToken();
-      const res = await fetch(buildApiUrl('/api/admin/firebase/test'), {
+      const resp = await callFirebaseConfigApi<Record<string, unknown>>('test', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        token,
       });
-      const parsed = await readApiResponse<Record<string, unknown>>(res);
-      if (parsed.data && typeof parsed.data.checkedAtIso === 'string') {
-        const result = parsed.data as unknown as FirebaseConnectivityResult;
+      if (resp.data && typeof resp.data.checkedAtIso === 'string') {
+        const result = resp.data as unknown as FirebaseConnectivityResult;
         setTestResult(result);
         setEnvNotice({
-          ok: Boolean(res.ok && result.ok),
+          ok: Boolean(resp.ok && result.ok),
           text: result.ok
             ? `Firebase connectivity verified (${result.storageLabel}).`
             : result.authLookup?.message ||
@@ -458,7 +479,7 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
                 : 'Firebase connectivity check reported an issue—review details below.'),
         });
       } else {
-        setEnvNotice({ ok: false, text: parsed.errorText });
+        setEnvNotice({ ok: false, text: resp.errorText });
       }
     } catch (err) {
       setEnvNotice({
@@ -512,31 +533,27 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
     setNotice(null);
     try {
       const token = await auth.currentUser.getIdToken();
-      const res = await fetch(buildApiUrl('/api/admin/firebase/service-account'), {
+      const resp = await callFirebaseConfigApi<Record<string, unknown>>('service-account', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ target: 'primary', serviceAccountJson: trimmed }),
+        token,
+        body: { target: 'primary', serviceAccountJson: trimmed },
       });
-      const parsed = await readApiResponse<Record<string, unknown>>(res);
-      const data = parsed.data;
-      if (!res.ok || !data?.ok) {
-        setNotice({ ok: false, text: parsed.errorText || 'Could not save Firebase service-account JSON.' });
+      const data = resp.data;
+      if (!resp.ok || !data?.ok) {
+        setNotice({ ok: false, text: resp.errorText || 'Could not save Firebase service-account JSON.' });
         return;
       }
       if (data.serviceAccount) setPrimaryMeta(data.serviceAccount as ServiceAccountMetadata);
       setJsonDraft('');
       setSelectedFileName('');
-      const primaryInfo = data.primary as { status?: string } | undefined;
+      const primaryInfo = data.primary as { status?: string; message?: string } | undefined;
       const targetOk = primaryInfo?.status === 'ok';
       const savedMeta = data.serviceAccount as ServiceAccountMetadata | undefined;
       setNotice({
         ok: true,
         text: targetOk
-          ? `Saved primary key for project "${savedMeta?.projectId}" and verified Firestore access (status: ok).`
-          : `Saved primary key for project "${savedMeta?.projectId}". Check IAM role (Cloud Datastore User) if status shows pending.`,
+          ? `Saved primary key for project "${savedMeta?.projectId}" to ${savedMeta?.storageLabel || 'protected storage'} and verified Firestore access (status: ok).`
+          : `Saved primary key for project "${savedMeta?.projectId}" to ${savedMeta?.storageLabel || 'protected storage'}. ${primaryInfo?.message || 'Check IAM role (Cloud Datastore User) if REST check shows pending.'}`,
       });
       onStatusUpdated?.();
     } catch {
@@ -552,17 +569,17 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
     setNotice(null);
     try {
       const token = await auth.currentUser.getIdToken();
-      const res = await fetch(buildApiUrl('/api/admin/firebase/service-account?target=primary'), {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
+      const resp = await callFirebaseConfigApi<Record<string, unknown>>('service-account', {
+        method: 'POST',
+        token,
+        body: { action: 'delete', target: 'primary' },
       });
-      const parsed = await readApiResponse<Record<string, unknown>>(res);
-      if (res.ok && parsed.data?.ok) {
-        if (parsed.data.serviceAccount) setPrimaryMeta(parsed.data.serviceAccount as ServiceAccountMetadata);
-        setNotice({ ok: true, text: 'Removed stored primary service-account JSON from the server.' });
+      if (resp.ok && resp.data?.ok) {
+        if (resp.data.serviceAccount) setPrimaryMeta(resp.data.serviceAccount as ServiceAccountMetadata);
+        setNotice({ ok: true, text: 'Removed stored primary service-account JSON from protected server storage.' });
         onStatusUpdated?.();
       } else {
-        setNotice({ ok: false, text: parsed.errorText || 'Could not remove stored key.' });
+        setNotice({ ok: false, text: resp.errorText || 'Could not remove stored key.' });
       }
     } catch {
       setNotice({ ok: false, text: 'Network error while removing key.' });
@@ -765,8 +782,11 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
 
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <span className="text-[10px] text-slate-500 dark:text-[#AAB6C8]">
-            AES-256-GCM encrypted in Neon PostgreSQL when configured, plus HTTP-blocked{' '}
-            <code className="font-mono">private/</code> storage.
+            {envFlags.storageBackend === 'php_file'
+              ? 'Stored on InfinityFree PHP server in protected storage (outside web root if supported, or .htaccess + PHP exit-guarded private/ folder). Neon PostgreSQL is not required.'
+              : envFlags.storageBackend === 'neon'
+              ? 'AES-256-GCM encrypted in Neon PostgreSQL when configured, plus HTTP-blocked private/ storage.'
+              : 'Stored in server-only protected storage (private keys are never sent to browsers).'}
           </span>
           <button
             type="button"
@@ -792,7 +812,7 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
         </div>
       )}
 
-      {/* Firebase Web Configuration & Environment Keys (Persisted in Neon PostgreSQL) */}
+      {/* Firebase Web Configuration & Environment Keys */}
       <div
         role="group"
         aria-label="Save All Firebase Environment and Secret Keys"
@@ -823,12 +843,11 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
         {envLoadError && (
           <div className="px-3 py-2 rounded-lg text-[11px] font-medium border bg-[#EF4444]/10 border-[#EF4444]/30 text-[#EF4444]">
             {envLoadError}
-            {!isExternalApiConfigured() && (
-              <span className="block mt-1 text-slate-700 dark:text-[#AAB6C8]">
-                Tip: InfinityFree hosts static files only. Save your Node.js Backend URL in the{' '}
-                <strong>Backend API Server Connection</strong> card above first, then private Firebase &amp; Neon saves will connect immediately.
-              </span>
-            )}
+            <span className="block mt-1 text-slate-700 dark:text-[#AAB6C8]">
+              Tip: Confirm the InfinityFree PHP files in{' '}
+              <code className="font-mono">api/admin/firebase/*.php</code> and{' '}
+              <code className="font-mono">private/</code> are uploaded to your <code className="font-mono">htdocs/</code> directory.
+            </span>
           </div>
         )}
 
@@ -944,10 +963,10 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
               Auth API: {testResult.authLookup.message}
             </div>
             <div className={testResult.neonPersistence.ok ? 'text-[#22C55E]' : 'text-[#FFB020]'}>
-              Neon PostgreSQL: {testResult.neonPersistence.message}
+              {testResult.storageBackend === 'php_file' ? 'PHP Server Storage' : 'Neon PostgreSQL'}: {testResult.neonPersistence.message}
             </div>
             <div className="text-slate-600 dark:text-[#AAB6C8]">
-              Firestore Admin SDK: {testResult.firestoreAdmin.status} ({testResult.firestoreAdmin.latencyMs}ms ·{' '}
+              {testResult.storageBackend === 'php_file' ? 'Firestore REST Check' : 'Firestore Admin SDK'}: {testResult.firestoreAdmin.status} ({testResult.firestoreAdmin.latencyMs}ms ·{' '}
               {testResult.firestoreAdmin.credentialSource})
               {testResult.firestoreAdmin.message ? ` — ${testResult.firestoreAdmin.message}` : ''}
             </div>

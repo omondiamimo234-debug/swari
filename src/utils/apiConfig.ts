@@ -312,6 +312,9 @@ export async function readApiResponse<T extends Record<string, unknown>>(
 let fetchBridgeInstalled = false;
 
 function isApiPathname(pathname: string): boolean {
+  if (pathname.endsWith('.php')) {
+    return false;
+  }
   return pathname.startsWith('/api/') || pathname === '/api' || pathname === '/health';
 }
 
@@ -319,6 +322,7 @@ function isApiPathname(pathname: string): boolean {
  * Ensures any relative `fetch('/api/...')` call automatically resolves against the active
  * Node.js backend base URL (saved in Admin Area / Firestore or build-time `VITE_API_BASE_URL`)
  * when the React frontend is served statically on InfinityFree (`https://swaribet.shop` / `https://swaribet.gt.tc`).
+ * Same-origin `.php` scripts (such as InfinityFree PHP Firebase config endpoints) remain on `window.location.origin`.
  */
 export function installGlobalApiFetchBridge(): void {
   if (fetchBridgeInstalled || typeof window === 'undefined' || typeof window.fetch !== 'function') {
@@ -332,12 +336,8 @@ export function installGlobalApiFetchBridge(): void {
       return nativeFetch(input, init);
     }
     if (typeof input === 'string') {
-      if (
-        input.startsWith('/api/') ||
-        input === '/api' ||
-        input === '/health' ||
-        input.startsWith('/health?')
-      ) {
+      const pathOnly = input.split('?')[0];
+      if (!pathOnly.endsWith('.php') && isApiPathname(pathOnly)) {
         return nativeFetch(buildApiUrl(input), init);
       }
       return nativeFetch(input, init);

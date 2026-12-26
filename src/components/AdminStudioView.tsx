@@ -73,6 +73,7 @@ import { AdminDepositsPanel } from './admin/AdminDepositsPanel';
 import { AdminFirebaseServerCard } from './admin/AdminFirebaseServerCard';
 import { AdminPushDashboard } from './admin/AdminPushDashboard';
 import { buildApiUrl, readApiResponse, subscribeApiBaseUrlChange } from '../utils/apiConfig';
+import { callFirebaseConfigApi } from '../utils/firebaseConfigApi';
 import {
   AdminApiIntegrations,
   AdminDepositAccount,
@@ -1622,22 +1623,18 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     try {
       const sendGet = async (forceRefresh: boolean) => {
         const token = await auth.currentUser!.getIdToken(forceRefresh);
-        return fetch(buildApiUrl('/api/admin/firebase/status'), {
-          cache: 'no-store',
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        return callFirebaseConfigApi<{
+          ok?: boolean;
+          error?: string;
+          primary?: { projectId?: string; databaseId: string; status: string; message?: string };
+        }>('status', { method: 'GET', token });
       };
-      let res = await sendGet(false);
-      if (res.status === 401) {
-        res = await sendGet(true);
+      let resp = await sendGet(false);
+      if (resp.status === 401) {
+        resp = await sendGet(true);
       }
-      const parsed = await readApiResponse<{
-        ok?: boolean;
-        error?: string;
-        primary?: { projectId?: string; databaseId: string; status: string; message?: string };
-      }>(res);
-      const data = parsed.data;
-      if (res.ok && data?.ok) {
+      const data = resp.data;
+      if (resp.ok && data?.ok) {
         setFbStatus({ primary: data.primary });
       } else {
         setFbStatus({
@@ -1648,7 +1645,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           },
         });
         setFbSyncMsg(
-          data?.error || parsed.errorText || `Could not check server DB status (HTTP ${res.status}).`
+          data?.error || resp.errorText || `Could not check server DB status (HTTP ${resp.status}).`
         );
       }
     } catch {
@@ -1670,19 +1667,16 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     setFbSyncMsg('');
     try {
       const token = await auth.currentUser.getIdToken();
-      const res = await fetch(buildApiUrl('/api/admin/firebase/diagnose'), {
-        headers: { Authorization: `Bearer ${token}` },
-        cache: 'no-store',
-      });
-      const data = await safeParseJson<{
+      const resp = await callFirebaseConfigApi<{
         ok?: boolean;
         error?: string;
         checkedAtIso?: string;
         readOnly?: boolean;
         credentialSource?: string;
         primary?: NonNullable<typeof fbDiag>['primary'];
-      }>(res);
-      if (res.ok && data?.ok && data.checkedAtIso) {
+      }>('diagnose', { method: 'GET', token });
+      const data = resp.data;
+      if (resp.ok && data?.ok && data.checkedAtIso) {
         setFbDiag({
           checkedAtIso: data.checkedAtIso,
           readOnly: Boolean(data.readOnly),
@@ -1690,10 +1684,10 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           primary: data.primary,
         });
       } else {
-        setFbSyncMsg(data?.error || `Read-only diagnostic failed (HTTP ${res.status}).`);
+        setFbSyncMsg(data?.error || resp.errorText || `Read-only diagnostic failed (HTTP ${resp.status}).`);
       }
     } catch {
-      setFbSyncMsg('Could not reach server for read-only Firestore diagnosis.');
+      setFbSyncMsg('Could not reach PHP endpoint for read-only Firestore diagnosis.');
     } finally {
       setFbDiagLoading(false);
     }

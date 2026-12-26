@@ -1,0 +1,17 @@
+
+DirectoryIndex index.html
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
+
+    # Do not rewrite the homepage itself
+    RewriteRule ^index\.html$ - [L]
+
+    # Keep real files such as JS, CSS and images working
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^ - [L]
+
+    # Send React routes to the homepage
+    RewriteRule ^.*$ index.html [L,QSA]
+</IfModule>

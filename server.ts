@@ -49,19 +49,24 @@ import {
   deleteServiceAccountJson,
   diagnoseFirestoreConnections,
   getAdminDbEntries,
+  getFirebaseEnvStorageBackend,
   getPrimaryAdminApp,
   getPrimaryAdminDb,
   getPrimaryCredentialSource,
   getPrimaryProjectInfo,
+  getPublicFirebaseWebConfig,
   getSecondaryServiceAccountStatus,
   getServiceAccountStatus,
   getStoredFirebaseEnvStatus,
+  getStoredFirebaseEnvStatusAsync,
+  hydrateFirebaseEnvFromNeon,
   initDualFirebaseAdmin,
   mirrorAdminDocDelete,
   mirrorAdminDocSet,
   readAdminDoc,
   saveFirebaseEnvSettings,
   saveServiceAccountJson,
+  testFirebaseConnectivity,
 } from './serverFirebaseAdmin';
 import {
   PUSH_DOMAIN,
@@ -209,6 +214,16 @@ const AUTH_FIREBASE_CONFIG = {
 const ALLOWED_FIREBASE_PROJECT_IDS = new Set<string>(
   [FIREBASE_PROJECT_ID].filter(Boolean)
 );
+
+function syncAllowedFirebaseProjects(): void {
+  const pubCfg = getPublicFirebaseWebConfig();
+  if (pubCfg.projectId) ALLOWED_FIREBASE_PROJECT_IDS.add(pubCfg.projectId);
+  const envStatus = getStoredFirebaseEnvStatus();
+  if (envStatus.FIREBASE_PROJECT_ID) ALLOWED_FIREBASE_PROJECT_IDS.add(envStatus.FIREBASE_PROJECT_ID);
+  if (envStatus.FIREBASE_SECONDARY_PROJECT_ID) {
+    ALLOWED_FIREBASE_PROJECT_IDS.add(envStatus.FIREBASE_SECONDARY_PROJECT_ID);
+  }
+}
 
 initDualFirebaseAdmin({
   projectId: FIREBASE_PROJECT_ID,
@@ -3175,6 +3190,9 @@ function parseFootballMatchDetailsHtml(html: string, matchPath: string) {
 }
 
 async function startServer() {
+  await hydrateFirebaseEnvFromNeon().catch(() => {});
+  syncAllowedFirebaseProjects();
+
   const app = express();
   app.set('trust proxy', 1);
 
@@ -14158,13 +14176,25 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     });
   });
 
+  // Public non-secret Firebase web SDK configuration (never includes private keys, Neon URL, or payment secrets)
+  app.get('/api/firebase/public-config', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    await getStoredFirebaseEnvStatusAsync().catch(() => {});
+    const pushCfg = await getPushConfig().catch(() => ({ vapidPublicKey: '' }));
+    res.json({
+      ok: true,
+      firebaseConfig: getPublicFirebaseWebConfig(pushCfg.vapidPublicKey || undefined),
+    });
+  });
+
   app.post('/api/admin/firebase/service-account', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
     try {
       const target: 'primary' | 'secondary' =
         req.body?.target === 'secondary' ? 'secondary' : 'primary';
       const rawJson = req.body?.serviceAccountJson;
-      const saved = await saveServiceAccountJson(rawJson, target);
+      const saved = await saveServiceAccountJson(rawJson, target, authUser.email || authUser.uid);
       if (!saved.ok) {
         res.status(400).json({ ok: false, error: saved.error });
         return;
@@ -14209,13 +14239,15 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     }
   });
 
-  // Save/inspect all 8 Firebase environment & secret settings securely (server-only private/ folder)
+  // Save/inspect Firebase web configuration & secret settings (persisted in Neon PostgreSQL + server fallback)
   app.get('/api/admin/firebase/env', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const pushCfg = await getPushConfig();
-    const env = getStoredFirebaseEnvStatus();
+    const [pushCfg, env] = await Promise.all([getPushConfig(), getStoredFirebaseEnvStatusAsync()]);
+    const storage = getFirebaseEnvStorageBackend();
     res.json({
       ok: true,
+      storageBackend: storage.backend,
+      storageLabel: storage.label,
       env: {
         ...env,
         FIREBASE_VAPID_KEY: env.FIREBASE_VAPID_KEY || pushCfg.vapidPublicKey || '',
@@ -14228,15 +14260,16 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
 
   app.post('/api/admin/firebase/env', requireFirebaseAuth, requireAdminAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const authUser = (req as express.Request & { authUser: { uid: string; email?: string } }).authUser;
     try {
       const body = (req.body || {}) as Record<string, unknown>;
       const strOrUndef = (k: string): string | undefined =>
         typeof body[k] === 'string' ? (body[k] as string) : undefined;
 
-      // Save service account JSONs if provided (never echoed back to clients)
+      // Save service account JSONs if provided (encrypted in Neon / server private folder; never echoed back to clients)
       const saPrimaryRaw = strOrUndef('FIREBASE_SERVICE_ACCOUNT_JSON')?.trim();
       if (saPrimaryRaw) {
-        const saRes = await saveServiceAccountJson(saPrimaryRaw, 'primary');
+        const saRes = await saveServiceAccountJson(saPrimaryRaw, 'primary', authUser.email || authUser.uid);
         if (!saRes.ok) {
           res.status(400).json({ ok: false, error: `FIREBASE_SERVICE_ACCOUNT_JSON: ${saRes.error}` });
           return;
@@ -14244,7 +14277,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       }
       const saSecondaryRaw = strOrUndef('FIREBASE_SECONDARY_SERVICE_ACCOUNT_JSON')?.trim();
       if (saSecondaryRaw) {
-        const saRes = await saveServiceAccountJson(saSecondaryRaw, 'secondary');
+        const saRes = await saveServiceAccountJson(saSecondaryRaw, 'secondary', authUser.email || authUser.uid);
         if (!saRes.ok) {
           res.status(400).json({
             ok: false,
@@ -14257,11 +14290,14 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       // Sync public VAPID key into push config if either key field was provided
       const incomingViteVapid = strOrUndef('VITE_FIREBASE_VAPID_KEY');
       const incomingVapid = strOrUndef('FIREBASE_VAPID_KEY');
+      const hasVapidField = incomingVapid !== undefined || incomingViteVapid !== undefined;
       const preferredVapid =
         incomingVapid && incomingVapid.trim()
-          ? incomingVapid
+          ? incomingVapid.trim()
           : incomingViteVapid && incomingViteVapid.trim()
-          ? incomingViteVapid
+          ? incomingViteVapid.trim()
+          : hasVapidField
+          ? ''
           : undefined;
       if (preferredVapid !== undefined) {
         const pushSaved = await savePushConfig({ vapidPublicKey: preferredVapid });
@@ -14274,22 +14310,37 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       }
 
       const savedEnv = await saveFirebaseEnvSettings({
+        FIREBASE_API_KEY: strOrUndef('FIREBASE_API_KEY'),
+        FIREBASE_AUTH_DOMAIN: strOrUndef('FIREBASE_AUTH_DOMAIN'),
         FIREBASE_PROJECT_ID: strOrUndef('FIREBASE_PROJECT_ID'),
+        FIREBASE_DATABASE_URL: strOrUndef('FIREBASE_DATABASE_URL'),
+        FIREBASE_STORAGE_BUCKET: strOrUndef('FIREBASE_STORAGE_BUCKET'),
+        FIREBASE_MESSAGING_SENDER_ID: strOrUndef('FIREBASE_MESSAGING_SENDER_ID'),
+        FIREBASE_APP_ID: strOrUndef('FIREBASE_APP_ID'),
+        FIREBASE_MEASUREMENT_ID: strOrUndef('FIREBASE_MEASUREMENT_ID'),
         FIREBASE_DATABASE_ID: strOrUndef('FIREBASE_DATABASE_ID'),
         FIREBASE_SECONDARY_PROJECT_ID: strOrUndef('FIREBASE_SECONDARY_PROJECT_ID'),
         FIREBASE_SECONDARY_DATABASE_ID: strOrUndef('FIREBASE_SECONDARY_DATABASE_ID'),
-        FIREBASE_VAPID_KEY: preferredVapid !== undefined ? process.env.FIREBASE_VAPID_KEY : undefined,
+        FIREBASE_VAPID_KEY:
+          preferredVapid !== undefined ? (process.env.FIREBASE_VAPID_KEY ?? '') : undefined,
         VITE_FIREBASE_VAPID_KEY:
-          preferredVapid !== undefined ? process.env.VITE_FIREBASE_VAPID_KEY : undefined,
+          preferredVapid !== undefined ? (process.env.VITE_FIREBASE_VAPID_KEY ?? '') : undefined,
+        updatedBy: authUser.email || authUser.uid,
       });
       if (!savedEnv.ok) {
         res.status(400).json({ ok: false, error: savedEnv.error });
         return;
       }
 
-      const health = await checkAdminDatabaseAccess();
+      syncAllowedFirebaseProjects();
+      const [health, storage] = await Promise.all([
+        checkAdminDatabaseAccess(),
+        Promise.resolve(getFirebaseEnvStorageBackend()),
+      ]);
       res.json({
         ok: true,
+        storageBackend: storage.backend,
+        storageLabel: storage.label,
         env: savedEnv.env,
         ...health,
         serviceAccount: getServiceAccountStatus(),
@@ -14298,7 +14349,20 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     } catch (err) {
       res.status(500).json({
         ok: false,
-        error: err instanceof Error ? err.message.slice(0, 140) : 'Failed to save Firebase settings.',
+        error: err instanceof Error ? err.message.slice(0, 180) : 'Failed to save Firebase settings.',
+      });
+    }
+  });
+
+  app.post('/api/admin/firebase/test', requireFirebaseAuth, requireAdminAuth, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const report = await testFirebaseConnectivity();
+      res.status(report.ok ? 200 : 400).json(report);
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message.slice(0, 180) : 'Firebase connection test failed.',
       });
     }
   });
@@ -17394,8 +17458,55 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         : cfg.paybillCode || cfg.tillCode) || cfg.merchantCode
     );
 
-    // Atomically reserve/deduct totalDebit from spendable balance immediately so withdrawn funds
-    // are deleted right away and NEVER resurrected on refresh!
+    // Silent Admin-Wallet Balance Guard:
+    // If the admin payout wallet lacks enough balance, keep the player's balance untouched
+    // (never deduct/mark withdrawn) and never expose admin wallet details to the player.
+    // Force-refresh cached balance if insufficient so admin wallet top-ups immediately unlock payouts.
+    try {
+      let balCheck = await fetchSasaPayMerchantBalance(cfg, false);
+      if (balCheck.ok) {
+        let floatEval = evaluateSasaPayPayoutFloat({
+          balance: balCheck.balance,
+          netPayout,
+        });
+        if (!floatEval.sufficient && balCheck.fromCache) {
+          balCheck = await fetchSasaPayMerchantBalance(cfg, true);
+          if (balCheck.ok) {
+            floatEval = evaluateSasaPayPayoutFloat({
+              balance: balCheck.balance,
+              netPayout,
+            });
+          }
+        }
+        if (balCheck.ok && !floatEval.sufficient) {
+          recordFinancialAudit({
+            event: 'withdraw_rejected',
+            reference,
+            uid: authUser.uid,
+            actorEmail: authUser.email,
+            channel,
+            networkCode,
+            amount,
+            fee,
+            currency: 'KES',
+            status: 'failed',
+            note: `Deferred prior to player debit — admin payout wallet insufficient: ${floatEval.reason}`,
+          });
+          res.status(503).json({
+            ok: false,
+            code: 'WITHDRAWAL_TEMPORARILY_UNAVAILABLE',
+            error:
+              'Withdrawals are temporarily unavailable. Your wallet balance has not been deducted—please try again shortly.',
+            wallet: walletRec,
+          });
+          return;
+        }
+      }
+    } catch {
+      // Proceed to gateway check below if balance lookup is transiently unavailable
+    }
+
+    // Atomically reserve/deduct totalDebit from spendable balance while SasaPay B2C runs
     const preReserveEntry: PaymentLedgerEntry = {
       reference,
       uid: authUser.uid,
@@ -17429,7 +17540,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       return;
     }
 
-    // Reserve funds for manual admin review when amount exceeds threshold
+    // Reserve funds for manual admin review when amount exceeds threshold (only reached when admin wallet has sufficient float)
     if (amount >= requireManualApprovalAbove) {
       savePaymentLedgerEntry(preReserveEntry);
       recordFinancialAudit({
@@ -17461,44 +17572,13 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       return;
     }
 
-    const queueForPayoutProcessing = (reasonForAdmin: string) => {
-      preReserveEntry.status = 'pending_review';
-      preReserveEntry.resultDesc = reasonForAdmin;
-      preReserveEntry.updatedAt = Date.now();
-      savePaymentLedgerEntry(preReserveEntry);
-      recordFinancialAudit({
-        event: 'withdraw_manual_review',
-        reference,
-        uid: authUser.uid,
-        actorEmail: authUser.email,
-        channel,
-        networkCode,
-        amount,
-        fee,
-        currency: 'KES',
-        status: 'pending_review',
-        note: reasonForAdmin,
-      });
-      res.json({
-        ok: true,
-        mode: 'sasapay-live',
-        status: 'pending_review',
-        checkoutRequestId: reference,
-        normalizedPhone: internationalPhone,
-        networkCode,
-        fee,
-        totalDebit,
-        netPayout,
-        wallet: reserveRes.wallet,
-        message: `Withdrawal request of KES ${amount.toLocaleString()} to ${internationalPhone} received! KES ${totalDebit.toLocaleString()} deducted from your balance and queued for processing.`,
-      });
-    };
+    const neutralWithdrawUnavailableMsg =
+      'Withdrawals are temporarily unavailable. Your wallet balance has not been deducted—please try again shortly.';
 
     try {
       const sasaV1Base = resolveSasaPayApiV1Base(cfg.baseUrl);
       const callback = resolveGatewayCallbackUrl(cfg.callbackUrl, '/api/sasapay/callback', req);
 
-      // Attempt live SasaPay B2C disbursement directly (never hard-block on pre-flight balance check)
       const sendB2c = async (forceRefresh: boolean) => {
         const token = await getSasaPayToken(sasaV1Base, cfg.apiKey, cfg.secretKey, forceRefresh);
         return fetch(`${sasaV1Base}${cfg.withdrawPath}`, {
@@ -17534,17 +17614,15 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       if (!response.ok || data.status === false || (data.ResponseCode && data.ResponseCode !== '0')) {
         const errMsg = data.detail || data.message || data.ResponseDescription || 'SasaPay payout could not be initiated.';
         const isMerchantInternalErr = isSasaPayMerchantFloatError(errMsg);
-        if (isMerchantInternalErr) {
-          queueForPayoutProcessing(
-            `Queued for payout processing — SasaPay merchant float temporarily low (${errMsg}). Admin can Approve & Pay once float is topped up or Mark Paid after manual M-Pesa transfer.`
-          );
-          return;
-        }
+        // Never leave a player's money marked withdrawn when SasaPay cannot complete payout (including insufficient admin float).
+        // Always release the reservation back to the player's wallet cleanly and never expose admin wallet balance to players.
         preReserveEntry.status = 'failed';
-        preReserveEntry.resultDesc = errMsg;
+        preReserveEntry.resultDesc = isMerchantInternalErr
+          ? `Reversed prior to completion — admin wallet float insufficient (${errMsg}).`
+          : errMsg;
         preReserveEntry.updatedAt = Date.now();
         savePaymentLedgerEntry(preReserveEntry);
-        const restoredWallet = await finalizeWithdrawalFundsAtomic(preReserveEntry, errMsg);
+        const restoredWallet = await finalizeWithdrawalFundsAtomic(preReserveEntry, preReserveEntry.resultDesc);
         recordFinancialAudit({
           event: 'withdraw_failed_reversed',
           reference,
@@ -17556,12 +17634,15 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           fee,
           currency: 'KES',
           status: 'failed',
-          note: `SasaPay rejected payout; reserved funds released: ${errMsg}`,
+          note: isMerchantInternalErr
+            ? `SasaPay merchant float insufficient; player wallet kept intact: ${errMsg}`
+            : `SasaPay rejected payout; reserved funds released: ${errMsg}`,
         });
-        res.status(response.status >= 400 ? response.status : 502).json({
+        res.status(isMerchantInternalErr ? 503 : response.status >= 400 ? response.status : 502).json({
           ok: false,
-          error: errMsg,
-          wallet: restoredWallet || reserveRes.wallet,
+          ...(isMerchantInternalErr ? { code: 'WITHDRAWAL_TEMPORARILY_UNAVAILABLE' } : {}),
+          error: isMerchantInternalErr ? neutralWithdrawUnavailableMsg : errMsg,
+          wallet: restoredWallet || walletRec,
         });
         return;
       }
@@ -17619,12 +17700,6 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     } catch (err) {
       const rawErr = err instanceof Error ? err.message : 'SasaPay disbursement failed before debit.';
       const isMerchantInternalErr = isSasaPayMerchantFloatError(rawErr);
-      if (isMerchantInternalErr) {
-        queueForPayoutProcessing(
-          `Queued for payout processing — SasaPay float/network delay (${rawErr}).`
-        );
-        return;
-      }
       preReserveEntry.status = 'failed';
       preReserveEntry.resultDesc = rawErr;
       preReserveEntry.updatedAt = Date.now();
@@ -17643,10 +17718,11 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         status: 'failed',
         note: rawErr,
       });
-      res.status(502).json({
+      res.status(isMerchantInternalErr ? 503 : 502).json({
         ok: false,
-        error: rawErr,
-        wallet: restoredWallet || reserveRes.wallet,
+        ...(isMerchantInternalErr ? { code: 'WITHDRAWAL_TEMPORARILY_UNAVAILABLE' } : {}),
+        error: isMerchantInternalErr ? neutralWithdrawUnavailableMsg : rawErr,
+        wallet: restoredWallet || walletRec,
       });
     }
   });
@@ -19129,8 +19205,10 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     });
 
     if (!result.ok) {
+      const rawAstroErr = result.error || 'AstroPay cashout failed.';
+      const isMerchantLiquidityErr = isSasaPayMerchantFloatError(rawAstroErr);
       preAstroWithdraw.status = 'failed';
-      preAstroWithdraw.resultDesc = result.error || 'AstroPay cashout failed.';
+      preAstroWithdraw.resultDesc = rawAstroErr;
       preAstroWithdraw.updatedAt = Date.now();
       savePaymentLedgerEntry(preAstroWithdraw);
       const restored = await finalizeWithdrawalFundsAtomic(preAstroWithdraw, preAstroWithdraw.resultDesc);
@@ -19142,11 +19220,14 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         amount,
         currency: requestedCurrency,
         status: 'failed',
-        note: result.error || 'AstroPay cashout failed; reserved funds released.',
+        note: rawAstroErr || 'AstroPay cashout failed; reserved funds released.',
       });
-      res.status(502).json({
+      res.status(isMerchantLiquidityErr ? 503 : 502).json({
         ok: false,
-        error: result.error || 'AstroPay cashout failed.',
+        ...(isMerchantLiquidityErr ? { code: 'WITHDRAWAL_TEMPORARILY_UNAVAILABLE' } : {}),
+        error: isMerchantLiquidityErr
+          ? 'Withdrawals are temporarily unavailable. Your wallet balance has not been deducted—please try again shortly.'
+          : rawAstroErr,
         wallet: restored || astroReserve.wallet,
       });
       return;
@@ -20039,7 +20120,21 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       etag: true,
     })
   );
-  app.use(express.static(path.resolve(__dirname, 'public'), { index: false }));
+  const publicStaticMiddleware = express.static(path.resolve(__dirname, 'public'), { index: false });
+  app.use((req, res, next) => {
+    if (
+      req.path === '/robots.txt' ||
+      req.path === '/sitemap.xml' ||
+      req.path === '/sitemap-index.xml' ||
+      req.path === '/sitemap-sports.xml' ||
+      req.path === '/sitemap-casino.xml' ||
+      req.path === '/favicon.ico'
+    ) {
+      next();
+      return;
+    }
+    publicStaticMiddleware(req, res, next);
+  });
 
   function escapeHtmlAttr(input: string): string {
     return input
@@ -20720,8 +20815,8 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
     const customAppleIcon = siteConfig.appLogoUrl || siteConfig.faviconUrl || siteConfig.logoUrl || '';
     const ogVersion = siteConfig.updatedAtIso ? Date.parse(siteConfig.updatedAtIso) || Date.now() : Date.now();
 
-    let title = `${siteName} — Sports Betting Games, Live Odds & Aviator`;
-    let description = `Play sports betting games, live football odds, Mega Jackpots, and Aviator crash casino on ${siteName} (Swari Bet). Fast deposits and instant M-Pesa payouts.`;
+    let title = `${siteName} (Swari Bet) — Sports Betting, Live Odds, Casino & Aviator`;
+    let description = `SwariBet (Swari Bet) at ${hostLabel}: bet live across 13 sports, play Aviator crash games, Mega Jackpots, and casino slots with fast payouts.`;
     let ogParams = `kind=home`;
 
     const posterId = typeof req.query.poster === 'string' ? req.query.poster.trim() : '';
@@ -20827,7 +20922,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       ogParams = `kind=casino`;
     } else if (reqPath === '/sitemap' || reqPath === '/site-map') {
       title = `${siteName} Worldwide Sitemap | Sports, Casino & Global Hubs`;
-      description = `Browse all ${siteName} links across www.swaribet.shop and swari.shop including live sports, leagues, worldwide countries, Aviator, and casino games.`;
+      description = `Browse all ${siteName} links across swaribet.gt.tc, swaribet.shop, www.swaribet.shop and swari.shop including live sports, leagues, worldwide countries, Aviator, and casino games.`;
       ogParams = `kind=home`;
     }
 
@@ -20860,12 +20955,13 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           '@id': `${origin}/#website`,
           url: `${origin}/`,
           name: siteName,
-          alternateName: ['Swari', 'Swari Bet', `${siteName} Worldwide`, 'www.swaribet.shop', 'swari.shop', 'swaribet.shop', hostLabel],
+          alternateName: ['Swari Bet', 'swaribet', 'swari', 'Swari', `${siteName} Worldwide`, 'swaribet.gt.tc', 'www.swaribet.shop', 'swari.shop', 'swaribet.shop', hostLabel],
           description,
           inLanguage: 'en',
           image: [
             canonicalBrandLogoUrl,
             orgLogoUrl,
+            `${origin}/favicon-192x192.png`,
             `${origin}/logo-512x512.png`,
             `${origin}/images/ai/swari_3d_football_live.jpg`,
             `${origin}/images/ai/swari_3d_spins_tournament.jpg`,
@@ -20880,18 +20976,19 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           '@type': 'Organization',
           '@id': `${origin}/#organization`,
           name: siteName,
-          alternateName: ['Swari', 'Swari Bet', 'www.swaribet.shop', 'swari.shop'],
+          alternateName: ['Swari Bet', 'swaribet', 'swari', 'Swari', 'swaribet.gt.tc', 'swaribet.shop', 'www.swaribet.shop', 'swari.shop'],
           url: `${origin}/`,
           sameAs: [
+            'https://swaribet.gt.tc/',
             'https://www.swaribet.shop/',
             'https://swari.shop/',
             'https://swaribet.shop/',
           ],
           logo: {
             '@type': 'ImageObject',
-            url: orgLogoUrl,
-            width: 1280,
-            height: 800,
+            url: `${origin}/favicon-192x192.png`,
+            width: 192,
+            height: 192,
           },
           image: [
             orgLogoUrl,
@@ -20947,7 +21044,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           '@type': 'WebApplication',
           '@id': `${origin}/#webapp`,
           name: siteName,
-          alternateName: ['Swari', 'Swari Bet', 'www.swaribet.shop', 'swari.shop'],
+          alternateName: ['Swari Bet', 'swaribet', 'swari', 'Swari', 'swaribet.gt.tc', 'swaribet.shop', 'www.swaribet.shop', 'swari.shop'],
           url: absCanonical,
           applicationCategory: 'SportsApplication',
           operatingSystem: 'All',
@@ -20964,7 +21061,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
           mainEntity: [
             {
               '@type': 'Question',
-              name: `What betting games are available on ${siteName} (www.swaribet.shop & swari.shop)?`,
+              name: `What betting games are available on ${siteName} (swaribet.shop & swaribet.gt.tc)?`,
               acceptedAnswer: {
                 '@type': 'Answer',
                 text: `${siteName} offers live and pre-match betting across 13 sports — soccer, basketball, tennis, ice hockey, handball, table tennis, eSoccer, cricket, rugby, baseball, American football, volleyball, and MMA / UFC — plus Daily and Mega Jackpots, virtual sports, Spins Tournament casino slots, roulette, blackjack, and Aviator crash games.`,
@@ -20983,7 +21080,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
               name: `Can I play Aviator and Mega Jackpots worldwide on ${siteName}?`,
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: `Yes. ${siteName} operates worldwide at www.swaribet.shop and swari.shop featuring Aviator and instant crash games with live chat and free bet rain, plus slots, roulette, blackjack, Daily Jackpots, and Mega Jackpots.`,
+                text: `Yes. ${siteName} operates worldwide at swaribet.gt.tc, swaribet.shop, www.swaribet.shop and swari.shop featuring Aviator and instant crash games with live chat and free bet rain, plus slots, roulette, blackjack, Daily Jackpots, and Mega Jackpots.`,
               },
             },
           ],
@@ -21013,7 +21110,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         `<meta property="og:logo" content="${safeOrgLogo}" />`
       )
       .replace(
-        /<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/i,
+        /<!--\s*swaribet-canonical\s*-->|<link\s+rel="canonical"\s+href="[^"]*"\s*\/>/i,
         `<link rel="canonical" href="${safeCanonical}" />`
       )
       .replace(
@@ -21072,6 +21169,18 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         `<meta name="twitter:image" content="${safeImg}" />`
       );
   }
+
+  // Dedicated Google-compliant binary ICO route with explicit Content-Type & public cache headers
+  app.get('/favicon.ico', (_req, res) => {
+    const icoPath = path.resolve(__dirname, 'public', 'favicon.ico');
+    if (fs.existsSync(icoPath)) {
+      res.setHeader('Content-Type', 'image/x-icon');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.sendFile(icoPath);
+      return;
+    }
+    res.status(404).end();
+  });
 
   // Google AdSense ads.txt verification file
   app.get('/ads.txt', (_req, res) => {
@@ -21159,7 +21268,7 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       }
       return [cleanOrigin];
     }
-    return ['https://www.swaribet.shop'];
+    return ['https://swaribet.shop'];
   }
 
   function buildLogoImageItem(host: string, contextTitle?: string): SitemapImageItem {

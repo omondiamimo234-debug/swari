@@ -75,12 +75,30 @@ export const Footer: React.FC<FooterProps> = ({
 
           <div className="flex items-center gap-3 shrink-0 font-medium flex-wrap">
             <a
-              href="https://www.swaribet.shop/"
+              href="https://swaribet.gt.tc/"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-[#00B8FF] hover:underline font-semibold"
             >
               <Globe className="w-3 h-3" />
+              <span>swaribet.gt.tc</span>
+            </a>
+            <span aria-hidden="true" className="text-[#64748B]">·</span>
+            <a
+              href="https://swaribet.shop/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-[#00B8FF] hover:underline font-semibold"
+            >
+              <span>swaribet.shop</span>
+            </a>
+            <span aria-hidden="true" className="text-[#64748B]">·</span>
+            <a
+              href="https://www.swaribet.shop/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-[#00B8FF] hover:underline font-semibold"
+            >
               <span>www.swaribet.shop</span>
             </a>
             <span aria-hidden="true" className="text-[#64748B]">·</span>

@@ -1,17 +1,45 @@
+# SwariBet InfinityFree / Apache static hosting rules for clean URLs, SEO & favicons
+Options -Indexes
 
-DirectoryIndex index.html
+<IfModule mod_mime.c>
+  AddType image/x-icon .ico
+  AddType image/png .png
+  AddType application/manifest+json .webmanifest
+  AddType application/xml .xml
+  AddType text/plain .txt
+</IfModule>
 
 <IfModule mod_rewrite.c>
-    RewriteEngine On
-    RewriteBase /
+  RewriteEngine On
+  RewriteBase /
 
-    # Do not rewrite the homepage itself
-    RewriteRule ^index\.html$ - [L]
+  # Block direct access to any private/dot directories if present
+  RewriteRule ^(private|\.data|\.git)(/|$) - [F,L]
 
-    # Keep real files such as JS, CSS and images working
-    RewriteCond %{REQUEST_FILENAME} -f
-    RewriteRule ^ - [L]
+  # Serve domain-specific sitemap.xml and robots.txt when hosted statically across multiple domains
+  RewriteCond %{HTTP_HOST} ^swaribet\.shop(:[0-9]+)?$ [NC]
+  RewriteRule ^sitemap\.xml$ /sitemap-swaribet.shop.xml [L]
+  RewriteCond %{HTTP_HOST} ^swaribet\.shop(:[0-9]+)?$ [NC]
+  RewriteRule ^robots\.txt$ /robots-swaribet.shop.txt [L]
 
-    # Send React routes to the homepage
-    RewriteRule ^.*$ index.html [L,QSA]
+  RewriteCond %{HTTP_HOST} ^www\.swaribet\.shop(:[0-9]+)?$ [NC]
+  RewriteRule ^sitemap\.xml$ /sitemap-www.swaribet.shop.xml [L]
+  RewriteCond %{HTTP_HOST} ^www\.swaribet\.shop(:[0-9]+)?$ [NC]
+  RewriteRule ^robots\.txt$ /robots-www.swaribet.shop.txt [L]
+
+  RewriteCond %{HTTP_HOST} ^(?:www\.)?swari\.shop(:[0-9]+)?$ [NC]
+  RewriteRule ^sitemap\.xml$ /sitemap-swari.shop.xml [L]
+  RewriteCond %{HTTP_HOST} ^(?:www\.)?swari\.shop(:[0-9]+)?$ [NC]
+  RewriteRule ^robots\.txt$ /robots-swari.shop.txt [L]
+
+  # Serve existing files and directories directly (favicons, robots.txt, sitemap.xml, assets)
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # Never rewrite /api/* paths to index.html
+  RewriteRule ^api(/|$) - [L,R=404]
+
+  # Route clean frontend pages (/aviator, /casino, /live, /jackpots, /virtuals) to index.html
+  RewriteRule . /index.html [L]
 </IfModule>

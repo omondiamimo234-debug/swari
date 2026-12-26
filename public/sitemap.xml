@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://swaribet.gt.tc/</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>hourly</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://swaribet.gt.tc/swaribet-logo.png</image:loc>
+      <image:title>SwariBet (Swari Bet) Official Logo</image:title>
+      <image:caption>SwariBet — Live Sports Betting, Casino, Aviator &amp; Jackpots</image:caption>
+    </image:image>
+    <image:image>
+      <image:loc>https://swaribet.gt.tc/favicon-192x192.png</image:loc>
+      <image:title>SwariBet Official App &amp; Search Icon</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://swaribet.gt.tc/aviator</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.95</priority>
+    <image:image>
+      <image:loc>https://swaribet.gt.tc/swaribet-logo.png</image:loc>
+      <image:title>SwariBet Aviator Crash Game</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://swaribet.gt.tc/casino</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.95</priority>
+    <image:image>
+      <image:loc>https://swaribet.gt.tc/swaribet-logo.png</image:loc>
+      <image:title>SwariBet Casino, Slots &amp; Live Tables</image:title>
+    </image:image>
+  </url>
+  <url>
+    <loc>https://swaribet.gt.tc/live</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>always</changefreq>
+    <priority>0.92</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.gt.tc/sports</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>hourly</changefreq>
+    <priority>0.92</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.gt.tc/jackpots</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.90</priority>
+  </url>
+  <url>
+    <loc>https://swaribet.gt.tc/virtuals</loc>
+    <lastmod>2026-12-26</lastmod>
+    <changefreq>daily</changefreq>
+    <priority>0.88</priority>
+  </url>
+</urlset>

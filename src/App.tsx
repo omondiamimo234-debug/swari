@@ -4025,53 +4025,55 @@ export default function App() {
     return () => unsubManual();
   }, [authReady, firebaseUser, syncApprovedManualDeposits, processApprovedManualRequests]);
 
-  // Dynamically apply Admin Favicon, App Icon & Site Name to document.head immediately (cache-busted)
+  // Dynamically apply custom Admin Favicon, App Icon, Canonical URL & Site Name to document.head without stripping multi-size Google Search favicons
   useEffect(() => {
     setMobileMenuLogoFailed(false);
     const rawAppIcon = (siteConfig.appLogoUrl || siteConfig.faviconUrl || siteConfig.logoUrl || '').trim();
     const rawFavicon = (siteConfig.faviconUrl || siteConfig.appLogoUrl || siteConfig.logoUrl || '').trim();
-    const customAppIcon = withAssetVersion(rawAppIcon, siteConfig.updatedAtIso);
-    const customFavicon = withAssetVersion(rawFavicon, siteConfig.updatedAtIso);
+    const isDefaultFavicon =
+      !rawFavicon ||
+      rawFavicon === '/favicon-192x192.png' ||
+      rawFavicon === '/favicon.ico';
 
-    const existingIcons = Array.from(
-      document.querySelectorAll<HTMLLinkElement>('link[rel="icon"], link[rel="shortcut icon"]')
-    );
-    const iconsMatch =
-      customFavicon
-        ? existingIcons.length === 2 &&
-          existingIcons.every((el) => el.getAttribute('href') === customFavicon)
-        : existingIcons.length === 0;
-
-    if (!iconsMatch) {
-      existingIcons.forEach((el) => el.remove());
-
-      if (customFavicon) {
-        const iconLink = document.createElement('link');
-        iconLink.rel = 'icon';
-        iconLink.href = customFavicon;
-        document.head.appendChild(iconLink);
-
-        const shortcutLink = document.createElement('link');
-        shortcutLink.rel = 'shortcut icon';
-        shortcutLink.href = customFavicon;
-        document.head.appendChild(shortcutLink);
+    if (!isDefaultFavicon) {
+      const customFavicon = withAssetVersion(rawFavicon, siteConfig.updatedAtIso);
+      let customIconLink = document.querySelector<HTMLLinkElement>('link[data-swaribet-custom-icon="true"]');
+      if (!customIconLink) {
+        customIconLink = document.createElement('link');
+        customIconLink.rel = 'icon';
+        customIconLink.setAttribute('data-swaribet-custom-icon', 'true');
+        document.head.prepend(customIconLink);
+      }
+      if (customIconLink.getAttribute('href') !== customFavicon) {
+        customIconLink.href = customFavicon;
       }
     }
 
+    const customAppIcon = withAssetVersion(rawAppIcon, siteConfig.updatedAtIso);
     const existingAppleLink = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
-    if (customAppIcon) {
+    if (customAppIcon && rawAppIcon !== '/favicon-192x192.png') {
       const appleLink = existingAppleLink || document.createElement('link');
       if (appleLink.getAttribute('href') !== customAppIcon) {
         appleLink.rel = 'apple-touch-icon';
         appleLink.href = customAppIcon;
       }
       if (!existingAppleLink) document.head.appendChild(appleLink);
-    } else if (existingAppleLink) {
-      existingAppleLink.remove();
+    }
+
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      const currentCanonical = `${window.location.origin}${window.location.pathname || '/'}`;
+      const canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+      if (canonicalLink && canonicalLink.getAttribute('href') !== currentCanonical) {
+        canonicalLink.href = currentCanonical;
+      }
+      const ogUrlMeta = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+      if (ogUrlMeta && ogUrlMeta.content !== currentCanonical) {
+        ogUrlMeta.content = currentCanonical;
+      }
     }
 
     if (siteConfig.siteName) {
-      const nextTitle = `${siteConfig.siteName} — Sports Betting, Live Odds, Jackpots & Aviator`;
+      const nextTitle = `${siteConfig.siteName} (Swari Bet) — Sports Betting, Live Odds, Casino & Aviator`;
       if (document.title !== nextTitle) document.title = nextTitle;
       const appleTitle = document.querySelector<HTMLMetaElement>(
         'meta[name="apple-mobile-web-app-title"]'

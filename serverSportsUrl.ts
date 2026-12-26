@@ -440,6 +440,19 @@ export function resolveAllowedCorsOrigin(input: {
     }
   }
 
+  // Allow official SwariBet frontend origins (InfinityFree / custom domains)
+  if (
+    parsedOrigin.protocol === 'https:' &&
+    (parsedOrigin.hostname === 'swaribet.gt.tc' ||
+      parsedOrigin.hostname === 'www.swaribet.gt.tc' ||
+      parsedOrigin.hostname === 'swaribet.shop' ||
+      parsedOrigin.hostname === 'www.swaribet.shop' ||
+      parsedOrigin.hostname === 'swari.shop' ||
+      parsedOrigin.hostname === 'www.swari.shop')
+  ) {
+    return normalizedOrigin;
+  }
+
   // Allow Firebase Hosting domains if FIREBASE_PROJECT_ID or primary projectId is configured
   const fbProject = String(input.firebaseProjectId || env.FIREBASE_PROJECT_ID || '').trim().toLowerCase();
   if (

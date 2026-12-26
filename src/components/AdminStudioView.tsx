@@ -71,6 +71,7 @@ import {
 import { AdminDepositsPanel } from './admin/AdminDepositsPanel';
 import { AdminFirebaseServerCard } from './admin/AdminFirebaseServerCard';
 import { AdminPushDashboard } from './admin/AdminPushDashboard';
+import { buildApiUrl } from '../utils/apiConfig';
 import {
   AdminApiIntegrations,
   AdminDepositAccount,
@@ -1616,7 +1617,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     try {
       const sendGet = async (forceRefresh: boolean) => {
         const token = await auth.currentUser!.getIdToken(forceRefresh);
-        return fetch('/api/admin/firebase/status', {
+        return fetch(buildApiUrl('/api/admin/firebase/status'), {
           cache: 'no-store',
           headers: { Authorization: `Bearer ${token}` },
         });
@@ -1661,7 +1662,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     setFbSyncMsg('');
     try {
       const token = await auth.currentUser.getIdToken();
-      const res = await fetch('/api/admin/firebase/diagnose', {
+      const res = await fetch(buildApiUrl('/api/admin/firebase/diagnose'), {
         headers: { Authorization: `Bearer ${token}` },
         cache: 'no-store',
       });
@@ -1696,12 +1697,18 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
     setFbSyncMsg('');
     try {
       const token = await auth.currentUser.getIdToken();
-      const res = await fetch('/api/admin/firebase/sync', {
+      const res = await fetch(buildApiUrl('/api/admin/firebase/sync'), {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
-      if (data.ok) {
+      const data = await safeParseJson<{
+        ok?: boolean;
+        error?: string;
+        siteConfigMirrored?: number;
+        integrationsMirrored?: number;
+        primary?: { projectId?: string; databaseId: string; status: string; message?: string };
+      }>(res);
+      if (res.ok && data?.ok) {
         setFbStatus({ primary: data.primary });
         const mirrored = Math.max(
           Number(data.siteConfigMirrored || 0),
@@ -1716,7 +1723,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           );
         }
       } else {
-        setFbSyncMsg(data.error || 'Sync failed.');
+        setFbSyncMsg(data?.error || `Sync failed (HTTP ${res.status}).`);
       }
     } catch {
       setFbSyncMsg('Could not reach server to sync database.');

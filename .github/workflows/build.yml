@@ -25,21 +25,39 @@ jobs:
       - name: Install dependencies
         run: npm ci || npm install
 
-      - name: Validate VITE_API_BASE_URL for production build
+      - name: Check backend API URL configuration
+        id: backend_config
         env:
           RAW_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL || vars.VITE_API_BASE_URL }}
         run: |
           node -e '
+            const fs = require("fs");
+            const outFile = process.env.GITHUB_OUTPUT;
+            const summaryFile = process.env.GITHUB_STEP_SUMMARY;
             const raw = (process.env.RAW_API_BASE_URL || "").trim();
+
             if (!raw) {
-              console.error("ERROR: VITE_API_BASE_URL is not configured in GitHub Actions Secrets or Variables.");
-              console.error("Static InfinityFree hosting cannot run Node.js APIs. Set VITE_API_BASE_URL to your deployed Node.js backend HTTPS URL (e.g. https://your-api-host.up.railway.app).");
-              process.exit(1);
+              console.log("::warning::VITE_API_BASE_URL is not configured yet. Deploying static frontend only; Node.js API routes and payment/database endpoints are not active until a real HTTPS Node.js backend URL is set.");
+              if (outFile) {
+                fs.appendFileSync(outFile, "backend_configured=false\nresolved_api_url=\n");
+              }
+              if (summaryFile) {
+                fs.appendFileSync(
+                  summaryFile,
+                  "### Deployment Mode: Frontend-Only (Backend Pending)\n" +
+                  "- `VITE_API_BASE_URL` is **not configured** in GitHub Secrets or Variables.\n" +
+                  "- InfinityFree serves static files only; backend API functionality (`/health`, `/api/*`, database & payment endpoints) is **not active yet**.\n" +
+                  "- Once your Node.js/Express backend is deployed over HTTPS, set `VITE_API_BASE_URL` in GitHub Repository Secrets/Variables and re-run this workflow.\n\n"
+                );
+              }
+              process.exit(0);
             }
+
             if (/MY_APP_URL|your-backend|your-service|example\.invalid/i.test(raw)) {
               console.error("ERROR: VITE_API_BASE_URL contains a placeholder value:", raw);
               process.exit(1);
             }
+
             let parsed;
             try {
               parsed = new URL(raw);
@@ -47,34 +65,52 @@ jobs:
               console.error("ERROR: VITE_API_BASE_URL is not a valid URL:", raw);
               process.exit(1);
             }
+
             if (parsed.protocol !== "https:") {
               console.error("ERROR: VITE_API_BASE_URL must use https:// in production:", raw);
               process.exit(1);
             }
+
             const host = parsed.hostname.toLowerCase();
             if (host === "swaribet.gt.tc" || host === "www.swaribet.gt.tc") {
               console.error("ERROR: VITE_API_BASE_URL cannot point to InfinityFree static hosting:", raw);
               process.exit(1);
             }
+
             const normalized = parsed.origin + parsed.pathname.replace(/\/+$/, "");
-            console.log("Using Node.js backend VITE_API_BASE_URL:", normalized);
+            console.log("Using configured Node.js backend VITE_API_BASE_URL:", normalized);
+            if (outFile) {
+              fs.appendFileSync(outFile, `backend_configured=true\nresolved_api_url=${normalized}\n`);
+            }
+            if (summaryFile) {
+              fs.appendFileSync(
+                summaryFile,
+                `### Deployment Mode: Full-Stack Split\n- Frontend will connect to Node.js backend: \`${normalized}\`\n\n`
+              );
+            }
           '
 
       - name: Build SWARIBET
         env:
-          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL || vars.VITE_API_BASE_URL }}
+          VITE_API_BASE_URL: ${{ steps.backend_config.outputs.resolved_api_url }}
           VITE_FIREBASE_VAPID_KEY: ${{ secrets.VITE_FIREBASE_VAPID_KEY || vars.VITE_FIREBASE_VAPID_KEY }}
         run: npm run build
 
       - name: Verify production website bundle
         env:
-          RAW_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL || vars.VITE_API_BASE_URL }}
+          BACKEND_CONFIGURED: ${{ steps.backend_config.outputs.backend_configured }}
+          RESOLVED_API_BASE_URL: ${{ steps.backend_config.outputs.resolved_api_url }}
         run: |
           test -f dist/index.html
           node -e '
             const fs = require("fs");
             const path = require("path");
-            const parsed = new URL((process.env.RAW_API_BASE_URL || "").trim());
+            if (process.env.BACKEND_CONFIGURED !== "true") {
+              console.log("Built static frontend bundle ONLY (dist/index.html verified).");
+              console.log("NOTICE: Backend API URL (VITE_API_BASE_URL) is not set yet; live API calls on InfinityFree will not work until a real Node.js backend is deployed and rebuilt with VITE_API_BASE_URL.");
+              process.exit(0);
+            }
+            const parsed = new URL((process.env.RESOLVED_API_BASE_URL || "").trim());
             const expectedOrigin = parsed.origin;
             const assetsDir = path.join(process.cwd(), "dist", "assets");
             const jsFiles = fs.existsSync(assetsDir)

@@ -704,7 +704,6 @@ function getPublicAppOrigin(req?: express.Request): string {
     process.env.BACKEND_URL,
     process.env.PUBLIC_URL,
     process.env.API_BASE_URL,
-    process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '',
     process.env.KOYEB_PUBLIC_DOMAIN ? `https://${process.env.KOYEB_PUBLIC_DOMAIN}` : '',
     process.env.FLY_APP_NAME ? `https://${process.env.FLY_APP_NAME}.fly.dev` : '',
   ];

@@ -42,5 +42,5 @@ jobs:
           port: 21
           local-dir: dist/
           server-dir: /htdocs/
-          dry-run: true
+          dry-run: false
           dangerous-clean-slate: false

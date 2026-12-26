@@ -615,6 +615,28 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidBackendConfigPublic(data) {
+      let requiredFields = [
+        'apiBaseUrl',
+        'updatedAtIso',
+        'updatedAt'
+      ];
+      let allowedFields = [
+        'apiBaseUrl',
+        'updatedBy',
+        'updatedAtIso',
+        'updatedAt'
+      ];
+      return data.keys().hasAll(requiredFields) &&
+        data.keys().hasOnly(allowedFields) &&
+        data.apiBaseUrl is string &&
+        data.apiBaseUrl.size() <= 240 &&
+        (data.apiBaseUrl == '' || data.apiBaseUrl.matches('^https://[^\\s]+$')) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 160)) &&
+        data.updatedAtIso is string && data.updatedAtIso.size() >= 1 && data.updatedAtIso.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidDepositAccount(data, accountId) {
       let requiredFields = [
         'id',
@@ -832,6 +854,29 @@ service cloud.firestore {
           'webhookConfigured',
           'sportsKeyConfigured',
           'activeGateways',
+          'updatedAtIso',
+          'updatedAt'
+        ]) &&
+        request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    match /backendConfig/{docId} {
+      allow get: if docId == 'public';
+      allow list: if false;
+
+      allow create: if docId == 'public' &&
+        isAdmin() &&
+        isValidBackendConfigPublic(request.resource.data) &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if docId == 'public' &&
+        isAdmin() &&
+        isValidBackendConfigPublic(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'apiBaseUrl',
+          'updatedBy',
           'updatedAtIso',
           'updatedAt'
         ]) &&

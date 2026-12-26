@@ -11,7 +11,12 @@ import {
   Upload,
 } from 'lucide-react';
 import { auth } from '../../firebase';
-import { buildApiUrl, readApiResponse } from '../../utils/apiConfig';
+import {
+  buildApiUrl,
+  isExternalApiConfigured,
+  readApiResponse,
+  subscribeApiBaseUrlChange,
+} from '../../utils/apiConfig';
 
 interface FreeExternalDbStatus {
   turso: { configured: boolean; host: string; tokenSet: boolean };
@@ -467,6 +472,9 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
 
   useEffect(() => {
     void fetchMeta();
+    return subscribeApiBaseUrlChange(() => {
+      void fetchMeta();
+    });
   }, [fetchMeta]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -815,6 +823,12 @@ export const AdminFirebaseServerCard: React.FC<AdminFirebaseServerCardProps> = (
         {envLoadError && (
           <div className="px-3 py-2 rounded-lg text-[11px] font-medium border bg-[#EF4444]/10 border-[#EF4444]/30 text-[#EF4444]">
             {envLoadError}
+            {!isExternalApiConfigured() && (
+              <span className="block mt-1 text-slate-700 dark:text-[#AAB6C8]">
+                Tip: InfinityFree hosts static files only. Save your Node.js Backend URL in the{' '}
+                <strong>Backend API Server Connection</strong> card above first, then private Firebase &amp; Neon saves will connect immediately.
+              </span>
+            )}
           </div>
         )}
 

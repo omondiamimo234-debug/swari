@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveAllowedCorsOrigin } from '../serverSportsUrl';
-import { readApiResponse } from '../src/utils/apiConfig';
+import {
+  buildApiUrl,
+  getConfiguredApiBaseUrl,
+  normalizeValidApiBaseUrl,
+  readApiResponse,
+  setRuntimeApiBaseUrl,
+  subscribeApiBaseUrlChange,
+} from '../src/utils/apiConfig';
 
 test('CORS allows all 4 official SwariBet HTTPS origins', () => {
   const origins = [
@@ -44,3 +51,34 @@ test('readApiResponse parses structured JSON error cleanly', async () => {
   assert.equal(parsed.data?.ok, false);
   assert.equal(parsed.errorText, 'Route not found');
 });
+
+test('normalizeValidApiBaseUrl rejects static InfinityFree hosts and placeholders', () => {
+  assert.equal(normalizeValidApiBaseUrl('https://swaribet.gt.tc'), '');
+  assert.equal(normalizeValidApiBaseUrl('https://www.swaribet.gt.tc/'), '');
+  assert.equal(normalizeValidApiBaseUrl('https://your-backend.example.com'), '');
+  assert.equal(
+    normalizeValidApiBaseUrl('https://api.swaribet-node-host.com///'),
+    'https://api.swaribet-node-host.com'
+  );
+});
+
+test('setRuntimeApiBaseUrl updates buildApiUrl dynamically and notifies subscribers', () => {
+  const seen: string[] = [];
+  const unsub = subscribeApiBaseUrlChange((next) => seen.push(next));
+  try {
+    const saved = setRuntimeApiBaseUrl('https://api.example-backend.com/');
+    assert.equal(saved, 'https://api.example-backend.com');
+    assert.equal(getConfiguredApiBaseUrl(), 'https://api.example-backend.com');
+    assert.equal(
+      buildApiUrl('/api/admin/firebase/env'),
+      'https://api.example-backend.com/api/admin/firebase/env'
+    );
+    setRuntimeApiBaseUrl('');
+    assert.equal(getConfiguredApiBaseUrl(), '');
+    assert.deepEqual(seen, ['https://api.example-backend.com', '']);
+  } finally {
+    unsub();
+    setRuntimeApiBaseUrl('');
+  }
+});
+

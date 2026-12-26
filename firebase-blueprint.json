@@ -705,6 +705,18 @@
         "createdAtIso": { "type": "string" }
       },
       "required": ["id", "event", "reference", "status", "note", "createdAtIso"]
+    },
+    "BackendConfigPublic": {
+      "title": "BackendConfigPublic",
+      "description": "Public secret-free deployed Node.js backend HTTPS origin managed by Admins so InfinityFree frontends route API traffic cleanly without rebuilding.",
+      "type": "object",
+      "properties": {
+        "apiBaseUrl": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "updatedAtIso": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["apiBaseUrl", "updatedAtIso", "updatedAt"]
     }
   },
   "firestore": {
@@ -751,6 +763,10 @@
     "/paymentConfig/{docId}": {
       "schema": { "$ref": "#/entities/PaymentConfigPublic" },
       "description": "Public secret-free active gateway availability broadcast across all domains."
+    },
+    "/backendConfig/{docId}": {
+      "schema": { "$ref": "#/entities/BackendConfigPublic" },
+      "description": "Public secret-free deployed Node.js backend HTTPS base URL managed exclusively by Admins."
     },
     "/depositAccounts/{accountId}": {
       "schema": { "$ref": "#/entities/DepositAccount" },

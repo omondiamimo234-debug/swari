@@ -69,7 +69,14 @@ import {
   reportVerifiedBetStatusEvent,
   subscribeForegroundMessages,
 } from './utils/fcmPush';
-import { buildApiUrl, readApiResponse } from './utils/apiConfig';
+import {
+  buildApiUrl,
+  isExternalApiConfigured,
+  normalizeValidApiBaseUrl,
+  readApiResponse,
+  setRuntimeApiBaseUrl,
+  subscribeApiBaseUrlChange,
+} from './utils/apiConfig';
 import { unlockCrashAudio } from './utils/crashAudio';
 import { AuthView } from './components/AuthView';
 import { BetSlipPanel } from './components/BetSlipPanel';
@@ -3453,6 +3460,33 @@ export default function App() {
     }
   }, [firebaseUser, processApprovedManualRequests]);
 
+  // Subscribe to public runtime Node.js Backend URL saved in Admin Area (synced live across swaribet.shop & swaribet.gt.tc)
+  useEffect(() => {
+    let active = true;
+    const unsubBackend = onSnapshot(
+      doc(db, 'backendConfig', 'public'),
+      (snap) => {
+        if (!active || !snap.exists()) return;
+        const data = snap.data() as { apiBaseUrl?: string };
+        if (typeof data.apiBaseUrl !== 'string') return;
+        const normalized = normalizeValidApiBaseUrl(data.apiBaseUrl);
+        if (normalized) {
+          setRuntimeApiBaseUrl(normalized);
+        } else if (!snap.metadata.fromCache && data.apiBaseUrl === '') {
+          setRuntimeApiBaseUrl('');
+        }
+      },
+      (error) => {
+        if (isDegradableFirestoreError(error)) return;
+        console.warn('[SwariBet] backendConfig/public listener warning:', error);
+      }
+    );
+    return () => {
+      active = false;
+      unsubBackend();
+    };
+  }, []);
+
   // Site Config (Logo, Favicon, App Logo, Opening Animation, Posters) + Payment Gateways + Deposit Accounts live across domains
   useEffect(() => {
     let active = true;
@@ -3598,7 +3632,10 @@ export default function App() {
 
     // Real-time Server-Sent Events stream across all domains and subdomains (zero delay even if Firestore WS lags)
     let evtSource: EventSource | null = null;
-    if (typeof EventSource !== 'undefined') {
+    const openRealtimeStream = () => {
+      evtSource?.close();
+      evtSource = null;
+      if (!active || typeof EventSource === 'undefined') return;
       try {
         evtSource = new EventSource(buildApiUrl('/api/realtime-events'));
         evtSource.addEventListener('siteConfig', (ev) => {
@@ -3906,7 +3943,8 @@ export default function App() {
       } catch {
         evtSource = null;
       }
-    }
+    };
+    openRealtimeStream();
 
     let lastVisibilityRefreshAt = Date.now();
     const handleVisibilityOrFocus = () => {
@@ -3940,6 +3978,14 @@ export default function App() {
       }
     }
 
+    const unsubApiBaseChange = subscribeApiBaseUrlChange(() => {
+      if (!active) return;
+      void loadServerSiteConfig();
+      void refreshPaymentGatewayStatus();
+      void fetchDepositAccounts();
+      openRealtimeStream();
+    });
+
     return () => {
       active = false;
       window.clearTimeout(secondaryBootTimer);
@@ -3947,6 +3993,7 @@ export default function App() {
       if (siteConfigRetryTimer !== null) window.clearTimeout(siteConfigRetryTimer);
       unsubPaymentConfig();
       unsubDepositAccounts();
+      unsubApiBaseChange();
       evtSource?.close();
       window.removeEventListener('focus', handleVisibilityOrFocus);
       window.removeEventListener('online', handleVisibilityOrFocus);
@@ -4522,7 +4569,7 @@ export default function App() {
     };
 
     let unsubIntegrations: (() => void) | null = null;
-    (async () => {
+    const loadServerAdminIntegrations = async () => {
       try {
         const token = await firebaseUser.getIdToken();
         const res = await fetch('/api/admin/integrations', {
@@ -4555,6 +4602,15 @@ export default function App() {
       } catch {
         // Ignore transient network errors
       }
+    };
+
+    const unsubBackendBaseChange = subscribeApiBaseUrlChange(() => {
+      if (!active) return;
+      void loadServerAdminIntegrations();
+    });
+
+    (async () => {
+      await loadServerAdminIntegrations();
       if (!active) return;
       unsubIntegrations = onSnapshot(
         doc(db, 'adminIntegrations', 'config'),
@@ -4570,6 +4626,7 @@ export default function App() {
 
     return () => {
       active = false;
+      unsubBackendBaseChange();
       unsubIntegrations?.();
     };
   }, [firebaseUser, isAdmin]);
@@ -8702,6 +8759,117 @@ export default function App() {
                     if (!firebaseUser || !isAdmin) {
                       return { ok: false, error: 'Administrator sign-in required.' };
                     }
+                    const saveDirectToFirestoreFallback = async (): Promise<{
+                      ok: boolean;
+                      error?: string;
+                      message?: string;
+                    }> => {
+                      const isMasked = (val?: string) => !val || /^[*•\s]+$/.test(val);
+                      const mergeGw = (
+                        id: PaymentProviderId,
+                        incoming?: Partial<PaymentGatewayConfig>
+                      ): PaymentGatewayConfig => {
+                        const base = DEFAULT_ADMIN_INTEGRATIONS.payment.gateways[id];
+                        const existing = adminIntegrations.payment.gateways[id] || base;
+                        const inc = incoming || {};
+                        return {
+                          ...base,
+                          ...existing,
+                          ...inc,
+                          provider: id,
+                          apiKey: isMasked(inc.apiKey) ? existing.apiKey : inc.apiKey || '',
+                          secretKey: isMasked(inc.secretKey) ? existing.secretKey : inc.secretKey || '',
+                          webhookSecret: isMasked(inc.webhookSecret)
+                            ? existing.webhookSecret
+                            : inc.webhookSecret || '',
+                          passkey: isMasked(inc.passkey) ? existing.passkey : inc.passkey || '',
+                          securityCredential: isMasked(inc.securityCredential)
+                            ? existing.securityCredential
+                            : inc.securityCredential || '',
+                        };
+                      };
+                      const nowIso = payload.updatedAtIso || new Date().toISOString();
+                      const mergedIntegrations: AdminApiIntegrations = {
+                        payment: {
+                          primaryProvider:
+                            payload.payment?.primaryProvider ||
+                            adminIntegrations.payment.primaryProvider ||
+                            'sasapay',
+                          gateways: {
+                            sasapay: mergeGw('sasapay', payload.payment?.gateways?.sasapay),
+                            astropay: mergeGw('astropay', payload.payment?.gateways?.astropay),
+                            paystack: mergeGw('paystack', payload.payment?.gateways?.paystack),
+                            daraja: mergeGw('daraja', payload.payment?.gateways?.daraja),
+                            custom: mergeGw('custom', payload.payment?.gateways?.custom),
+                          },
+                        },
+                        sports: {
+                          ...DEFAULT_ADMIN_INTEGRATIONS.sports,
+                          ...adminIntegrations.sports,
+                          ...(payload.sports || {}),
+                          apiKey: isMasked(payload.sports?.apiKey)
+                            ? adminIntegrations.sports.apiKey
+                            : payload.sports?.apiKey || '',
+                        },
+                        updatedAtIso: nowIso,
+                      };
+                      const activeGateways: PublicGatewayOption[] = Object.values(
+                        mergedIntegrations.payment.gateways
+                      )
+                        .filter((gw) => gw && gw.enabled)
+                        .map((gw) => {
+                          const hasCreds = Boolean(
+                            gw.apiKey || gw.merchantCode || gw.secretKey || gw.baseUrl
+                          );
+                          return {
+                            id: gw.provider,
+                            label: gw.label || gw.provider,
+                            allowDeposit: Boolean(gw.allowDeposit),
+                            allowWithdraw: Boolean(gw.allowWithdraw),
+                            depositConfigured: Boolean(gw.allowDeposit && hasCreds),
+                            withdrawConfigured: Boolean(gw.allowWithdraw && hasCreds),
+                          };
+                        });
+                      const effectiveStatus = {
+                        paymentConfigured: activeGateways.some((g) => g.depositConfigured),
+                        withdrawConfigured: activeGateways.some((g) => g.withdrawConfigured),
+                        webhookConfigured: Object.values(mergedIntegrations.payment.gateways).some(
+                          (g) => Boolean(g.enabled && (g.callbackUrl || g.ipnUrl || g.webhookSecret))
+                        ),
+                        sportsKeyConfigured: Boolean(mergedIntegrations.sports.apiKey),
+                        activeGateways,
+                      };
+
+                      await withTimeoutMs(
+                        Promise.all([
+                          setDoc(doc(db, 'adminIntegrations', 'config'), {
+                            ...mergedIntegrations,
+                            updatedAt: serverTimestamp(),
+                          }),
+                          setDoc(doc(db, 'paymentConfig', 'public'), {
+                            primaryProvider: mergedIntegrations.payment.primaryProvider,
+                            paymentConfigured: effectiveStatus.paymentConfigured,
+                            withdrawConfigured: effectiveStatus.withdrawConfigured,
+                            webhookConfigured: effectiveStatus.webhookConfigured,
+                            sportsKeyConfigured: effectiveStatus.sportsKeyConfigured,
+                            activeGateways: effectiveStatus.activeGateways.slice(0, 16),
+                            updatedAtIso: nowIso,
+                            updatedAt: serverTimestamp(),
+                          }),
+                        ]),
+                        15_000,
+                        'Firestore admin save'
+                      );
+                      setAdminIntegrations(mergedIntegrations);
+                      setIntegrationStatus(effectiveStatus);
+                      writeCachedJson(PAYMENT_STATUS_CACHE_KEY, effectiveStatus);
+                      return {
+                        ok: true,
+                        message:
+                          'Saved to Firebase Firestore Admin config (no live Node backend connected yet). Save your Node.js Backend URL in the "Backend API Server Connection" card above to activate live payment callbacks & sports proxies.',
+                      };
+                    };
+
                     try {
                       const token = await withTimeoutMs(
                         firebaseUser.getIdToken(),
@@ -8736,6 +8904,12 @@ export default function App() {
                       }>(res);
                       const json = parsed.data;
                       if (!res.ok || !json?.ok || !json.integrations) {
+                        const staticHtml404 =
+                          parsed.data === null &&
+                          (res.status === 404 || !isExternalApiConfigured());
+                        if (staticHtml404) {
+                          return await saveDirectToFirestoreFallback();
+                        }
                         return {
                           ok: false,
                           error: json?.error || parsed.errorText || 'Could not save API settings.',
@@ -8803,6 +8977,19 @@ export default function App() {
                         };
                       }
                     } catch (saveErr) {
+                      if (!isExternalApiConfigured()) {
+                        try {
+                          return await saveDirectToFirestoreFallback();
+                        } catch (fbErr) {
+                          return {
+                            ok: false,
+                            error:
+                              fbErr instanceof Error && fbErr.message
+                                ? fbErr.message
+                                : 'Could not save API settings to Firestore.',
+                          };
+                        }
+                      }
                       return {
                         ok: false,
                         error:

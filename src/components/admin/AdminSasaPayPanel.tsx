@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../../firebase';
 import { SasaPayChannelFlags, SasaPayLimitsAndFees, SasaPayPublicConfig } from '../../types/sportsbook';
+import { subscribeApiBaseUrlChange } from '../../utils/apiConfig';
 import { safeParseJson } from '../../utils/safeFetch';
 
 interface CredentialsStatus {
@@ -388,10 +389,15 @@ export const AdminSasaPayPanel: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (didInitRef.current) return;
-    didInitRef.current = true;
-    void loadAll();
-    void loadMerchantBalance(false);
+    if (!didInitRef.current) {
+      didInitRef.current = true;
+      void loadAll();
+      void loadMerchantBalance(false);
+    }
+    return subscribeApiBaseUrlChange(() => {
+      void loadAll();
+      void loadMerchantBalance(false);
+    });
   }, [loadAll, loadMerchantBalance]);
 
   const handleSave = async () => {

@@ -3150,12 +3150,13 @@ var ServerCasinoControlEngine = class {
 import crypto2 from "node:crypto";
 import fs3 from "node:fs";
 import path3 from "node:path";
-import { Pool } from "pg";
+import { Pool as Pool2 } from "pg";
 
 // serverFreeExternalDb.ts
 import fs2 from "node:fs";
 import path2 from "node:path";
 import { MongoClient } from "mongodb";
+import { Pool } from "pg";
 var PRIVATE_DIR = path2.resolve(process.cwd(), "private");
 var CONFIG_FILE = path2.join(PRIVATE_DIR, "free-db-config.json");
 var REQUEST_TIMEOUT_MS = 1e4;
@@ -3164,6 +3165,9 @@ var tursoSchemaReadyFor = "";
 var neonSchemaReadyFor = "";
 var cachedMongoClient = null;
 var cachedMongoUriKey = "";
+var cachedHealthNeonPool = null;
+var cachedHealthNeonConn = "";
+var cachedNeonHealthProbe = null;
 function ensurePrivateDir() {
   if (!fs2.existsSync(PRIVATE_DIR)) {
     fs2.mkdirSync(PRIVATE_DIR, { recursive: true, mode: 448 });
@@ -3274,7 +3278,7 @@ function resolveEffective() {
   const s = readStoredConfig();
   const tursoUrlRaw = (s.tursoUrl || process.env.TURSO_DATABASE_URL || "").trim();
   const tursoToken = (s.tursoAuthToken || process.env.TURSO_AUTH_TOKEN || "").trim();
-  const neonRaw = (s.neonDatabaseUrl || process.env.NEON_DATABASE_URL || "").trim();
+  const neonRaw = (s.neonDatabaseUrl || process.env.NEON_DATABASE_URL || process.env.DATABASE_URL || "").trim();
   const mongoRaw = (s.mongoUri || process.env.MONGODB_URI || process.env.MONGO_URI || process.env.FIRESTORE_MONGODB_URI || "").trim();
   const tursoBase = normalizeTursoHttpBase(tursoUrlRaw);
   const neon = parseNeonEndpoint(neonRaw);
@@ -3303,6 +3307,64 @@ function resolveEffective() {
 function getEffectiveNeonConfig() {
   const eff = resolveEffective();
   return eff.neon;
+}
+async function probeNeonDatabaseHealth(forceRefresh = false) {
+  const eff = resolveEffective().neon;
+  if (!eff.configured || !eff.connString) {
+    return { configured: false, connected: false, mode: "none" };
+  }
+  const now = Date.now();
+  if (!forceRefresh && cachedNeonHealthProbe && cachedNeonHealthProbe.connKey === eff.connString && now - cachedNeonHealthProbe.checkedAtMs < 5e3) {
+    return cachedNeonHealthProbe.result;
+  }
+  const started = Date.now();
+  if (!cachedHealthNeonPool || cachedHealthNeonConn !== eff.connString) {
+    if (cachedHealthNeonPool) {
+      void cachedHealthNeonPool.end().catch(() => {
+      });
+    }
+    cachedHealthNeonPool = new Pool({
+      connectionString: eff.connString,
+      ssl: { rejectUnauthorized: false },
+      max: 2,
+      idleTimeoutMillis: 2e4,
+      connectionTimeoutMillis: 4e3,
+      query_timeout: 4e3
+    });
+    cachedHealthNeonConn = eff.connString;
+  }
+  try {
+    await cachedHealthNeonPool.query("SELECT 1 AS ok");
+    const result = {
+      configured: true,
+      connected: true,
+      mode: "pg",
+      latencyMs: Math.max(1, Date.now() - started)
+    };
+    cachedNeonHealthProbe = { connKey: eff.connString, checkedAtMs: Date.now(), result };
+    return result;
+  } catch {
+    const httpProbe = await execNeonSql(eff.httpSqlUrl, eff.connString, "SELECT 1 AS ok");
+    if (httpProbe.ok) {
+      const result2 = {
+        configured: true,
+        connected: true,
+        mode: "http",
+        latencyMs: Math.max(1, Date.now() - started)
+      };
+      cachedNeonHealthProbe = { connKey: eff.connString, checkedAtMs: Date.now(), result: result2 };
+      return result2;
+    }
+    const result = {
+      configured: true,
+      connected: false,
+      mode: "none",
+      latencyMs: Math.max(1, Date.now() - started),
+      error: "Unable to reach Neon PostgreSQL database."
+    };
+    cachedNeonHealthProbe = { connKey: eff.connString, checkedAtMs: Date.now(), result };
+    return result;
+  }
 }
 function safeHostOf(urlStr) {
   if (!urlStr) return "";
@@ -3670,7 +3732,7 @@ function getNeonPool() {
     void pool.end().catch(() => {
     });
   }
-  pool = new Pool({
+  pool = new Pool2({
     connectionString: conn,
     ssl: { rejectUnauthorized: false },
     max: 6,
@@ -4891,7 +4953,7 @@ function evaluateSasaPayPayoutFloat(params) {
 
 // serverSasaPayAuth.ts
 import crypto4 from "node:crypto";
-import { Pool as Pool2 } from "pg";
+import { Pool as Pool3 } from "pg";
 var DEFAULT_SASAPAY_REFRESH_BUFFER_MS = 5 * 60 * 1e3;
 var DEFAULT_SASAPAY_HARD_EXPIRY_SAFETY_MS = 1e4;
 var DEFAULT_SASAPAY_429_BASE_BACKOFF_MS = 15e3;
@@ -5081,7 +5143,7 @@ var NeonPostgresSasaPayBackend = class {
       this.pool = null;
     }
     this.poolConnString = connString;
-    this.pool = new Pool2({
+    this.pool = new Pool3({
       connectionString: connString,
       max: 5,
       idleTimeoutMillis: 3e4,
@@ -5992,7 +6054,7 @@ import crypto5 from "crypto";
 import fs5 from "fs";
 import path5 from "path";
 import { fileURLToPath } from "url";
-import { Pool as Pool3 } from "pg";
+import { Pool as Pool4 } from "pg";
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path5.dirname(__filename);
 var PRIVATE_DIR2 = path5.resolve(__dirname, "private");
@@ -6056,7 +6118,7 @@ function getNeonPool2(connString) {
     void neonPool.end().catch(() => {
     });
   }
-  neonPool = new Pool3({
+  neonPool = new Pool4({
     connectionString: connString,
     ssl: { rejectUnauthorized: false },
     max: 4,
@@ -11138,7 +11200,7 @@ async function fetchAllFreeForeverWorldwideFeeds() {
 }
 
 // serverFixturesNeon.ts
-import { Pool as Pool4 } from "pg";
+import { Pool as Pool5 } from "pg";
 var pool2 = null;
 var poolConnString2 = "";
 var schemaInitializedFor2 = "";
@@ -11161,7 +11223,7 @@ function getNeonPool3() {
     void pool2.end().catch(() => {
     });
   }
-  pool2 = new Pool4({
+  pool2 = new Pool5({
     connectionString: conn,
     ssl: { rejectUnauthorized: false },
     max: 4,
@@ -13930,8 +13992,9 @@ function getPublicAppOrigin(req) {
     process.env.APP_URL,
     process.env.BACKEND_URL,
     process.env.PUBLIC_URL,
-    process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "",
-    process.env.KOYEB_PUBLIC_DOMAIN ? `https://${process.env.KOYEB_PUBLIC_DOMAIN}` : ""
+    process.env.API_BASE_URL,
+    process.env.KOYEB_PUBLIC_DOMAIN ? `https://${process.env.KOYEB_PUBLIC_DOMAIN}` : "",
+    process.env.FLY_APP_NAME ? `https://${process.env.FLY_APP_NAME}.fly.dev` : ""
   ];
   for (const raw of rawDomainCandidates) {
     const envUrl = String(raw || "").trim().replace(/\/+$/, "");
@@ -13956,6 +14019,16 @@ function sanitizeGatewayCredential(raw) {
 function resolveGatewayCallbackUrl(configuredUrl, apiPath, req) {
   const raw = String(configuredUrl || "").trim();
   if (raw && (raw.startsWith("https://") || raw.startsWith("http://"))) {
+    try {
+      const parsed = new URL(raw);
+      const host = parsed.hostname.toLowerCase();
+      const serverOrigin = getPublicAppOrigin(req);
+      const serverHost = new URL(serverOrigin).hostname.toLowerCase();
+      if ((host === "swaribet.gt.tc" || host === "www.swaribet.gt.tc") && serverHost !== "swaribet.gt.tc" && serverHost !== "www.swaribet.gt.tc") {
+        return `${serverOrigin}${apiPath}`;
+      }
+    } catch {
+    }
     return raw;
   }
   return `${getPublicAppOrigin(req)}${apiPath}`;
@@ -15904,7 +15977,7 @@ async function startServer() {
   app.use((req, res, next) => {
     const rawHost = String(req.headers["x-forwarded-host"] || req.get("host") || "").split(",")[0].trim().toLowerCase().replace(/:\d+$/, "");
     const p = req.path || "/";
-    if (REDIRECT_ALIAS_HOSTS.has(rawHost) && (req.method === "GET" || req.method === "HEAD") && !p.startsWith("/api/") && p !== "/health" && !p.startsWith("/.well-known/")) {
+    if (REDIRECT_ALIAS_HOSTS.has(rawHost) && (req.method === "GET" || req.method === "HEAD") && p !== "/api" && !p.startsWith("/api/") && p !== "/health" && !p.startsWith("/.well-known/")) {
       res.redirect(301, `${CANONICAL_PRIMARY_ORIGIN}${req.originalUrl || "/"}`);
       return;
     }
@@ -15925,7 +15998,7 @@ async function startServer() {
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
       res.setHeader(
         "Access-Control-Allow-Headers",
-        "Content-Type, Authorization, X-Requested-With, X-Api-Key"
+        "Content-Type, Authorization, X-Requested-With, X-Api-Key, Cache-Control, Pragma, Accept, Idempotency-Key"
       );
       res.setHeader("Access-Control-Max-Age", "86400");
     }
@@ -15958,7 +16031,7 @@ async function startServer() {
     })
   );
   app.use((err, req, res, next) => {
-    if (err && req.path.startsWith("/api/")) {
+    if (err && (req.path === "/api" || req.path.startsWith("/api/") || req.path === "/health")) {
       const status = typeof err?.status === "number" ? err.status : 400;
       const msg = status === 413 ? "Request payload is too large." : "Invalid request body.";
       res.status(status).json({ ok: false, error: msg });
@@ -16045,16 +16118,39 @@ async function startServer() {
   });
   const buildHealthPayload = async () => {
     const info = getPrimaryProjectInfo();
-    const primaryDbReady = Boolean(await durableWallet.isAvailable());
-    const neonConfigured = Boolean(
-      String(process.env.NEON_DATABASE_URL || process.env.DATABASE_URL || "").trim()
-    );
+    const [primaryDbReady, neonProbe] = await Promise.all([
+      durableWallet.isAvailable().then(Boolean).catch(() => false),
+      probeNeonDatabaseHealth().catch(() => ({
+        configured: Boolean(
+          String(process.env.NEON_DATABASE_URL || process.env.DATABASE_URL || "").trim()
+        ),
+        connected: false,
+        mode: "none",
+        latencyMs: void 0,
+        error: "Unable to reach Neon PostgreSQL database."
+      }))
+    ]);
+    const isDegraded = neonProbe.configured && !neonProbe.connected;
     return {
-      status: "ok",
+      status: isDegraded ? "degraded" : "ok",
       ok: true,
       service: "SWARIBET API",
       timestamp: (/* @__PURE__ */ new Date()).toISOString(),
-      neonConfigured,
+      neonConfigured: neonProbe.configured,
+      neonConnected: neonProbe.connected,
+      database: {
+        neon: {
+          configured: neonProbe.configured,
+          connected: neonProbe.connected,
+          mode: neonProbe.mode,
+          ...typeof neonProbe.latencyMs === "number" ? { latencyMs: neonProbe.latencyMs } : {},
+          ...neonProbe.error ? { error: neonProbe.error } : {}
+        },
+        firestorePrimary: {
+          configured: primaryDbReady,
+          projectId: info.projectId
+        }
+      },
       primaryDbConfigured: primaryDbReady,
       durableWalletMode: primaryDbReady ? "firestore-primary-transactions" : "awaiting-primary-service-account",
       primaryProjectId: info.projectId,
@@ -31173,13 +31269,21 @@ ${body}
       "Cache-Control": "public, max-age=1800"
     }).send(htmlPage);
   });
-  app.all("/api/*", (_req, res) => {
+  app.all(["/api", "/api/*"], (req, res) => {
     res.setHeader("X-Robots-Tag", "noindex, nofollow");
-    res.status(404).json({ ok: false, error: "Service endpoint is currently unavailable." });
+    res.setHeader("Cache-Control", "no-store");
+    res.status(404).json({
+      ok: false,
+      code: "not_found",
+      error: `API route not found: ${req.method} ${req.path}`
+    });
   });
-  app.use((err, _req, res, _next) => {
+  app.use((err, req, res, _next) => {
     const status = typeof err?.status === "number" ? err.status : 500;
     if (!res.headersSent) {
+      if (req.path === "/api" || req.path.startsWith("/api/") || req.path === "/health") {
+        res.setHeader("Cache-Control", "no-store");
+      }
       res.status(status).json({
         ok: false,
         error: err instanceof Error ? err.message.slice(0, 140) : "Internal server error."
@@ -31207,8 +31311,14 @@ ${body}
         }
       })
     );
-    app.all("/api/*", (req, res) => {
-      res.status(404).json({ ok: false, error: `API route not found: ${req.method} ${req.path}` });
+    app.all(["/api", "/api/*"], (req, res) => {
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      res.setHeader("Cache-Control", "no-store");
+      res.status(404).json({
+        ok: false,
+        code: "not_found",
+        error: `API route not found: ${req.method} ${req.path}`
+      });
     });
     app.get("*", async (req, res) => {
       const distIndexPath = path10.join(distPath, "index.html");

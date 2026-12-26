@@ -68,10 +68,11 @@ import {
   isDegradableFirestoreError,
   OperationType,
 } from '../firebase';
+import { AdminBackendConnectionCard } from './admin/AdminBackendConnectionCard';
 import { AdminDepositsPanel } from './admin/AdminDepositsPanel';
 import { AdminFirebaseServerCard } from './admin/AdminFirebaseServerCard';
 import { AdminPushDashboard } from './admin/AdminPushDashboard';
-import { buildApiUrl } from '../utils/apiConfig';
+import { buildApiUrl, readApiResponse, subscribeApiBaseUrlChange } from '../utils/apiConfig';
 import {
   AdminApiIntegrations,
   AdminDepositAccount,
@@ -192,7 +193,9 @@ interface AdminStudioViewProps {
     sportsKeyConfigured: boolean;
     activeGateways?: PublicGatewayOption[];
   };
-  onSaveIntegrations: (payload: AdminApiIntegrations) => Promise<{ ok: boolean; error?: string }>;
+  onSaveIntegrations: (
+    payload: AdminApiIntegrations
+  ) => Promise<{ ok: boolean; error?: string; message?: string }>;
   onTestPaymentApi: (
     payload: PaymentGatewayConfig
   ) => Promise<{
@@ -1445,7 +1448,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       setStatusMsg({
         ok: res.ok,
         text: res.ok
-          ? 'All payment gateways and sports API settings saved permanently.'
+          ? res.message || 'All payment gateways and sports API settings saved permanently.'
           : res.error || 'Failed to save API integrations.',
       });
     } catch (err) {
@@ -1483,7 +1486,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       setStatusMsg({
         ok: res.ok,
         text: res.ok
-          ? `${current.label} is now ${nextEnabled ? 'ACTIVE' : 'DEACTIVATED'}.`
+          ? res.message || `${current.label} is now ${nextEnabled ? 'ACTIVE' : 'DEACTIVATED'}.`
           : res.error || `Could not update ${current.label} status.`,
       });
     } catch (err) {
@@ -1512,15 +1515,17 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
           cache: 'no-store',
         }
       );
-      const data = (await res.json().catch(() => ({}))) as {
+      const parsed = await readApiResponse<{
         ok?: boolean;
         ip?: string;
         error?: string;
-      };
-      if (data.ip) {
-        setOutboundIp(data.ip);
+      }>(res);
+      if (parsed.data?.ip) {
+        setOutboundIp(parsed.data.ip);
       } else {
-        setOutboundIpError(data.error || 'Could not detect server outbound IP.');
+        setOutboundIpError(
+          parsed.data?.error || parsed.errorText || 'Could not detect server outbound IP.'
+        );
       }
     } catch {
       setOutboundIpError('Network error detecting server outbound IP.');
@@ -1626,11 +1631,12 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       if (res.status === 401) {
         res = await sendGet(true);
       }
-      const data = await safeParseJson<{
+      const parsed = await readApiResponse<{
         ok?: boolean;
         error?: string;
         primary?: { projectId?: string; databaseId: string; status: string; message?: string };
       }>(res);
+      const data = parsed.data;
       if (res.ok && data?.ok) {
         setFbStatus({ primary: data.primary });
       } else {
@@ -1641,7 +1647,9 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
             status: 'client_active',
           },
         });
-        setFbSyncMsg(data?.error || `Could not check server DB status (HTTP ${res.status}).`);
+        setFbSyncMsg(
+          data?.error || parsed.errorText || `Could not check server DB status (HTTP ${res.status}).`
+        );
       }
     } catch {
       setFbStatus({
@@ -1773,11 +1781,20 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
       () => {}
     );
 
+    const unsubBackend = subscribeApiBaseUrlChange(() => {
+      void fetchAdminDepositAccounts();
+      void fetchFirebaseStatus();
+      if (gatewayTab === 'sasapay') {
+        void fetchOutboundIp(false);
+      }
+    });
+
     return () => {
       unsubAccs();
       unsubManual();
+      unsubBackend();
     };
-  }, [tab, fetchAdminDepositAccounts, fetchFirebaseStatus]);
+  }, [tab, gatewayTab, fetchAdminDepositAccounts, fetchFirebaseStatus, fetchOutboundIp]);
 
   const broadcastSyncEvent = (type: string) => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -4498,6 +4515,16 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
             </button>
           </div>
 
+          <AdminBackendConnectionCard
+            onBackendConnected={() => {
+              void fetchFirebaseStatus();
+              void fetchAdminDepositAccounts();
+              if (gatewayTab === 'sasapay') {
+                void fetchOutboundIp(true);
+              }
+            }}
+          />
+
           {/* Firebase Control Card */}
           <div className="rounded-2xl border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#101F33] p-5 flex flex-col gap-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -5466,7 +5493,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                     onChange={(e) =>
                       setSportsForm((prev) => ({ ...prev, baseUrl: e.target.value }))
                     }
-                    placeholder="Leave blank to use Render backend /api/v1/fixtures"
+                    placeholder="Leave blank to use your deployed Node.js backend /api/v1/fixtures"
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-slate-50 dark:bg-[#071426] text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
                   />
                 </div>

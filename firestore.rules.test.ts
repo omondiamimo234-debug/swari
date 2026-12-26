@@ -167,5 +167,27 @@ export const SECURITY_TEST_CASES = [
     auth: { uid: 'user_abc', email: 'player@example.com', email_verified: true },
     expected: 'DENY',
   },
+  {
+    name: 'Denies non-admin updating public backend API server URL',
+    path: '/backendConfig/public',
+    op: 'update',
+    data: { apiBaseUrl: 'https://evil-backend.example.com' },
+    auth: { uid: 'user_abc', email: 'player@example.com', email_verified: true },
+    expected: 'DENY',
+  },
+  {
+    name: 'Denies listing backendConfig collection or writing non-HTTPS URL',
+    path: '/backendConfig/public',
+    op: 'create',
+    data: { apiBaseUrl: 'http://insecure.example.com' },
+    auth: {
+      uid: 'admin_uid',
+      email: 'amivoncompanyltd@gmail.com',
+      email_verified: true,
+      firebase: { sign_in_provider: 'google.com' },
+    },
+    expected: 'DENY',
+  },
 ] as const;
+
 

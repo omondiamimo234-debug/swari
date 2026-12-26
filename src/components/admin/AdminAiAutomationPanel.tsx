@@ -526,14 +526,14 @@ export const AdminAiAutomationPanel: React.FC<{
           </a>
 
           <a
-            href="https://console.firebase.google.com/project/swaribet/settings/serviceaccounts/adminsdk"
+            href="https://console.firebase.google.com/project/gen-lang-client-0944318272/settings/serviceaccounts/adminsdk"
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] hover:border-[#A3F500] transition-colors"
           >
             <div className="min-w-0">
               <div className="font-bold text-slate-900 dark:text-white">4. Firebase Service Account JSON</div>
-              <div className="text-[10px] text-slate-500 dark:text-[#64748B] truncate">Optional for external hosts (Render / VPS)</div>
+              <div className="text-[10px] text-slate-500 dark:text-[#64748B] truncate">Optional for external Node.js hosts / VPS</div>
             </div>
             <ExternalLink className="w-3.5 h-3.5 text-[#00B8FF] shrink-0" />
           </a>

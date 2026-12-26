@@ -29,7 +29,10 @@ jobs:
       - name: Build WARIBET
         run: npm run build
 
-      - name: Test FTP deployment
+      - name: Verify build output
+        run: test -f dist/index.html
+
+      - name: Deploy to InfinityFree (Test Mode)
         uses: SamKirkland/FTP-Deploy-Action@v4.4.0
         with:
           server: ${{ secrets.FTP_SERVER }}

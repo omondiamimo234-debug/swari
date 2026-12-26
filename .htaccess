@@ -36,8 +36,8 @@ DirectoryIndex index.html index.php index.htm
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteRule ^ - [L]
 
-  # Never rewrite /api/* paths to index.html
-  RewriteRule ^api(/|$) - [L,R=404]
+  # Never rewrite /api/* or /health paths to index.html
+  RewriteRule ^(api(/|$)|health$) - [L,R=404]
 
   # Send clean frontend routes to index.html
   RewriteRule ^ /index.html [L]

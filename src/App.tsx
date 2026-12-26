@@ -69,7 +69,7 @@ import {
   reportVerifiedBetStatusEvent,
   subscribeForegroundMessages,
 } from './utils/fcmPush';
-import { buildApiUrl } from './utils/apiConfig';
+import { buildApiUrl, readApiResponse } from './utils/apiConfig';
 import { unlockCrashAudio } from './utils/crashAudio';
 import { AuthView } from './components/AuthView';
 import { BetSlipPanel } from './components/BetSlipPanel';
@@ -361,8 +361,8 @@ const DEFAULT_ADMIN_INTEGRATIONS: AdminApiIntegrations = {
         paybillCode: '',
         tillCode: '',
         defaultMerchantType: 'paybill',
-        callbackUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/sasapay/callback`,
-        ipnUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/sasapay/ipn`,
+        callbackUrl: buildApiUrl('/api/sasapay/callback'),
+        ipnUrl: buildApiUrl('/api/sasapay/ipn'),
         shortcode: '',
         passkey: '',
         initiatorName: '',
@@ -383,8 +383,8 @@ const DEFAULT_ADMIN_INTEGRATIONS: AdminApiIntegrations = {
         secretKey: '',
         webhookSecret: '',
         merchantCode: '',
-        callbackUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/astropay/callback`,
-        ipnUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/astropay/callback`,
+        callbackUrl: buildApiUrl('/api/astropay/callback'),
+        ipnUrl: buildApiUrl('/api/astropay/callback'),
         shortcode: '',
         passkey: '',
         initiatorName: '',
@@ -405,8 +405,8 @@ const DEFAULT_ADMIN_INTEGRATIONS: AdminApiIntegrations = {
         secretKey: '',
         webhookSecret: '',
         merchantCode: '',
-        callbackUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/paystack/callback`,
-        ipnUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/paystack/webhook`,
+        callbackUrl: buildApiUrl('/api/paystack/callback'),
+        ipnUrl: buildApiUrl('/api/paystack/webhook'),
         shortcode: '',
         passkey: '',
         initiatorName: '',
@@ -427,8 +427,8 @@ const DEFAULT_ADMIN_INTEGRATIONS: AdminApiIntegrations = {
         secretKey: '',
         webhookSecret: '',
         merchantCode: '',
-        callbackUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/daraja/callback`,
-        ipnUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/daraja/callback`,
+        callbackUrl: buildApiUrl('/api/daraja/callback'),
+        ipnUrl: buildApiUrl('/api/daraja/callback'),
         shortcode: '',
         passkey: '',
         initiatorName: '',
@@ -449,8 +449,8 @@ const DEFAULT_ADMIN_INTEGRATIONS: AdminApiIntegrations = {
         secretKey: '',
         webhookSecret: '',
         merchantCode: '',
-        callbackUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/custom/callback`,
-        ipnUrl: `${typeof window !== 'undefined' ? window.location.origin : ''}/api/custom/callback`,
+        callbackUrl: buildApiUrl('/api/custom/callback'),
+        ipnUrl: buildApiUrl('/api/custom/callback'),
         shortcode: '',
         passkey: '',
         initiatorName: '',
@@ -5204,7 +5204,7 @@ export default function App() {
         );
       }
 
-      const data = await safeParseJson<{
+      const parsed = await readApiResponse<{
         ok?: boolean;
         code?: string;
         mode?: 'sasapay-live' | 'astropay-live' | 'astropay-sandbox' | 'paystack-live' | 'custom-live' | 'daraja-live' | 'daraja-sandbox';
@@ -5216,6 +5216,7 @@ export default function App() {
         message?: string;
         error?: string;
       }>(res);
+      const data = parsed.data;
 
       if (!res.ok || !data?.ok) {
         if (data?.code === 'PAYMENT_API_NOT_CONFIGURED') {
@@ -5223,7 +5224,10 @@ export default function App() {
         }
         return {
           ok: false,
-          error: data?.error || 'Payment service is temporarily unavailable. Please try again.',
+          error:
+            data?.error ||
+            parsed.errorText ||
+            'Payment service is temporarily unavailable. Please try again.',
         };
       }
 
@@ -5946,7 +5950,7 @@ export default function App() {
         }),
       });
 
-      const data = await safeParseJson<{
+      const parsed = await readApiResponse<{
         ok?: boolean;
         code?: string;
         mode?: 'sasapay-live' | 'astropay-live' | 'astropay-sandbox' | 'paystack-live' | 'custom-live' | 'daraja-live' | 'daraja-sandbox';
@@ -5959,6 +5963,7 @@ export default function App() {
         error?: string;
         wallet?: { balance: number; fakeBalance: number; realBalance: number; updatedAtMs?: number } | null;
       }>(res);
+      const data = parsed.data;
 
       if (!res.ok || !data?.ok) {
         if (data?.code === 'PAYMENT_API_NOT_CONFIGURED') {
@@ -5973,7 +5978,10 @@ export default function App() {
         }
         return {
           ok: false,
-          error: data?.error || 'Payout service is temporarily unavailable. Please try again.',
+          error:
+            data?.error ||
+            parsed.errorText ||
+            'Payout service is temporarily unavailable. Please try again.',
         };
       }
 
@@ -8712,7 +8720,7 @@ export default function App() {
                         },
                         12_000
                       );
-                      const json = await safeParseJson<{
+                      const parsed = await readApiResponse<{
                         ok?: boolean;
                         error?: string;
                         firebaseSaved?: boolean;
@@ -8726,8 +8734,12 @@ export default function App() {
                           activeGateways?: PublicGatewayOption[];
                         };
                       }>(res);
+                      const json = parsed.data;
                       if (!res.ok || !json?.ok || !json.integrations) {
-                        return { ok: false, error: json?.error || 'Could not save API settings.' };
+                        return {
+                          ok: false,
+                          error: json?.error || parsed.errorText || 'Could not save API settings.',
+                        };
                       }
                       setAdminIntegrations(json.integrations);
                       if (json.effectiveStatus) {
@@ -8814,7 +8826,7 @@ export default function App() {
                         },
                         body: JSON.stringify(pay),
                       });
-                      const json = await safeParseJson<{
+                      const parsed = await readApiResponse<{
                         ok?: boolean;
                         message?: string;
                         error?: string;
@@ -8822,10 +8834,11 @@ export default function App() {
                         detectedBaseUrl?: string;
                         outboundIp?: string;
                       }>(res);
+                      const json = parsed.data;
                       return {
                         ok: Boolean(res.ok && json?.ok),
                         message: json?.message,
-                        error: json?.error,
+                        error: json?.error || (!res.ok ? parsed.errorText : undefined),
                         detectedEnvironment: json?.detectedEnvironment,
                         detectedBaseUrl: json?.detectedBaseUrl,
                         outboundIp: json?.outboundIp,

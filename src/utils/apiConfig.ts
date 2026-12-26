@@ -1,3 +1,8 @@
+const STATIC_FRONTEND_ONLY_HOSTS = new Set([
+  'swaribet.gt.tc',
+  'www.swaribet.gt.tc',
+]);
+
 export function getConfiguredApiBaseUrl(): string {
   const raw = String(
     (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL || ''
@@ -8,6 +13,10 @@ export function getConfiguredApiBaseUrl(): string {
   try {
     const parsed = new URL(raw);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      const host = parsed.hostname.toLowerCase();
+      if (STATIC_FRONTEND_ONLY_HOSTS.has(host)) {
+        return '';
+      }
       const cleanPath = parsed.pathname.replace(/\/+$/, '');
       return `${parsed.origin}${cleanPath === '/' ? '' : cleanPath}`;
     }
@@ -103,9 +112,13 @@ export async function readApiResponse<T extends Record<string, unknown>>(
 
 let fetchBridgeInstalled = false;
 
+function isApiPathname(pathname: string): boolean {
+  return pathname.startsWith('/api/') || pathname === '/api' || pathname === '/health';
+}
+
 /**
  * Ensures any relative `fetch('/api/...')` call automatically resolves against `VITE_API_BASE_URL`
- * when the React frontend is served separately (e.g. InfinityFree at https://swaribet.gt.tc).
+ * when the React frontend is served separately (e.g. InfinityFree at https://swaribet.gt.tc / https://swaribet.shop).
  */
 export function installGlobalApiFetchBridge(): void {
   if (fetchBridgeInstalled || typeof window === 'undefined' || typeof window.fetch !== 'function') {
@@ -119,16 +132,18 @@ export function installGlobalApiFetchBridge(): void {
       return nativeFetch(input, init);
     }
     if (typeof input === 'string') {
-      if (input.startsWith('/api/') || input === '/api' || input === '/health') {
+      if (
+        input.startsWith('/api/') ||
+        input === '/api' ||
+        input === '/health' ||
+        input.startsWith('/health?')
+      ) {
         return nativeFetch(buildApiUrl(input), init);
       }
       return nativeFetch(input, init);
     }
     if (input instanceof URL) {
-      if (
-        input.origin === window.location.origin &&
-        (input.pathname.startsWith('/api/') || input.pathname === '/health')
-      ) {
+      if (input.origin === window.location.origin && isApiPathname(input.pathname)) {
         return nativeFetch(buildApiUrl(`${input.pathname}${input.search}`), init);
       }
       return nativeFetch(input, init);
@@ -136,11 +151,20 @@ export function installGlobalApiFetchBridge(): void {
     if (typeof Request !== 'undefined' && input instanceof Request) {
       try {
         const parsed = new URL(input.url);
-        if (
-          parsed.origin === window.location.origin &&
-          (parsed.pathname.startsWith('/api/') || parsed.pathname === '/health')
-        ) {
-          const redirected = new Request(buildApiUrl(`${parsed.pathname}${parsed.search}`), input);
+        if (parsed.origin === window.location.origin && isApiPathname(parsed.pathname)) {
+          const rewrittenUrl = buildApiUrl(`${parsed.pathname}${parsed.search}`);
+          const nextMode = input.mode === 'same-origin' ? 'cors' : input.mode;
+          const redirected = new Request(rewrittenUrl, {
+            method: input.method,
+            headers: input.headers,
+            body: input.method === 'GET' || input.method === 'HEAD' ? undefined : input.body,
+            mode: nextMode,
+            credentials: input.credentials,
+            cache: input.cache,
+            redirect: input.redirect,
+            referrer: input.referrer,
+            signal: input.signal,
+          });
           return nativeFetch(redirected, init);
         }
       } catch {

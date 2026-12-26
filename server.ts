@@ -138,6 +138,7 @@ import {
   clearFreeDbProvider,
   getFreeDbPublicStatus,
   mirrorRecordToFreeDbs,
+  probeNeonDatabaseHealth,
   saveFreeDbConfig,
   testFreeDbProvider,
   type FreeExternalDbProvider,
@@ -702,8 +703,10 @@ function getPublicAppOrigin(req?: express.Request): string {
     process.env.APP_URL,
     process.env.BACKEND_URL,
     process.env.PUBLIC_URL,
+    process.env.API_BASE_URL,
     process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : '',
     process.env.KOYEB_PUBLIC_DOMAIN ? `https://${process.env.KOYEB_PUBLIC_DOMAIN}` : '',
+    process.env.FLY_APP_NAME ? `https://${process.env.FLY_APP_NAME}.fly.dev` : '',
   ];
   for (const raw of rawDomainCandidates) {
     const envUrl = String(raw || '').trim().replace(/\/+$/, '');
@@ -742,6 +745,21 @@ function resolveGatewayCallbackUrl(
 ): string {
   const raw = String(configuredUrl || '').trim();
   if (raw && (raw.startsWith('https://') || raw.startsWith('http://'))) {
+    try {
+      const parsed = new URL(raw);
+      const host = parsed.hostname.toLowerCase();
+      const serverOrigin = getPublicAppOrigin(req);
+      const serverHost = new URL(serverOrigin).hostname.toLowerCase();
+      if (
+        (host === 'swaribet.gt.tc' || host === 'www.swaribet.gt.tc') &&
+        serverHost !== 'swaribet.gt.tc' &&
+        serverHost !== 'www.swaribet.gt.tc'
+      ) {
+        return `${serverOrigin}${apiPath}`;
+      }
+    } catch {
+      // Fall through and return raw
+    }
     return raw;
   }
   return `${getPublicAppOrigin(req)}${apiPath}`;
@@ -3530,6 +3548,7 @@ async function startServer() {
     if (
       REDIRECT_ALIAS_HOSTS.has(rawHost) &&
       (req.method === 'GET' || req.method === 'HEAD') &&
+      p !== '/api' &&
       !p.startsWith('/api/') &&
       p !== '/health' &&
       !p.startsWith('/.well-known/')
@@ -3556,7 +3575,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Content-Type, Authorization, X-Requested-With, X-Api-Key'
+        'Content-Type, Authorization, X-Requested-With, X-Api-Key, Cache-Control, Pragma, Accept, Idempotency-Key'
       );
       res.setHeader('Access-Control-Max-Age', '86400');
     }
@@ -3597,7 +3616,7 @@ async function startServer() {
     })
   );
   app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
-    if (err && req.path.startsWith('/api/')) {
+    if (err && (req.path === '/api' || req.path.startsWith('/api/') || req.path === '/health')) {
       const status =
         typeof (err as { status?: number })?.status === 'number'
           ? (err as { status: number }).status
@@ -3696,16 +3715,39 @@ async function startServer() {
 
   const buildHealthPayload = async () => {
     const info = getPrimaryProjectInfo();
-    const primaryDbReady = Boolean(await durableWallet.isAvailable());
-    const neonConfigured = Boolean(
-      String(process.env.NEON_DATABASE_URL || process.env.DATABASE_URL || '').trim()
-    );
+    const [primaryDbReady, neonProbe] = await Promise.all([
+      durableWallet.isAvailable().then(Boolean).catch(() => false),
+      probeNeonDatabaseHealth().catch(() => ({
+        configured: Boolean(
+          String(process.env.NEON_DATABASE_URL || process.env.DATABASE_URL || '').trim()
+        ),
+        connected: false,
+        mode: 'none' as const,
+        latencyMs: undefined as number | undefined,
+        error: 'Unable to reach Neon PostgreSQL database.',
+      })),
+    ]);
+    const isDegraded = neonProbe.configured && !neonProbe.connected;
     return {
-      status: 'ok' as const,
+      status: isDegraded ? ('degraded' as const) : ('ok' as const),
       ok: true,
       service: 'SWARIBET API',
       timestamp: new Date().toISOString(),
-      neonConfigured,
+      neonConfigured: neonProbe.configured,
+      neonConnected: neonProbe.connected,
+      database: {
+        neon: {
+          configured: neonProbe.configured,
+          connected: neonProbe.connected,
+          mode: neonProbe.mode,
+          ...(typeof neonProbe.latencyMs === 'number' ? { latencyMs: neonProbe.latencyMs } : {}),
+          ...(neonProbe.error ? { error: neonProbe.error } : {}),
+        },
+        firestorePrimary: {
+          configured: primaryDbReady,
+          projectId: info.projectId,
+        },
+      },
       primaryDbConfigured: primaryDbReady,
       durableWalletMode: primaryDbReady ? 'firestore-primary-transactions' : 'awaiting-primary-service-account',
       primaryProjectId: info.projectId,
@@ -22249,17 +22291,25 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
       .send(htmlPage);
   });
 
-  app.all('/api/*', (_req, res) => {
+  app.all(['/api', '/api/*'], (req, res) => {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-    res.status(404).json({ ok: false, error: 'Service endpoint is currently unavailable.' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(404).json({
+      ok: false,
+      code: 'not_found',
+      error: `API route not found: ${req.method} ${req.path}`,
+    });
   });
 
-  app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status =
       typeof (err as { status?: number })?.status === 'number'
         ? (err as { status: number }).status
         : 500;
     if (!res.headersSent) {
+      if (req.path === '/api' || req.path.startsWith('/api/') || req.path === '/health') {
+        res.setHeader('Cache-Control', 'no-store');
+      }
       res.status(status).json({
         ok: false,
         error: err instanceof Error ? err.message.slice(0, 140) : 'Internal server error.',
@@ -22290,9 +22340,14 @@ Keep replies warm, accurate, concise (2–4 sentences unless listing games), and
         },
       })
     );
-    // Ensure unmatched /api/* endpoints always return JSON 404 rather than HTML SPA fallback
-    app.all('/api/*', (req, res) => {
-      res.status(404).json({ ok: false, error: `API route not found: ${req.method} ${req.path}` });
+    app.all(['/api', '/api/*'], (req, res) => {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(404).json({
+        ok: false,
+        code: 'not_found',
+        error: `API route not found: ${req.method} ${req.path}`,
+      });
     });
     app.get('*', async (req, res) => {
       const distIndexPath = path.join(distPath, 'index.html');

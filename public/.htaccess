@@ -40,8 +40,8 @@ DirectoryIndex index.html index.php index.htm
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteRule ^ - [L]
 
-  # Never rewrite /api/* paths to index.html
-  RewriteRule ^api(/|$) - [L,R=404]
+  # Never rewrite /api/* or /health paths to index.html
+  RewriteRule ^(api(/|$)|health$) - [L,R=404]
 
   # Route clean SPA paths (/sports, /live, /match/:id, /aviator, /casino, /jackpot, /virtuals, /login, /register)
   RewriteRule ^ /index.html [L]

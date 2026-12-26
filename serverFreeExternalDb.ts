@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MongoClient } from 'mongodb';
+import { Pool } from 'pg';
 
 export type FreeExternalDbProvider = 'turso' | 'neon' | 'mongodb';
 
@@ -29,6 +30,19 @@ let tursoSchemaReadyFor = '';
 let neonSchemaReadyFor = '';
 let cachedMongoClient: MongoClient | null = null;
 let cachedMongoUriKey = '';
+let cachedHealthNeonPool: Pool | null = null;
+let cachedHealthNeonConn = '';
+let cachedNeonHealthProbe: {
+  connKey: string;
+  checkedAtMs: number;
+  result: {
+    configured: boolean;
+    connected: boolean;
+    mode: 'pg' | 'http' | 'none';
+    latencyMs?: number;
+    error?: string;
+  };
+} | null = null;
 
 function ensurePrivateDir(): void {
   if (!fs.existsSync(PRIVATE_DIR)) {
@@ -175,7 +189,12 @@ function resolveEffective() {
   const s = readStoredConfig();
   const tursoUrlRaw = (s.tursoUrl || process.env.TURSO_DATABASE_URL || '').trim();
   const tursoToken = (s.tursoAuthToken || process.env.TURSO_AUTH_TOKEN || '').trim();
-  const neonRaw = (s.neonDatabaseUrl || process.env.NEON_DATABASE_URL || '').trim();
+  const neonRaw = (
+    s.neonDatabaseUrl ||
+    process.env.NEON_DATABASE_URL ||
+    process.env.DATABASE_URL ||
+    ''
+  ).trim();
   const mongoRaw = (
     s.mongoUri ||
     process.env.MONGODB_URI ||
@@ -218,6 +237,78 @@ export function getEffectiveNeonConfig(): {
 } {
   const eff = resolveEffective();
   return eff.neon;
+}
+
+export async function probeNeonDatabaseHealth(forceRefresh = false): Promise<{
+  configured: boolean;
+  connected: boolean;
+  mode: 'pg' | 'http' | 'none';
+  latencyMs?: number;
+  error?: string;
+}> {
+  const eff = resolveEffective().neon;
+  if (!eff.configured || !eff.connString) {
+    return { configured: false, connected: false, mode: 'none' };
+  }
+
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    cachedNeonHealthProbe &&
+    cachedNeonHealthProbe.connKey === eff.connString &&
+    now - cachedNeonHealthProbe.checkedAtMs < 5_000
+  ) {
+    return cachedNeonHealthProbe.result;
+  }
+
+  const started = Date.now();
+  if (!cachedHealthNeonPool || cachedHealthNeonConn !== eff.connString) {
+    if (cachedHealthNeonPool) {
+      void cachedHealthNeonPool.end().catch(() => {});
+    }
+    cachedHealthNeonPool = new Pool({
+      connectionString: eff.connString,
+      ssl: { rejectUnauthorized: false },
+      max: 2,
+      idleTimeoutMillis: 20_000,
+      connectionTimeoutMillis: 4_000,
+      query_timeout: 4_000,
+    });
+    cachedHealthNeonConn = eff.connString;
+  }
+
+  try {
+    await cachedHealthNeonPool.query('SELECT 1 AS ok');
+    const result = {
+      configured: true,
+      connected: true,
+      mode: 'pg' as const,
+      latencyMs: Math.max(1, Date.now() - started),
+    };
+    cachedNeonHealthProbe = { connKey: eff.connString, checkedAtMs: Date.now(), result };
+    return result;
+  } catch {
+    const httpProbe = await execNeonSql(eff.httpSqlUrl, eff.connString, 'SELECT 1 AS ok');
+    if (httpProbe.ok) {
+      const result = {
+        configured: true,
+        connected: true,
+        mode: 'http' as const,
+        latencyMs: Math.max(1, Date.now() - started),
+      };
+      cachedNeonHealthProbe = { connKey: eff.connString, checkedAtMs: Date.now(), result };
+      return result;
+    }
+    const result = {
+      configured: true,
+      connected: false,
+      mode: 'none' as const,
+      latencyMs: Math.max(1, Date.now() - started),
+      error: 'Unable to reach Neon PostgreSQL database.',
+    };
+    cachedNeonHealthProbe = { connKey: eff.connString, checkedAtMs: Date.now(), result };
+    return result;
+  }
 }
 
 function safeHostOf(urlStr: string): string {

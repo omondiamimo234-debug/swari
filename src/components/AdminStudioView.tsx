@@ -5172,7 +5172,7 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                           type="url"
                           value={activeGw.callbackUrl}
                           onChange={(e) => patchActiveGw({ callbackUrl: e.target.value })}
-                          placeholder={`${typeof window !== 'undefined' ? window.location.origin : ''}/api/${gatewayTab}/callback`}
+                          placeholder={buildApiUrl(`/api/${gatewayTab}/callback`)}
                           className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
                         />
                       </div>
@@ -5189,8 +5189,8 @@ export const AdminStudioView: React.FC<AdminStudioViewProps> = ({
                             onChange={(e) => patchActiveGw({ ipnUrl: e.target.value })}
                             placeholder={
                               gatewayTab === 'paystack'
-                                ? `${typeof window !== 'undefined' ? window.location.origin : ''}/api/paystack/webhook`
-                                : `${typeof window !== 'undefined' ? window.location.origin : ''}/api/${gatewayTab}/ipn`
+                                ? buildApiUrl('/api/paystack/webhook')
+                                : buildApiUrl(`/api/${gatewayTab}/ipn`)
                             }
                             className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-[#30445F] bg-white dark:bg-[#071426] text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-[#A3F500]"
                           />
